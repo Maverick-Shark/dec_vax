@@ -834,9 +834,23 @@ new mask for the transmit interrupt routine, and no interrupt came (*Which
 console is this?*; `rtl/cons86.v`, `tests/mmu/t67_txidle.s`). TODR now
 comes from MiSTer's clock (`rtl/mister/vax_toy.v`). With both, the
 simulation of the core goes on into VMS's startup procedure, with the date
-from the clock; at some 5 000 instructions a second it needs hours for the
-hundred million instructions the reference simulator counts to the login
-prompt, which the board does in minutes.
+from the clock.
+
+There, after some 19 million instructions, a process stopped in VMS's
+image rundown, going round a loop that moves the entries of one queue in
+P1 space to another (`REMQUE @0(R1),R0` / `INSQUE (R0),@4(R2)`) for
+ever: the first queue's header pointed at an entry that was already in
+the second. INSQUE and REMQUE, r-vax's own microcode, wrote the links one
+after the other, and when a later link's page was not valid (P1 pages come
+and go with paging) the instruction was restarted after the page fault
+with part of the queue changed - and a restart evaluates its operands
+again, through the queue: REMQUE removed the next entry instead. The
+architecture does them only "if all memory accesses can be completed";
+now both check every location they write before they write anything, as
+the reference simulator does (`rtl/ucode.def`, `docs/MMU.md`,
+`tests/mmu/t68_queflt.s`). At some 5 000 instructions a second the
+simulation needs hours for the hundred million instructions the reference
+simulator counts to the login prompt, which the board does in minutes.
 
 ### Loading and running a program
 
@@ -1437,8 +1451,8 @@ compatibility mode (`t61`-`t64`: entering and leaving it, its exceptions,
 memory management faults in it), two things NetBSD found: LDPCTX on
 the kernel stack the way its soft interrupts use it (`t65`), and
 access-control violations on modify operands with the code on a read-only
-page (`t66`), and one that VMS found: the console's transmitter with no
-line enabled (`t67`). (The
+page (`t66`), and two that VMS found: the console's transmitter with no
+line enabled (`t67`), and INSQUE and REMQUE faulting halfway (`t68`). (The
 programs that end in a processor halt other than t16's, `t22`-`t24` and
 `t49`, those that need generated disks, `t52`-`t54`, and `t59`, which needs
 the test bench's Unibus device, are only run in simulation.)
@@ -1462,8 +1476,9 @@ t64_cmmm.......... PASS
 t65_ldpks......... PASS
 t66_acvmod........ PASS
 t67_txidle........ PASS
+t68_queflt........ PASS
 
-Passed: 59   Failed: 00
+Passed: 60   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.

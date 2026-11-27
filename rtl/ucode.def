@@ -2604,22 +2604,30 @@ locc_1:
 	plus arg2 0	crw wreg	# save final addr
 	plus 0 0	eoi
 #
-# INSQUE arg1,arg2 (entry,pred)
+# INSQUE arg1,arg2 (entry,pred). Every location written after the first
+# write is checked for write access before anything is written (the SRM's
+# "if {all memory accesses can be completed}"), so a fault leaves the queue
+# as it was and the restart does the whole insertion once: a restart after
+# a partial insertion could find a different predecessor (INSQUE E,@4(H),
+# at the tail, would take E for its own predecessor). The first write, to
+# the entry, needs no check. As the reference simulator.
 insque:
-	# *entry = *pred
-	plus arg2 0	cpuaddr rmem long	# fetch *pred
-	plus rmemdat 0	arg4			# save for later
-	plus rmemdat 0	crw
-	plus arg1 0	cpuaddr wmem long	# write to *entry
+	plus arg2 0	cpuaddr rmem long wint	# s = *pred, write check pred
+	plus rmemdat 0	arg4			# s, the successor
+	plus arg4 4	cpuaddr rmem long wint	# write check s+4
+	plus arg1 4	cpuaddr rmem long wint	# write check entry+4
+
+	# *entry = s
+	plus arg4 0	crw
+	plus arg1 0	cpuaddr wmem long
 
 	# *(entry+4) = pred
 	plus arg2 0	crw
 	plus arg1 4	cpuaddr wmem long
 
-	# *(*pred + 4) = entry
-	plus arg2 0	cpuaddr rmem long
+	# *(s + 4) = entry
 	plus arg1 0	crw
-	plus rmemdat 4	cpuaddr wmem long
+	plus arg4 4	cpuaddr wmem long
 
 	# *pred = entry
 	plus arg1 0	crw
@@ -2628,7 +2636,11 @@ insque:
 	# Set flags, arg4 < arg2
 	minus arg4 arg2		argd0 savc savnz eoi
 #
-# REMQUE arg1,arg1p (entry,addr)
+# REMQUE arg1,arg1p (entry,addr). As INSQUE: nothing is written before the
+# successor's backward link, the predecessor's forward link and addr in
+# memory are known to be writable; a restart after a partial removal would
+# remove the next entry instead and leave the predecessor pointing at an
+# entry no longer in the queue.
 remque:
 	# arg3 = succ = *entry, arg4 = pred = *(entry+4)
 	plus arg1 0	cpuaddr rmem long
@@ -2636,15 +2648,18 @@ remque:
 	plus arg1 4	cpuaddr rmem long
 	plus rmemdat 0	arg4
 
-	# Nothing is written before both places to write are known to be
+	# Nothing is written before every place to write is known to be
 	# writable (SRM: the instruction is restartable): a fault (the
 	# successor's page not valid, say) comes before the queue changes,
 	# with write intent as the reference simulator's. Otherwise the
 	# restart reads the new *pred and removes the entry after the right
-	# one (VMS 7.3's STARTUP hung on this).
+	# one (VMS 7.3's STARTUP hung on this). So is addr in memory (the
+	# second write operand, argp1), as in the reference simulator.
 	plus arg3 4	cpuaddr rmem long wint	# write check succ+4
 	plus arg4 0	cpuaddr rmem long wint	# write check pred
-
+	and savpsw 20	nzcond goto remque_w	# addr is a register
+	plus argp1 0	cpuaddr rmem long wint	# write check addr
+remque_w:
 	# *pred = succ
 	plus arg3 0	crw
 	plus arg4 0	cpuaddr wmem long

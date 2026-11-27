@@ -21,8 +21,8 @@ mode (planned for M11), which the 8600 has: DEC's compatibility mode
 exerciser, EVKAD, passes, and so does EVKAE in full, on the board too.
 Then NetBSD 11.0, the rest of M9, which found three bugs in the core on the
 way and boots on the board. Now OpenVMS VAX 7.3 (M10): its first boots
-found the 8600 console's transmitter wrong with no line enabled, and TODR
-now comes from MiSTer's clock.
+found the 8600 console's transmitter wrong with no line enabled and INSQUE
+and REMQUE not restartable, and TODR now comes from MiSTer's clock.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -423,9 +423,14 @@ simulation.
   checked against the C library's calendar for 100 000 dates by
   `make -C sim toytb`). With both, VMS goes on into its startup procedure
   in the full-system simulation (`%STDRV-I-STARTUP`, with the date from
-  MiSTer's clock); the reference simulator needs some hundred million
-  instructions to the login prompt, hours for the model at some 5 000 a
-  second, minutes for the board.
+  MiSTer's clock). Then a process went round VMS's image rundown loop
+  (REMQUE @0(R1),R0 / INSQUE (R0),@4(R2)) for ever: r-vax's INSQUE and
+  REMQUE wrote their links one by one, and a page fault on a later link
+  restarted them with the queue half changed, where the SRM does them only
+  "if all memory accesses can be completed". Now they check every location
+  first (`rtl/ucode.def`, `tests/mmu/t68_queflt.s`). The reference
+  simulator needs some hundred million instructions to the login prompt,
+  hours for the model at some 5 000 a second, minutes for the board.
 - The on-screen terminal answers what VMS's terminal driver asks a VT100
   (`SET TERMINAL/INQUIRE` at login): its device attributes for `ESC [ c`
   and `ESC Z`, its status and the cursor position (`vt_term.v`,
@@ -465,7 +470,7 @@ simulation.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (68 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, compared with the reference simulator | pass now |
+| `tests/mmu` (69 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, compared with the reference simulator | pass now |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
 | EVKAC (Floating Point Instructions Exerciser) | every floating point instruction of the four formats, with every addressing mode, page faults on the operands and timer interrupts | all 98 tests pass under the Diagnostic Supervisor image, with the QUICK flag and without it (page faults on the operands), and loaded from the RP07 (QUICK in simulation, in full on the board) |

@@ -377,6 +377,23 @@ Found by NetBSD (README_MiSTer.md, *Booting NetBSD*), and fixed:
   instruction fetch never has it (t66).
 * LDPCTX on the kernel stack saved SP in ISP (see LDPCTX above; t65).
 
+Found by VMS (README_MiSTer.md, *Booting OpenVMS*), and fixed:
+
+* INSQUE and REMQUE, r-vax's own microcode, wrote their links one after
+  the other and could fault in the middle: on a later link's page not
+  valid, or not writable, the instruction was restarted after the fix-up
+  with part of the queue already changed. The architecture does them only
+  "if all memory accesses can be completed", and the restart of a partial
+  operation is not the same operation: its operands are evaluated again
+  through the queue. REMQUE @0(R1) removed the next entry instead and left
+  the header pointing at the entry already gone; INSQUE E,@4(R2) (at the
+  tail) took E for its own predecessor. VMS's image rundown moves process
+  queues in P1 space, whose pages come and go, with just such a loop
+  (REMQUE @0(R1),R0 / INSQUE (R0),@4(R2)), and went round it for ever. Now
+  both check every location they write after the first write, and a memory
+  destination of REMQUE, before they write anything, as the reference
+  simulator does (t68).
+
 ## How it was checked
 
 `tests/mmu/` holds test programs in VAX assembler (those of this
@@ -436,6 +453,7 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t46_fpexc | Floating faults in detail: frames, registers put back, TP with trace, CVTR's halves, dirty zeros, destinations and a POLY table running into an invalid page |
 | t65_ldpks | LDPCTX on the kernel stack, as NetBSD's soft interrupts use it: ISP stays where it was |
 | t66_acvmod | Access-control violations on modify operands (ADDL2, INCL, BISL2) and on a destination after a source on the same page; from user mode, NetBSD's relocation loop on a UR page with its code on a UR page: one fault, no write intent left for the instruction fetches |
+| t68_queflt | INSQUE and REMQUE with a link's page not valid or read only: the fault before anything is written, the queue as it was, one whole operation after the restart (VMS's image rundown loop) |
 
 ```
 make -C sim cputb                 # the CPU test bench
