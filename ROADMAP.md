@@ -22,7 +22,9 @@ exerciser, EVKAD, passes, and so does EVKAE in full, on the board too.
 Then NetBSD 11.0, the rest of M9, which found three bugs in the core on the
 way and boots on the board. Now OpenVMS VAX 7.3 (M10): its first boots
 found the 8600 console's transmitter wrong with no line enabled and INSQUE
-and REMQUE not restartable, and TODR now comes from MiSTer's clock.
+and REMQUE not restartable, and TODR now comes from MiSTer's clock; Akio
+Itoh's port of the core to the Arty S7-50, which boots 4.3BSD and VAX/VMS
+V4.6, found the REMQUE bug too and an interrupt level race.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -428,9 +430,24 @@ simulation.
   REMQUE wrote their links one by one, and a page fault on a later link
   restarted them with the queue half changed, where the SRM does them only
   "if all memory accesses can be completed". Now they check every location
-  first (`rtl/ucode.def`, `tests/mmu/t68_queflt.s`). The reference
-  simulator needs some hundred million instructions to the login prompt,
-  hours for the model at some 5 000 a second, minutes for the board.
+  first (`rtl/ucode.def`, `tests/mmu/t68_queflt.s`), merged with Akio
+  Itoh's fix of REMQUE, found first on his Arty S7 port (pull request #2,
+  t69). The board's first VMS boot (the build of 28 November, without it)
+  stopped there too. With it the simulation reaches `%DCL-S-SPAWNED`
+  (44 million instructions); the reference simulator needs some hundred
+  million to the login prompt, hours for the model at some 5 000 a
+  second, minutes for the board.
+- Akio Itoh's Arty port found that the interrupt microcode read the
+  requested level twice: an interval clock request coming in between sent
+  a software interrupt down the hardware path, a machine check and halt
+  code 5 at VMS's boot now and then (pull request #3, t70; this core
+  failed it too).
+- 4.3BSD and VAX/VMS V4.6, as on Akio Itoh's Arty S7-50 port of this core
+  (its branch `arty-s7`): the same images should boot here - VMS V4.6
+  through VMB like V7.3, 4.3BSD's `/boot` loaded at 0 and started at 2,
+  as the 8600's console starts it (`tools/bsd43/mkboot43.py` makes /boot
+  into a program for the OSD's Load Program that does that). His tests
+  are in `tests/mmu` (t69-t82) and pass here.
 - The on-screen terminal answers what VMS's terminal driver asks a VT100
   (`SET TERMINAL/INQUIRE` at login): its device attributes for `ESC [ c`
   and `ESC Z`, its status and the cursor position (`vt_term.v`,
@@ -470,7 +487,7 @@ simulation.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (69 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, compared with the reference simulator | pass now |
+| `tests/mmu` (83 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), compared with the reference simulator | pass now |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
 | EVKAC (Floating Point Instructions Exerciser) | every floating point instruction of the four formats, with every addressing mode, page faults on the operands and timer interrupts | all 98 tests pass under the Diagnostic Supervisor image, with the QUICK flag and without it (page faults on the operands), and loaded from the RP07 (QUICK in simulation, in full on the board) |
@@ -481,7 +498,8 @@ simulation.
 | Random-operand comparison with the reference simulator | decimal, string, floating point (done) | M6, M7 |
 | EDSAA + EVKAB, EVKAC, EVKAD, EVKAE | DEC's own exercisers under the 8600 Diagnostic Supervisor, booted from the RP07 | M9: the supervisor boots from the RP07 (simulation and board) and loads the four exercisers from it, which pass |
 | NetBSD/vax | a complete OS | M9: single user and `ls /` in the full-system simulation; boots on the board |
-| OpenVMS VAX 7.3 | the goal | M10: into its startup procedure in the full-system simulation; the login prompt on the board next |
+| OpenVMS VAX 7.3 | the goal | M10: to `%DCL-S-SPAWNED` in the full-system simulation; the login prompt on the board next |
+| 4.3BSD, VAX/VMS V4.6 | the systems Akio Itoh's Arty S7 port of this core boots | M10: next, with his install scripts |
 
 ## SVK, the vax-kernel repository
 

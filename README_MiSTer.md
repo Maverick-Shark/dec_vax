@@ -739,6 +739,25 @@ login:
 11). The first boot of the image on the reference simulator wrote
 NetBSD's random seed, so the core's first boot does not wait for one.
 
+Two kinds of warnings in the boot messages are NetBSD's, and the
+reference simulator's 8600 gets them too:
+
+* `hp1: drive error: er1 4000 er2 0`, `hp1: massbuss error: 1100`,
+  `hp1: Attention! ...` (twice), `no disk label`, and later `RAIDframe:
+  can't get disk size for dev hp1 (22)` and `6 errors while detecting
+  hardware`: RP07 unit 1 with no image is a drive with no pack in it, and
+  NetBSD tries to read its label all the same. The drive answers UNS
+  (ER1<14>, unsafe) and the RH780 a missed transfer and DT aborted
+  (SR<12>, <8>), as the RH780's technical description has it; the
+  reference simulator's adapter reports no error of its own, so there the
+  lines read `er1 4000`, then `er1 4001`. A disk image on *RP07 Unit 1*
+  (even an empty one) makes them go.
+* `WARNING: preposterous TOD clock time`, `using filesystem time`, `CHECK
+  AND RESET THE DATE!`: NetBSD 11.0 reads TODR (in VMS's form, from
+  MiSTer's clock) and still takes it for nonsense, on the reference
+  simulator too, and starts with the time of its last shutdown; `date`
+  sets it (as root: `date 202611281930` is 28 November 2026, 19:30).
+
 The core does some 1.1 million VAX instructions a second, so a boot to
 the login prompt takes minutes: the kernel's own AES self-tests alone take
 five seconds. In the full-system simulation (some 5 000 instructions a
@@ -848,9 +867,26 @@ again, through the queue: REMQUE removed the next entry instead. The
 architecture does them only "if all memory accesses can be completed";
 now both check every location they write before they write anything, as
 the reference simulator does (`rtl/ucode.def`, `docs/MMU.md`,
-`tests/mmu/t68_queflt.s`). At some 5 000 instructions a second the
-simulation needs hours for the hundred million instructions the reference
-simulator counts to the login prompt, which the board does in minutes.
+`tests/mmu/t68_queflt.s`). Akio Itoh had found the same REMQUE bug on his
+port of the core to the Digilent Arty S7-50, where OpenVMS 7.3's STARTUP
+hung the same way, and fixed it first (pull request #2,
+`tests/mmu/t69_remque_tnv.s`); the two fixes are merged. On the board the
+build of 28 November, without either, stopped after `%STDRV-I-STARTUP`
+just so. In simulation, with the fix, VMS goes on to
+`%DCL-S-SPAWNED, process SYSTEM_1 spawned` (2 360 million clocks, 44
+million instructions). At some 5 000 instructions a second the simulation
+needs hours for the hundred million instructions the reference simulator
+counts to the login prompt, which the board does in minutes.
+
+Akio Itoh's port found one more: VMS 4.6 and 7.3 halted at boot now and
+then with halt code 5, a machine check while initiating an interrupt. The
+interrupt microcode read the requested level twice, once for the level and
+once to tell a hardware request from a software one; when the interval
+clock's request came in between, a software interrupt at IPL 4 went down
+the hardware path and read an SBIA register that does not exist. It reads
+the level once now (pull request #3; `tests/mmu/t70_intlvl_race.s` takes
+a software interrupt 4096 times, with the clock coming at a different
+moment each time, and failed on this core at pass 1857 before).
 
 ### Loading and running a program
 
@@ -1451,15 +1487,21 @@ compatibility mode (`t61`-`t64`: entering and leaving it, its exceptions,
 memory management faults in it), two things NetBSD found: LDPCTX on
 the kernel stack the way its soft interrupts use it (`t65`), and
 access-control violations on modify operands with the code on a read-only
-page (`t66`), and two that VMS found: the console's transmitter with no
-line enabled (`t67`), and INSQUE and REMQUE faulting halfway (`t68`). (The
+page (`t66`), and what VMS found: the console's transmitter with no line
+enabled (`t67`), INSQUE and REMQUE faulting halfway (`t68`, and Akio Itoh's
+`t69`, `t82`), and an interrupt request coming while the CPU starts a
+software interrupt (`t70`). Akio Itoh wrote `t69`-`t82` for his Arty S7
+port of the core, which boots 4.3BSD and VAX/VMS V4.6: code on a kernel
+read-only page as 4.3BSD maps its text (`t71`-`t79`, what the modify
+operands' write intent broke), and the 8600 console's logical console
+(`t80`, `t81`). (The
 programs that end in a processor halt other than t16's, `t22`-`t24` and
 `t49`, those that need generated disks, `t52`-`t54`, and `t59`, which needs
 the test bench's Unibus device, are only run in simulation.)
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (the settings for `hello.bin`).
-2. *Load Program* -> `mmutest.bin`. About eight seconds later the screen
+2. *Load Program* -> `mmutest.bin`. About ten seconds later the screen
    shows:
 
 ```
@@ -1477,8 +1519,10 @@ t65_ldpks......... PASS
 t66_acvmod........ PASS
 t67_txidle........ PASS
 t68_queflt........ PASS
+   ...
+t82_remque_p1..... PASS
 
-Passed: 60   Failed: 00
+Passed: 74   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
@@ -1885,6 +1929,10 @@ them.
 ## Credits and licenses
 
 - r-vax VAX CPU: (c) 2021 Anders Magnusson, BSD 2-Clause (`LICENSE`).
+- Akio Itoh (itoh5588) ported the core to the Digilent Arty S7-50 (his
+  branch `arty-s7` boots 4.3BSD and VAX/VMS V4.6) and sent back the fixes
+  of REMQUE and of the interrupt level, with `tests/mmu/t69`, `t70`, and
+  the tests `t71`-`t82` taken from his branch; BSD 2-Clause.
 - MiSTer framework (`sys/`) and `dec_vax.sv`: from Template_MiSTer, GPL v2 or later.
 - Terminal font: Spleen 8x16 (c) Frederic Cambus, BSD 2-Clause
   (`rtl/mister/LICENSE.spleen`).

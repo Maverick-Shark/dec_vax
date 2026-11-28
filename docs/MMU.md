@@ -392,7 +392,17 @@ Found by VMS (README_MiSTer.md, *Booting OpenVMS*), and fixed:
   (REMQUE @0(R1),R0 / INSQUE (R0),@4(R2)), and went round it for ever. Now
   both check every location they write after the first write, and a memory
   destination of REMQUE, before they write anything, as the reference
-  simulator does (t68).
+  simulator does (t68). Akio Itoh found the REMQUE half first, on his Arty
+  S7 port, with OpenVMS 7.3's STARTUP hanging the same way (pull request #2,
+  t69; the two fixes are merged).
+* The interrupt microcode read the requested level (savpsw<20:16>, live)
+  twice: for the level, then to tell hardware from software. An interval
+  clock request coming in between sent a software interrupt at IPL 4 down
+  the hardware path, to SBIA register 2008 0050, which does not exist: a
+  machine check while initiating an interrupt, halt code 5, at VMS's boot
+  now and then. It reads the level once now. Found by Akio Itoh on the Arty
+  (pull request #3, t70: 4096 software interrupts with the clock at a
+  different moment each time; this core failed at pass 1857 before).
 
 ## How it was checked
 
@@ -453,7 +463,15 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t46_fpexc | Floating faults in detail: frames, registers put back, TP with trace, CVTR's halves, dirty zeros, destinations and a POLY table running into an invalid page |
 | t65_ldpks | LDPCTX on the kernel stack, as NetBSD's soft interrupts use it: ISP stays where it was |
 | t66_acvmod | Access-control violations on modify operands (ADDL2, INCL, BISL2) and on a destination after a source on the same page; from user mode, NetBSD's relocation loop on a UR page with its code on a UR page: one fault, no write intent left for the instruction fetches |
+| t67_txidle | The 8600 console's transmitter with no line enabled: ID F with TXCS<7> set and one interrupt, a byte for ID F changing nothing, the line started again as VMS's console driver starts it |
 | t68_queflt | INSQUE and REMQUE with a link's page not valid or read only: the fault before anything is written, the queue as it was, one whole operation after the restart (VMS's image rundown loop) |
+| t69_remque_tnv | REMQUE with the successor's page not valid (Akio Itoh) |
+| t70_intlvl_race | A software interrupt at IPL 4 with the interval clock's request coming at 4096 different moments while it starts: both handlers once per pass (Akio Itoh) |
+| t71_krcalls | Code on a kernel read-only page, as 4.3BSD maps its text: CALLS, JSB, BSBW, a push; nothing faults (Akio Itoh) |
+| t72_wint_calls - t79_wint_nop | ADDL2 #11,(SP), then one instruction (CALLS, MOVL, PUSHL, ADDL2, MOVL to SP, BSBW, MOVL immediate, NOP) on a kernel read-only page: no write intent left for the fetch (Akio Itoh) |
+| t80_lc_ucode | The logical console alone, the microcode version request, the answer through RXDB, the terminal again, as VMS's SYSBOOT does (Akio Itoh) |
+| t81_lc_txint | The transmit interrupt for the logical console line, from the mask and from a byte it takes (Akio Itoh) |
+| t82_remque_p1 | REMQUE on a queue in P1 space, as VMS's (Akio Itoh) |
 
 ```
 make -C sim cputb                 # the CPU test bench
