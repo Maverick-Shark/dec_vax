@@ -20,11 +20,14 @@ registers; the exercisers load from the disk. Then PDP-11 compatibility
 mode (planned for M11), which the 8600 has: DEC's compatibility mode
 exerciser, EVKAD, passes, and so does EVKAE in full, on the board too.
 Then NetBSD 11.0, the rest of M9, which found three bugs in the core on the
-way and boots on the board. Now OpenVMS VAX 7.3 (M10): its first boots
-found the 8600 console's transmitter wrong with no line enabled and INSQUE
-and REMQUE not restartable, and TODR now comes from MiSTer's clock; Akio
-Itoh's port of the core to the Arty S7-50, which boots 4.3BSD and VAX/VMS
-V4.6, found the REMQUE bug too and an interrupt level race.
+way and boots on the board. Then OpenVMS VAX 7.3 (M10), which boots on
+the board: its first boots found the 8600 console's transmitter wrong with
+no line enabled and INSQUE and REMQUE not restartable, and TODR now comes
+from MiSTer's clock; Akio Itoh's port of the core to the Arty S7-50, which
+boots 4.3BSD and VAX/VMS V4.6, found the REMQUE bug too and an interrupt
+level race. 4.3BSD and VAX/VMS V4.6 boot on this core's full-system
+simulation too, 4.3BSD as the 8600's console booted it, with its own
+/boot; the board is next.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -443,11 +446,19 @@ simulation.
   code 5 at VMS's boot now and then (pull request #3, t70; this core
   failed it too).
 - 4.3BSD and VAX/VMS V4.6, as on Akio Itoh's Arty S7-50 port of this core
-  (its branch `arty-s7`): the same images should boot here - VMS V4.6
-  through VMB like V7.3, 4.3BSD's `/boot` loaded at 0 and started at 2,
-  as the 8600's console starts it (`tools/bsd43/mkboot43.py` makes /boot
-  into a program for the OSD's Load Program that does that). His tests
-  are in `tests/mmu` (t69-t82) and pass here.
+  (its branch `arty-s7`). `tools/bsd43/mkimage.py` installs 4.3BSD from
+  its distribution tape's files on the reference simulator's 8600, the
+  whole distribution on one RP07, with no getty on the DZ11 lines the core
+  does not have; 4.3BSD boots as the 8600's console booted it, with the
+  command files and the /boot of 4.3BSD's `/sys/consolerl`: the console
+  loaded /boot at 0 and started it at 2 with the boot device in R10 and
+  the flags in R11, which `tools/bsd43/mkboot43.py` turns into a program
+  for the OSD's Load Program. 4.3BSD prints for programs with even parity
+  in bit 7, for a 7-bit terminal: the OSD's *Terminal* option takes 7 bits
+  and parity (`vax_system.v`). VMS V4.6 comes from its tape with Akio
+  Itoh's installation (`tools/vms/mkvms46.py`, `stabackit.py`, and
+  `mkimage46.py` around them), and boots through VMB as V7.3 does. His
+  tests are in `tests/mmu` (t69-t82) and pass here.
 - The on-screen terminal answers what VMS's terminal driver asks a VT100
   (`SET TERMINAL/INQUIRE` at login): its device attributes for `ESC [ c`
   and `ESC Z`, its status and the cursor position (`vt_term.v`,
@@ -459,6 +470,8 @@ simulation.
   to each user.
 
 **Done when:** OpenVMS reaches `Username:` on the console and runs DCL.
+Done: the build of 29 November 2026 boots OpenVMS VAX 7.3 on the board
+and passes `mmutest.bin`'s 74 tests there.
 
 ### M11 - The rest of the 8600 (optional)
 
@@ -498,8 +511,8 @@ simulation.
 | Random-operand comparison with the reference simulator | decimal, string, floating point (done) | M6, M7 |
 | EDSAA + EVKAB, EVKAC, EVKAD, EVKAE | DEC's own exercisers under the 8600 Diagnostic Supervisor, booted from the RP07 | M9: the supervisor boots from the RP07 (simulation and board) and loads the four exercisers from it, which pass |
 | NetBSD/vax | a complete OS | M9: single user and `ls /` in the full-system simulation; boots on the board |
-| OpenVMS VAX 7.3 | the goal | M10: to `%DCL-S-SPAWNED` in the full-system simulation; the login prompt on the board next |
-| 4.3BSD, VAX/VMS V4.6 | the systems Akio Itoh's Arty S7 port of this core boots | M10: next, with his install scripts |
+| OpenVMS VAX 7.3 | the goal | M10: boots on the board (the build of 29 November 2026); in the full-system simulation to `%DCL-S-SPAWNED` |
+| 4.3BSD, VAX/VMS V4.6 | the systems Akio Itoh's Arty S7 port of this core boots | M10: images from the distributions (`tools/bsd43`, `tools/vms`); in the full-system simulation, 4.3BSD single user and multi-user to a root login, VMS V4.6 to DCL (`SHOW SYSTEM`); the board next |
 
 ## SVK, the vax-kernel repository
 

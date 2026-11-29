@@ -30,16 +30,20 @@ exerciser, all of its 4, and **EVKAE**, the privileged architecture
 exerciser, all of its 11 (see *Running the Diagnostic Supervisor and
 EVKAE*, *Running EVKAB*, *Running EVKAC* and *Running EVKAD*). On the board,
 the build of 24 November 2026 boots the supervisor from the disk and passes
-all four in full (EVKAB and EVKAC without QUICK), and `mmutest.bin`.
+all four in full (EVKAB and EVKAC without QUICK), and the build of 29
+November all 74 tests of `mmutest.bin`.
 The 8600's **I/O side** is there too: the physical address memory map,
 SBIA 0 with its interrupts and DMA, the 8600's machine checks, an **RH780
 Massbus adapter with two RP07 disks** whose contents are disk images on the
 SD card, mounted from the OSD, and a **DW780 Unibus adapter**, with no
 devices on its Unibus yet ([docs/IO.md](docs/IO.md)). The OSD boots a
 disk as the 8600's console does, through DEC's VMB (*Booting from a disk:
-VMB*): **NetBSD 11.0** boots from an RP07 on the board (*Booting NetBSD*),
-and **OpenVMS VAX 7.3**, the last VMS for the 8600, is the milestone under
-way (*Booting OpenVMS*).
+VMB*): **NetBSD 11.0** (*Booting NetBSD*) and **OpenVMS VAX 7.3**, the last
+VMS for the 8600 (*Booting OpenVMS*), boot from an RP07 on the board.
+**4.3BSD**, booted with its own /boot as the 8600's console booted it, and
+**VAX/VMS V4.6**, the systems Akio Itoh's Arty S7 port of the core boots,
+boot in the full-system simulation (*Booting 4.3BSD*, *Booting VAX/VMS
+V4.6*).
 See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 
 ```
@@ -499,6 +503,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Autostart | After a load, types `FR<start address><CR>G` into the monitor (*Boot* always starts, whatever this says) |
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
+| Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
 | UART Console In | Also accept keystrokes from `/dev/ttyS1`. Output always goes there |
 | Power-on Memory Test | On by default |
 | SDRAM Read Phase | *Calibrated* (default) uses what the memory test found; *Force 0..3* overrides it, for diagnosis only |
@@ -807,8 +812,8 @@ the OSD: *RP07 Unit 0* = the image, *Boot Device* `DBA0`, *Boot Flags* `0`,
 *VMB Memory Test* `Off` (or `On`, slower), then *Boot (VMB.EXE)*. With a
 time of day from MiSTer (*The time of year*, above) VMS takes the date from
 TODR; otherwise it asks for it (`DD-MMM-YYYY HH:MM`, then Return). This is
-how the reference simulator boots the image, and the core as far as its
-simulation has gone (to `%STDRV-I-STARTUP`, below):
+how the image boots on the board (the build of 29 November 2026) and on
+the reference simulator:
 
 ```
 %SYSBOOT-I-SYSBOOT Mapping the SYSDUMP.DMP on the System Disk
@@ -874,9 +879,10 @@ hung the same way, and fixed it first (pull request #2,
 build of 28 November, without either, stopped after `%STDRV-I-STARTUP`
 just so. In simulation, with the fix, VMS goes on to
 `%DCL-S-SPAWNED, process SYSTEM_1 spawned` (2 360 million clocks, 44
-million instructions). At some 5 000 instructions a second the simulation
-needs hours for the hundred million instructions the reference simulator
-counts to the login prompt, which the board does in minutes.
+million instructions), and on the board the build of 29 November, with
+both fixes, boots VMS to the login prompt. (At some 5 000 instructions a
+second the simulation needs hours for the hundred million instructions the
+reference simulator counts to the login prompt; the board, minutes.)
 
 Akio Itoh's port found one more: VMS 4.6 and 7.3 halted at boot now and
 then with halt code 5, a machine check while initiating an interrupt. The
@@ -887,6 +893,203 @@ the hardware path and read an SBIA register that does not exist. It reads
 the level once now (pull request #3; `tests/mmu/t70_intlvl_race.s` takes
 a software interrupt 4096 times, with the clock coming at a different
 moment each time, and failed on this core at pass 1857 before).
+
+### Booting 4.3BSD
+
+4.3BSD (Berkeley, June 1986) runs on the 8600: its GENERIC kernel reads
+the system ID, takes the 8600's way through its autoconfiguration
+(`SBIA0 at IO adaptor 0`), and the distribution brings what the 8600's
+console needs to boot it, in `/sys/consolerl`: the files that went on the
+console's own RL02 - `boot`, which is 4.3BSD's `/boot`, and the command
+files `defboo.hp` (to be copied to `defboo.com`, the default boot
+command file), `hpsboo.com` and `anyboo.com`. They boot without VMB:
+
+```
+INIT                    ! SRM processor init
+UNJAM                   ! UNJAM SBIA's and enable master sbia interrupts
+INIT/PAMM               ! INIT physical address memory map
+DEPOSIT CSWP 8          ! Turn off the cache - System will enable cache
+DEPOSIT R10 0           ! 'hp' drive type - mba0 - drive 0
+DEPOSIT R11 0           ! Software boot flags (multi user mode)
+LOAD/START:0 BOOT.      ! Load 'boot.' at memory location 0
+START 2                 ! Start 'boot.' at the address 2
+```
+
+**The disk image.** 4.3BSD is not part of this project. You need the nine
+files of its distribution tape as The Unix Heritage Society keeps them
+(`https://www.tuhs.org/Archive/Distributions/UCB/4BSD/4.3BSD/`: `stand`,
+`miniroot`, `rootdump`, `srcsys.tar`, `usr.tar`, `vfont.tar`, `src.tar`,
+`new.tar` and `ingres.tar`, gzipped, 34 MB) and the reference simulator's
+VAX 8600 with Python's `pexpect`. With the files in `software/43bsd/`:
+
+```
+python3 tools/bsd43/mkimage.py software/43bsd software/43bsd/43bsd-rp07.dsk --boot software/43bsd
+```
+
+installs it in a minute and a half as 4.3BSD's installation manual does.
+The files go on a tape image in their order, with the original tape's
+record sizes. `/boot`, loaded at 0 and started at 2 with R10 and R11 set,
+boots the miniroot from RP07 unit 1, whose `xtr` makes the root file
+system on unit 0 and restores the root dump from the tape; then, single
+user on the new root, `/usr` on hp0h (usr.tar, with srcsys.tar in
+`/usr/sys`, vfont.tar in `/usr/lib/vfont` and ingres.tar in `/usr/ingres`)
+and `/usr/src` on hp0g (src.tar, with new.tar in `/usr/src/new`): the whole
+distribution, some 100 MB of the RP07's 516. Two things are changed for the
+core: `/etc/fstab` for the RP07's three file systems, and no getty on the
+DZ11's lines `tty00`-`tty07` in `/etc/ttys`, as the core has no DZ11 (the
+original stays in `/etc/ttys.orig`). Then the image boots once more on the
+reference simulator with only what the core has, multi-user to `login:`,
+and root halts it. The way through the installation is Akio Itoh's
+(`make43.sh` in his Arty S7 port). 4.3BSD comes under the University of
+California's licence and, for its AT&T parts, Caldera's licence for
+ancient UNIX; `.gitignore` keeps `software/43bsd/` out of the repository.
+
+**On the core.** `--boot` also writes three boot programs, one for each
+command file: `boot43.bin` (`defboo.hp`, multi-user), `boot43_single.bin`
+(`hpsboo.com`, single user) and `boot43_ask.bin` (`anyboo.com`: `/boot`
+asks for the file, `hp(0,0)vmunix`, and the kernel for the root device,
+`hp0`, then single user). Each is 4.3BSD's `/boot` with a few
+instructions in front (`tools/bsd43/mkboot43.py`): the OSD loads it at
+10000 and starts it there, and it does what the command file did after the
+console's INIT - CSWP = 8, `/boot` moved to 0, R10 and R11, a jump to 2.
+Copy the image and the programs to the SD card, and in the OSD:
+
+1. *RP07 Unit 0* = `43bsd-rp07.dsk`, *Terminal* = `7 bits` (below);
+2. *Load Address* = `0x00010000`, *Start Address* = *Load address*,
+   *Autostart* = Yes;
+3. *Load Program* -> `boot43.bin`.
+
+```
+Boot
+: hp(0,0)vmunix
+279844+80872+100324 start 0x12f8
+4.3 BSD UNIX #1: Fri Jun  6 19:55:29 PDT 1986
+    karels@monet.Berkeley.EDU:/usr/src/sys/GENERIC
+real mem  = 33554432
+SYSPTSIZE limits number of buffers to 93
+avail mem = 31727616
+using 93 buffers containing 761856 bytes of memory
+SBIA0 at IO adaptor 0 address 0x20080000
+uba0 at tr3
+ec0: mem 0-7fff
+mba0 at tr8
+hp0 at mba0 drive 0
+hp1 at mba0 drive 1
+Changing root device to hp0a
+Automatic reboot in progress...
+...
+4.3 BSD UNIX (myname.my.domain) (console)
+
+login:
+```
+
+The core's full-system simulation goes this way to the root device (246
+million clocks, 4.9 s at 50 MHz) and, with `boot43_single.bin`, to the
+single-user shell (`erase ^?, kill ^U, intr ^C` and `#` at 522 million
+clocks: 4.3BSD's init sleeps five seconds first), where `df`, `mount
+/dev/hp0h /usr`, `ls -l /usr` and `date` work as on the reference
+simulator; then Ctrl+D takes it through `/etc/rc` and its daemons to the
+getty's `login:` (1 511 million clocks) and `root` logs in. (`/etc/rc`
+checks the file systems only at an automatic boot, so that part, `fsck
+-p`, is the reference simulator's above.) `ec0`, a 3Com Ethernet's memory
+probe, shows on both.
+
+`root` logs in without a password. `/etc/halt` or `shutdown -h now` syncs
+the disks and ends with `halting (in tight loop); hit ^P HALT`: Ctrl+P
+halts the CPU, as on the 8600's console. `sync` before switching off or
+loading something else.
+
+**7 bits.** 4.3BSD's console driver sends what programs print with even
+parity in bit 7 (`cnstart` in `/sys/vax/cons.c` adds the parity bit of
+`partab` to every character), for the terminals of its day, set to 7 bits
+and parity. The kernel's own messages go out without it, so on 8 bits
+the boot messages look right and then half of the characters of `/etc/rc`'s
+messages and of `login:` come out as Latin-1 ones (`g` and `n` of `login:`
+as a c with a cedilla and an i with a circumflex). *Terminal*
+`7 bits` takes bit 7 for the parity bit and leaves it out, as a VT100 set
+to 7 bits does (`vax_system.v`); VMS and NetBSD work either way, but for
+characters beyond ASCII.
+
+**The date.** TODR holds no year: 4.3BSD takes the year from the root file
+system's time and puts TODR's day in it, and the distribution's file
+systems are of 1986, so 4.3BSD runs on MiSTer's day and time in 1986. It
+also takes TODR for GMT, where MiSTer's is local time, and shows PST
+(GENERIC's `timezone 8 dst`). `date yymmddhhmm` sets it; 4.3BSD's `date`
+reads the year as 19yy.
+
+### Booting VAX/VMS V4.6
+
+VAX/VMS V4.6 (June 1987) boots as V7.3 does, through VMB from the RP07.
+V4 has no licence management.
+
+**The disk image.** You need the V4.6 distribution tape, BB-BT05D-BE, as a
+tape image (`BB-BT05D-BE_VMS_4.6_87.tap`, or `.tap.gz`), the reference
+simulator's VAX 8600 and the Files-11 utility `ods2` (in the reference
+simulator's companion repository `simtools`, `extracters/ods2`). With the
+tape in `software/vms/`:
+
+```
+python3 tools/vms/mkimage46.py software/vms/BB-BT05D-BE_VMS_4.6_87.tap.gz software/vms/vms46-rp07.dsk
+```
+
+makes the image in about five minutes, with Akio Itoh's installation for
+his Arty S7 port (`tools/vms/mkvms46.py`, `tools/vms/stabackit.py`). The
+8600's standalone BACKUP came on the console's RL02, not on the tape, so
+`stabackit.py` builds one as STABACKIT.COM would, from the tape's own
+REQUIRED and LIBRARY save sets onto a new Files-11 RP07; the reference
+8600 boots it conversationally with STABACKIT's SYSGEN parameters and
+restores REQUIRED onto the RP07, which then boots into VMS's installation
+(the date, the tape drive, no to the cluster questions, LIBRARY and
+OPTIONAL from the tape, the passwords of `SYSTEM`, `SYSTEST` and `FIELD`:
+`--password`, `VAXMISTER` by default, AUTOGEN). Then `SYSTEM` logs in and
+sets the SYSGEN parameters DUMPBUG to 0, so that a shutdown does not end
+by writing a crash dump of the 32 MB, and TIMEPROMPTWAIT to 0, so that
+with no time in TODR VMS takes the time it saved last instead of asking;
+it is shut down, booted once more with only what the core has, and shut
+down again.
+
+**On the core.** As for V7.3: *RP07 Unit 0* = the image, *Boot Device*
+`DBA0`, *Boot Flags* `0`, *VMB Memory Test* `Off`, then *Boot (VMB.EXE)*.
+The date comes from TODR. After `SYSTEM job terminated`, Return, then
+`Username:` `SYSTEM`, `Password:` `VAXMISTER`; `@SYS$SYSTEM:SHUTDOWN`
+stops it. In the core's full-system simulation:
+
+```
+   VAX/VMS Version  KG  15-Jun-1987 10:00
+
+%%%%%%%%%%%  OPCOM  29-NOV-2026 09:04:28.73  %%%%%%%%%%%
+Logfile has been initialized by operator _OPA0:
+Logfile is SYS$SYSROOT:[SYSMGR]OPERATOR.LOG;2
+
+%SET-I-INTSET, login interactive limit = 64, current interactive value = 0
+  SYSTEM       job terminated at 29-NOV-2026 09:04:30.51
+
+Username: SYSTEM
+Password:
+        Welcome to VAX/VMS version  KG
+    Last interactive login on Sunday, 29-NOV-2026 09:03
+$ SHOW SYSTEM
+VAX/VMS  KG   on node  29-NOV-2026 09:04:33.66   Uptime    0 00:00:16
+  Pid    Process Name    State  Pri      I/O       CPU       Page flts Ph.Mem
+00000100 NULL            COM      0        0   0 00:00:04.09         0      0
+00000101 SWAPPER         HIB     16        0   0 00:00:00.08         0      0
+00000104 ERRFMT          HIB      8       14   0 00:00:00.14        70     98
+00000105 OPCOM           LEF      6       15   0 00:00:00.21       154    187
+00000106 JOB_CONTROL     HIB      8       13   0 00:00:00.16        83    213
+00000107 SYSTEM          CUR      4       40   0 00:00:00.64       341    381
+$
+```
+
+The banner comes 96 million clocks after the OSD's *Boot*, `job
+terminated` after 770 million (15.4 s at 50 MHz), and `Username:` 8
+million after the Return. (The date there is the one VMS saved at the
+image's last shutdown: the simulation's clock was two days behind it, and
+with TIMEPROMPTWAIT 0 VMS keeps the saved time.) A Return typed while VMS
+is still writing the `job terminated` line is lost - by VMS: the reference
+simulator loses it too when its console is made as slow - so wait for the
+line to end. Akio Itoh's README (`arty/README.md` in his branch) has a
+quick reference of DCL for V4.6, and how he installed VAX C and VAX
+FORTRAN.
 
 ### Loading and running a program
 
@@ -1767,11 +1970,8 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   the architecture allows, and hold off interrupts until they finish: some
   tens of microseconds for EDITPC and the decimal ones, but tens of
   milliseconds for a MOVTC of 65535 bytes.
-- **VMS, to the end.** VMB boots the Diagnostic Supervisor and NetBSD from
-  an RP07 (*Booting from a disk: VMB*, *Booting NetBSD*), and OpenVMS VAX
-  7.3 runs its startup procedure in the full-system simulation; the login
-  prompt on the board is what milestone 10 is waiting for (*Booting
-  OpenVMS*).
+- **4.3BSD and VAX/VMS V4.6 on the board.** Both boot in the full-system
+  simulation (*Booting 4.3BSD*, *Booting VAX/VMS V4.6*); the board is next.
 - **The 8600 console's other lines.** No remote services port (modem), no
   environmental monitoring module, no console command strings (the logical
   console's request 20, which diagnostics such as EDKAX use); no console
@@ -1827,6 +2027,12 @@ SESSION="@WBMINFO|!Cck_wbm|@job terminated|!Cck_startup|~|@Username:|SYSTEM~|\
 @Password:|VAXMISTER~|@\$ " sim/obj_save/Vtb_top software/vmb.exe 1 ""
                                  # OpenVMS: %WBM after 280 million clocks (half an hour),
                                  # then hours of its startup procedure; checkpoints on the way
+TERM7=1 NOTEST=1 DISK0=43bsd.dsk UNTIL="Changing root device" BUDGET=3000000000 \
+SESSION="@# |df~|@# " sim/obj_fast/Vtb_top software/43bsd/boot43_single.bin 3 ""
+                                 # 4.3BSD single user (TERM7: the OSD's Terminal 7 bits)
+BOOT=1 BOOTR5=80 NOTEST=1 DISK0=vms46.dsk UNTIL="VAX/VMS Version" BUDGET=3000000000 \
+SESSION="@job terminated|!W100000000|~|@Username:|SYSTEM~|@Password:|VAXMISTER~|@\$ " \
+    sim/obj_fast/Vtb_top software/vmb.exe 1 ""   # VAX/VMS V4.6: Return 2 s after STARTUP
 IMAGE=software/evkab_ds.bin TRACE=1 tests/evkae/run_sim.sh 134:144   # EVKAB's string tests
 IMAGE=software/evkac_ds.bin TRACE=1 QUICK=1 BUDGET=2000000000 \
     tests/evkae/run_sim.sh 1:98  # EVKAC, floating point (QUICK: about an hour)
@@ -1932,7 +2138,15 @@ them.
 - Akio Itoh (itoh5588) ported the core to the Digilent Arty S7-50 (his
   branch `arty-s7` boots 4.3BSD and VAX/VMS V4.6) and sent back the fixes
   of REMQUE and of the interrupt level, with `tests/mmu/t69`, `t70`, and
-  the tests `t71`-`t82` taken from his branch; BSD 2-Clause.
+  the tests `t71`-`t82` taken from his branch; his VAX/VMS V4.6
+  installation, `tools/vms/mkvms46.py` and `tools/vms/stabackit.py`, is
+  here as he wrote it, and `tools/bsd43/mkimage.py` follows his way through
+  the 4.3BSD installation; BSD 2-Clause.
+- 4.3BSD is the University of California's (the Computer Systems Research
+  Group, Berkeley), with AT&T's parts under Caldera's licence for ancient
+  UNIX; The Unix Heritage Society keeps its distribution. None of it is in
+  this repository: `tools/bsd43` makes a disk from your copy, and
+  `.gitignore` keeps `software/43bsd/` out.
 - MiSTer framework (`sys/`) and `dec_vax.sv`: from Template_MiSTer, GPL v2 or later.
 - Terminal font: Spleen 8x16 (c) Frederic Cambus, BSD 2-Clause
   (`rtl/mister/LICENSE.spleen`).
