@@ -73,6 +73,7 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 //  21:20   boot flags (R5): 0 = 0, 1 = 10 (diagnostic supervisor),
 //          2 = 1 (conversational), 3 = 8 (boot block)
 //  22      VMB memory test: 0 = on, 1 = off (R5<7>)
+//  23      terminal: 0 = 8 bits, 1 = 7 bits (the eighth bit is parity)
 //  122:121 aspect ratio
 
 `include "build_id.v"
@@ -92,6 +93,7 @@ localparam CONF_STR = {
 	"-;",
 	"O[6:5],Text Color,Green,Amber,White;",
 	"O[7],Keyboard,US,ES;",
+	"O[23],Terminal,8 bits,7 bits;",
 	"O[8],UART Console In,Off,On;",
 	"O[15],Ctrl+P,Halts the CPU,Is a character;",
 	"T[14],Halt CPU (Ctrl+P);",
@@ -276,6 +278,7 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	                  2'b00, status[21:20] == 2'd2}),
 	.color          (status[6:5]),
 	.kbd_es         (status[7]),
+	.term_7bit      (status[23]),
 	.uart_console   (status[8]),
 	.ctrlp_halt     (~status[15]),
 	.halt_osd       (hl_go),

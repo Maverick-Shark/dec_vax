@@ -51,6 +51,7 @@ module vax_system #(
 	input      [31:0] boot_r5,      // OSD Boot: VMB's boot flags (R5)
 	input       [1:0] color,
 	input             kbd_es,
+	input             term_7bit,    // the terminal takes 7 bits and parity
 	input             uart_console,
 	input             ctrlp_halt,   // Ctrl+P halts the CPU instead of being typed
 	input             halt_osd,     // one clock pulse: halt the CPU (OSD)
@@ -394,8 +395,16 @@ module vax_system #(
 	wire       ans_valid;
 	wire       ans_take;
 
+	// A terminal set to 7 bits, as a VT100 can be, takes the eighth bit of
+	// each character for parity and leaves it out. 4.3BSD needs that: its
+	// console driver sends every character it prints for a program with
+	// even parity in bit 7 (cnstart, partab), so on 8 bits half of them
+	// would come out as other, Latin-1, characters. The MiSTer UART gets
+	// the same 7 bits.
+	wire [7:0] tto_char = term_7bit ? {1'b0, rx_data[6:0]} : rx_data;
+
 	// the self test writes to the screen before the CPU is released
-	wire [7:0] term_data  = st_busy ? st_char : rx_data;
+	wire [7:0] term_data  = st_busy ? st_char : tto_char;
 	wire       term_valid = st_busy ? st_stb  : rx_valid;
 
 	vt_term term (

@@ -26,6 +26,8 @@
 //               which is what a real module holds at power-up
 //   RTC         the time of day the HPS sends at load (TODR, vax_toy.v):
 //               "YYYY-MM-DD HH:MM:SS" (default 2026-11-27 10:00:00), or none
+//   TERM7       the OSD's Terminal 7 bits: bit 7 of what the CPU prints is
+//               parity, left out on the screen, the UART and in TTOLOG/SESSION
 //   UNTIL/UNTIL2/BUDGET/HALT/BANNER/FAULT/SESSION  see below
 //   SESSION     tokens separated by '|': text is typed, "@text" waits for
 //               text to appear on the console (BUDGET clocks at most) after
@@ -238,6 +240,7 @@ static void tick() {
 	}
 	if (R->tb_top__DOT__sys__DOT__rx_valid) {
 		unsigned char c = R->tb_top__DOT__sys__DOT__rx_data;
+		if (tb->term_7bit) c &= 0x7f;	// what the terminal shows
 		tto_log.push_back((char)c);
 		if (c == 0x1b) fputs("<ESC>", stdout);
 		else if (c == '\r') ;
@@ -604,6 +607,7 @@ int main(int argc, char **argv) {
 
 	tb->clk = 0; tb->rst_mem = 1; tb->rst_sys = 1;
 	tb->load_base = base; tb->autostart = getenv("NOAUTO") ? 0 : 1; tb->color = 0; tb->kbd_es = 0;
+	tb->term_7bit = getenv("TERM7") ? 1 : 0;	// the OSD's Terminal: 7 bits
 	tb->ps2_key = 0; tb->ioctl_download = 0; tb->ioctl_wr = 0;
 	tb->start_200 = getenv("START200") ? 1 : 0;
 	tb->boot_unit = getenv("BOOTUNIT") ? atoi(getenv("BOOTUNIT")) & 1 : 0;
