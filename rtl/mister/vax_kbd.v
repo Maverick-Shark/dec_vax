@@ -5,8 +5,14 @@
 //  ISO Latin-1 / DEC MCS codes (n tilde = F1h, c cedilla = E7h, ...).
 //
 //  Special keys:  Enter -> CR, Backspace -> DEL (7Fh, VMS delete), Tab, Esc,
-//                 Delete -> DEL, cursor keys -> ESC [ A..D,
-//                 F1..F4 -> PF1..PF4 (ESC O P..S), keypad -> digits/operators.
+//                 Delete -> DEL, cursor keys -> ESC [ A..D, or ESC O A..D in
+//                 the terminal's cursor key mode (ckm, DECCKM),
+//                 F1..F4 -> PF1..PF4 (ESC O P..S), keypad -> digits/operators,
+//                 or in the terminal's keypad application mode (kpam, DECKPAM)
+//                 the VT100 keypad: 0-9 . Enter -> ESC O p..y, n, M; the
+//                 PC keypad's right column - and + -> the VT100's - and ,
+//                 (ESC O m, l); its top row NumLock / * -> PF1 PF2 PF3 (PF4
+//                 is F4), as the VT100 keypad has PF1-PF4 on top.
 //  Ctrl+key -> key & 1Fh for keys in 40h..7Fh. Caps Lock affects letters only.
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
@@ -20,6 +26,8 @@ module vax_kbd (
 	input            rst,
 	input     [10:0] ps2_key,    // [10] toggle, [9] pressed, [8] extended, [7:0] code
 	input            layout_es,
+	input            ckm,        // the terminal's cursor key mode
+	input            kpam,       // the terminal's keypad application mode
 
 	output reg [7:0] data,
 	output reg       valid       // one byte per clock while a key sequence drains
@@ -130,6 +138,24 @@ module vax_kbd (
 		end
 	endfunction
 
+	// the VT100 keypad in application mode: the final of ESC O x, 0 = none
+	function [7:0] kp_app;
+		input [7:0] code;
+		begin
+			case (code)
+			8'h70: kp_app = "p"; 8'h69: kp_app = "q"; 8'h72: kp_app = "r";
+			8'h7A: kp_app = "s"; 8'h6B: kp_app = "t"; 8'h73: kp_app = "u";
+			8'h74: kp_app = "v"; 8'h6C: kp_app = "w"; 8'h75: kp_app = "x";
+			8'h7D: kp_app = "y"; 8'h71: kp_app = "n";          // .
+			8'h7B: kp_app = "m";          // - (VT100 -)
+			8'h79: kp_app = "l";          // + (VT100 ,)
+			8'h77: kp_app = "P";          // NumLock: PF1
+			8'h7C: kp_app = "R";          // *: PF3
+			default: kp_app = 8'h00;
+			endcase
+		end
+	endfunction
+
 	reg        last_toggle;
 	reg        lshift, rshift, lctrl, rctrl, altgr, caps;
 	reg  [7:0] seq0, seq1, seq2;      // pending bytes, seq0 goes out first
@@ -213,20 +239,30 @@ module vax_kbd (
 					8'h04: begin seq0 <= 8'h1B; seq1 <= "O"; seq2 <= "R"; nseq <= 2'd3; end // F3 PF3
 					8'h0C: begin seq0 <= 8'h1B; seq1 <= "O"; seq2 <= "S"; nseq <= 2'd3; end // F4 PF4
 					default:
-						if (ch != 8'h00) begin
+						if (kpam && kp_app(code) != 8'h00) begin
+							seq0 <= 8'h1B; seq1 <= "O"; seq2 <= kp_app(code); nseq <= 2'd3;
+						end else if (ch != 8'h00) begin
 							seq0 <= ch;
 							nseq <= 2'd1;
 						end
 					endcase
 				end else begin
 					case (code)
-					8'h75: begin seq0 <= 8'h1B; seq1 <= "["; seq2 <= "A"; nseq <= 2'd3; end // up
-					8'h72: begin seq0 <= 8'h1B; seq1 <= "["; seq2 <= "B"; nseq <= 2'd3; end // down
-					8'h74: begin seq0 <= 8'h1B; seq1 <= "["; seq2 <= "C"; nseq <= 2'd3; end // right
-					8'h6B: begin seq0 <= 8'h1B; seq1 <= "["; seq2 <= "D"; nseq <= 2'd3; end // left
+					8'h75: begin seq0 <= 8'h1B; seq1 <= ckm ? "O" : "["; seq2 <= "A"; nseq <= 2'd3; end // up
+					8'h72: begin seq0 <= 8'h1B; seq1 <= ckm ? "O" : "["; seq2 <= "B"; nseq <= 2'd3; end // down
+					8'h74: begin seq0 <= 8'h1B; seq1 <= ckm ? "O" : "["; seq2 <= "C"; nseq <= 2'd3; end // right
+					8'h6B: begin seq0 <= 8'h1B; seq1 <= ckm ? "O" : "["; seq2 <= "D"; nseq <= 2'd3; end // left
 					8'h71: begin seq0 <= 8'h7F; nseq <= 2'd1; end                          // Delete
-					8'h5A: begin seq0 <= 8'h0D; nseq <= 2'd1; end                          // keypad Enter
-					8'h4A: begin seq0 <= "/";   nseq <= 2'd1; end                          // keypad /
+					8'h5A: if (kpam) begin                                                  // keypad Enter
+						seq0 <= 8'h1B; seq1 <= "O"; seq2 <= "M"; nseq <= 2'd3;
+					end else begin
+						seq0 <= 8'h0D; nseq <= 2'd1;
+					end
+					8'h4A: if (kpam) begin                                                  // keypad /: PF2
+						seq0 <= 8'h1B; seq1 <= "O"; seq2 <= "Q"; nseq <= 2'd3;
+					end else begin
+						seq0 <= "/"; nseq <= 2'd1;
+					end
 					default: ;
 					endcase
 				end

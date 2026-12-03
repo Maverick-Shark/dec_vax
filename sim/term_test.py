@@ -14,6 +14,8 @@ import copy
 
 import pyte
 from pyte import charsets as cs
+from pyte import modes as mo
+from pyte.screens import Margins, Savepoint
 
 ESC = '\x1b'
 COLS, ROWS = 80, 30
@@ -32,17 +34,81 @@ pyte.charsets.MAPS['0'] = ''.join(chr(_GFX[i - 0x5F]) if 0x5F <= i <= 0x7E else 
 class VT100Screen(pyte.Screen):
     """pyte with genuine VT100 details: the pending-wrap cursor sits on the
     last column for movements and erases, DECRC does not pop the saved state
-    and, with nothing saved, homes the cursor with normal rendition."""
+    and, with nothing saved, homes the cursor with normal rendition. And with
+    a scrolling region as DEC's VT100 has it (VT100 User Guide): ESC [ A and
+    ESC [ B stop at the margin only when the cursor starts inside the region
+    (pyte: always), so LF and RI below or above it go on to the screen's
+    edge; in origin mode a position past the region stays at its margin
+    (pyte: ignored); ESC [ r with a parameter missing takes line 1 or the
+    last line (pyte: the current margin) and homes the cursor; DECSC saves
+    no modes (pyte: DECOM and DECAWM). Insert and delete line move blank
+    lines too (pyte keeps the old text where a never written line should
+    come in)."""
+
+    def _limits(self):
+        return self.margins or Margins(0, self.lines - 1)
 
     def _unwrap(self):
         if self.cursor.x == self.columns:
             self.cursor.x = self.columns - 1
 
     def cursor_up(self, count=None):
-        self._unwrap(); super().cursor_up(count)
+        self._unwrap()
+        top, _ = self._limits()
+        lim = top if self.cursor.y >= top else 0
+        self.cursor.y = max(self.cursor.y - (count or 1), lim)
 
     def cursor_down(self, count=None):
-        self._unwrap(); super().cursor_down(count)
+        self._unwrap()
+        _, bottom = self._limits()
+        lim = bottom if self.cursor.y <= bottom else self.lines - 1
+        self.cursor.y = min(self.cursor.y + (count or 1), lim)
+
+    def cursor_position(self, line=None, column=None):
+        if self.margins is not None and mo.DECOM in self.mode:
+            self.cursor.y = min((line or 1) - 1 + self.margins.top, self.margins.bottom)
+            self.cursor.x = (column or 1) - 1
+            self.ensure_hbounds()
+            return
+        super().cursor_position(line, column)
+
+    def set_margins(self, top=None, bottom=None):
+        top, bottom = top or 1, bottom or self.lines
+        if top == 1 and bottom >= self.lines:
+            self.margins = None
+            self.cursor_position()
+            return
+        super().set_margins(top, bottom)
+
+    def save_cursor(self):
+        self.savepoints.append(Savepoint(copy.copy(self.cursor), self.g0_charset,
+                                         self.g1_charset, self.charset, False, False))
+
+    # pyte leaves a line as it was when the line that should move into it
+    # was never written (not in its buffer); a moved blank line is blank
+    def insert_lines(self, count=None):
+        count = count or 1
+        top, bottom = self._limits()
+        if top <= self.cursor.y <= bottom:
+            for y in range(bottom, self.cursor.y - 1, -1):
+                src = y - count
+                if src >= self.cursor.y and src in self.buffer:
+                    self.buffer[y] = self.buffer.pop(src)
+                else:
+                    self.buffer.pop(y, None)
+            self.carriage_return()
+
+    def delete_lines(self, count=None):
+        count = count or 1
+        top, bottom = self._limits()
+        if top <= self.cursor.y <= bottom:
+            for y in range(self.cursor.y, bottom + 1):
+                src = y + count
+                if src <= bottom and src in self.buffer:
+                    self.buffer[y] = self.buffer.pop(src)
+                else:
+                    self.buffer.pop(y, None)
+            self.carriage_return()
 
     def cursor_forward(self, count=None):
         self._unwrap(); super().cursor_forward(count)
@@ -64,12 +130,16 @@ class VT100Screen(pyte.Screen):
     def restore_cursor(self):
         if self.savepoints:
             sp = self.savepoints[-1]
-            self.savepoints.append(sp._replace(cursor=copy.copy(sp.cursor)))
+            self.g0_charset, self.g1_charset = sp.g0_charset, sp.g1_charset
+            self.charset = sp.charset
+            self.cursor = copy.copy(sp.cursor)
+            self.ensure_hbounds()
+            self.ensure_vbounds()
         else:
             self.cursor.attrs = self.default_char
             self.g0_charset = self.g1_charset = cs.LAT1_MAP
             self.charset = 0
-        super().restore_cursor()
+            self.cursor.x = self.cursor.y = 0
 
 
 def reference(data):
@@ -145,6 +215,29 @@ def deterministic():
                              ESC + ')0\x0eaf`\x0f ok')
     tests['latin1'] = 'Espa\xf1a \xbfqu\xe9? \xa1s\xed! \xe7\xc7\xba\xaa'
     tests['bel and nul'] = 'a\x07b\x00c\x7fd'
+    fill = ''.join('ROW %02d %s\r\n' % (i, chr(65 + i % 26) * 60) for i in range(29)) + 'LAST'
+    tests['region scroll'] = (fill + ESC + '[5;12r' + ESC + '[12;1H' + 'one\r\ntwo\r\nthree' +
+                              ESC + '[5;1H' + ESC + 'M' + ESC + 'Mup' + ESC + '[r' + 'home')
+    tests['region bounds'] = (fill + ESC + '[10;20r' + ESC + '[15;5H' + ESC + '[20A' + 'T' +
+                              ESC + '[25B' + 'B' + ESC + '[25;5H' + ESC + '[20A' + 'U' +
+                              ESC + '[5;9H' + ESC + '[20B' + 'D' + ESC + '[30;1H\n\nx' +
+                              ESC + '[1;1H' + ESC + 'M' + ESC + 'My')
+    tests['origin mode'] = (fill + ESC + '[8;16r' + ESC + '[?6h' + 'o' + ESC + '[3;4Hp' +
+                            ESC + '[40;4Hq' + ESC + '[1;1H' + ESC + 'M' + 'r' +
+                            ESC + '[?6l' + 's' + ESC + '[3;4Ht' + ESC + '[r')
+    tests['region default bottom'] = (fill + ESC + '[20r' + ESC + '[30;1H\nb' + ESC + '[;10r' +
+                                      ESC + '[10;1H\n\nc' + ESC + '[r' + ESC + '[2;2r' + 'd')
+    tests['insert delete line'] = (fill + ESC + '[5;20r' + ESC + '[10;7H' + ESC + '[2L' + 'ins' +
+                                   ESC + '[12;3H' + ESC + '[3M' + 'del' + ESC + '[19;1H' +
+                                   ESC + '[9L' + ESC + '[2;1H' + ESC + '[L' + ESC + '[r' +
+                                   ESC + '[3;1H' + ESC + '[40M' + ESC + '[29;1H' + ESC + '[L')
+    tests['autowrap off'] = ('A' * 85 + ESC + '[?7l' + '\r\n' + 'B' * 85 + 'Z' + ESC + '[?7h' +
+                             'C' + '\r\n' + 'D' * 80 + ESC + '[?7l' + 'E' + ESC + '[?7h' + 'F')
+    tests['tab stops'] = ('a\tb' + ESC + '[3g' + '\tc\r' + ESC + '[5C' + ESC + 'H' + ESC + '[20C' +
+                          ESC + 'H\r\td\te\tf\r' + ESC + '[5C' + ESC + '[g\r\tg\r\n\th' +
+                          ESC + 'c' + 'i\tj')
+    tests['save restore modes'] = (ESC + '[5;10r' + ESC + '[?6h' + ESC + '[3;3H' + ESC + '7' +
+                                   ESC + '[?6l' + ESC + '[1;1H' + ESC + '8' + 'k' + ESC + '[r' + 'l')
     return tests
 
 
@@ -155,9 +248,11 @@ def reports():
     rows and columns; not ESC [ ? 6 n)."""
     data = ('abc' + ESC + '[c' + ESC + '\\' + ESC + 'Z' + ESC + '[0c' + ESC + '[>c' +
             ESC + '[5n\r\n\n\n' + ESC + '[12;34H' + ESC + '[6n' + ESC + '[3;7H' +
-            ESC + '[6n' + ESC + '[30;80H' + ESC + '[6n' + ESC + '[?6n')
+            ESC + '[6n' + ESC + '[30;80H' + ESC + '[6n' + ESC + '[?6n' +
+            ESC + '[5;20r' + ESC + '[?6h' + ESC + '[3;7H' + ESC + '[6n' + ESC + '[?6l' +
+            ESC + '[r')
     want = ([ESC + '[?1;0c'] * 3 + [ESC + '[0n', ESC + '[12;34R', ESC + '[3;7R',
-                                    ESC + '[30;80R'])
+                                    ESC + '[30;80R', ESC + '[3;7R'])
     with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as f:
         f.write(data.encode('latin-1'))
         fn = f.name
@@ -166,6 +261,35 @@ def reports():
     got = ''.join(ESC if a == 'ESC' else a for a in got)
     ok = got == ''.join(want)
     print('%-28s %s' % ('reports', 'OK' if ok else 'FAIL: %r' % got))
+    return ok
+
+
+def keys():
+    """The keyboard with the terminal's modes: cursor keys ESC [ A or, after
+    ESC [ ? 1 h, ESC O A; the keypad digits and operators, or after ESC =
+    the VT100 keypad (ESC O p..y, n, M, m, l; NumLock / * as PF1-PF3); ESC
+    [ ? 1 l, ESC > and ESC c take them back."""
+    ev = [(0x75, 1), (0x73, 0), (0x77, 0), (0x4A, 1), (0x7C, 0), (0x7B, 0), (0x79, 0),
+          (0x5A, 1), (0x71, 0), (0x70, 0)]
+    lines = ''.join('%x 1 %d\n%x 0 %d\n' % (c, e, c, e) for c, e in ev)
+    with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+        f.write(lines)
+        kf = f.name
+    normal = '1B 5B 41 35 2F 2A 2D 2B 0D 2E 30'
+    app = '1B 4F 41 1B 4F 75 1B 4F 50 1B 4F 51 1B 4F 52 1B 4F 6D 1B 4F 6C 1B 4F 4D 1B 4F 6E 1B 4F 70'
+    ok = True
+    for modes, want in (('', normal), (ESC + '[?1h' + ESC + '=', app),
+                        (ESC + '[?1h' + ESC + '=' + ESC + '[?1l' + ESC + '>', normal),
+                        (ESC + '[?1h' + ESC + '=' + ESC + 'c', normal)):
+        with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as f:
+            f.write(modes.encode('latin-1') or b'\0')
+            bf = f.name
+        out = subprocess.run(['obj_unit/Vunit_top', 'kbd', kf, 'us', bf],
+                             capture_output=True).stdout.decode().split()
+        if ' '.join(out) != want:
+            print('keys after %r: %s, want %s' % (modes, ' '.join(out), want))
+            ok = False
+    print('%-28s %s' % ('keys and modes', 'OK' if ok else 'FAIL'))
     return ok
 
 
@@ -178,7 +302,12 @@ def random_stream(seed, n=3000):
             lambda: ESC + '[%dJ' % rnd.randint(0, 2), lambda: ESC + '[%dK' % rnd.randint(0, 2),
             lambda: ESC + '[%dm' % rnd.choice([0, 1, 7, 22, 27]),
             lambda: ESC + rnd.choice('DEM78'), lambda: rnd.choice(['\r', '\n', '\t', '\x08', '\r\n']),
-            lambda: ESC + '(' + rnd.choice('0B')]
+            lambda: ESC + '(' + rnd.choice('0B'),
+            lambda: ESC + '[%d;%dr' % (rnd.randint(0, 32), rnd.randint(0, 32)),
+            lambda: ESC + '[r', lambda: ESC + '[?6' + rnd.choice('hl'),
+            lambda: ESC + '[?7' + rnd.choice('hl'),
+            lambda: ESC + '[%d%s' % (rnd.randint(0, 12), rnd.choice('LM')),
+            lambda: ESC + 'H', lambda: ESC + '[%dg' % rnd.choice([0, 3])]
     total = 0
     while total < n:
         if rnd.random() < 0.25:
@@ -196,6 +325,7 @@ def main():
     for name, data in deterministic().items():
         ok &= compare(name, data)
     ok &= reports()
+    ok &= keys()
     for i in range(nrand):
         ok &= compare('random seed %d' % i, random_stream(i))
     print('ALL PASS' if ok else 'SOME FAILURES')

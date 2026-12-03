@@ -403,6 +403,9 @@ module vax_system #(
 	// the same 7 bits.
 	wire [7:0] tto_char = term_7bit ? {1'b0, rx_data[6:0]} : rx_data;
 
+	// the terminal's cursor key and keypad modes, for the keyboard
+	wire       term_ckm, term_kpam;
+
 	// the self test writes to the screen before the CPU is released
 	wire [7:0] term_data  = st_busy ? st_char : tto_char;
 	wire       term_valid = st_busy ? st_stb  : rx_valid;
@@ -418,6 +421,8 @@ module vax_system #(
 		.ans_data (ans_data),
 		.ans_valid(ans_valid),
 		.ans_take (ans_take),
+		.cur_app  (term_ckm),
+		.kp_app   (term_kpam),
 		.ce_pix   (ce_pix),
 		.hs       (hs),
 		.vs       (vs),
@@ -499,6 +504,8 @@ module vax_system #(
 		.rst       (rst_mem),
 		.ps2_key   (ps2_key),
 		.layout_es (kbd_es),
+		.ckm       (term_ckm),
+		.kpam      (term_kpam),
 		.data      (kbd_data),
 		.valid     (kbd_valid)
 	);

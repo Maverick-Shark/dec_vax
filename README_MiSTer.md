@@ -74,7 +74,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
 | Power-on test | `rtl/mister/vax_selftest.v`, `vax_msg.v` | Memory test and banner |
-| Console terminal | `rtl/mister/vt_term.v`, `vt_font.v` | 80x30, VT100 subset, with VT100's reports |
+| Console terminal | `rtl/mister/vt_term.v`, `vt_font.v` | 80x30 VT100: scrolling region, origin, autowrap, tab stops, cursor key and keypad modes, the VT100's reports; VT102 insert/delete line |
 | Keyboard | `rtl/mister/vax_kbd.v` | USB keyboard, US or ES layout |
 | Serial | `rtl/mister/vax_uart.v` | Internal console line and the MiSTer UART |
 | Integration | `rtl/mister/vax_system.v`, `dec_vax.sv` | Loader, autostart, `emu` top level |
@@ -149,6 +149,26 @@ them to learn the terminal type, and without an answer its screen editors
 refuse the terminal), its status for `ESC [ 5 n` and the cursor position for
 `ESC [ 6 n`. When the MiSTer UART is a console too (OSD), the terminal at its
 other end answers instead, and the screen keeps quiet.
+
+The screen editors and full-screen programs of the systems the core runs -
+`vi` on 4.3BSD and NetBSD, EDT and EVE on VMS - drive a VT100 with what a
+VT100 has, and the terminal has that too: the scrolling region (DECSTBM,
+`ESC [ t;b r`), which they scroll and insert and delete lines with, origin
+mode (DECOM), autowrap on or off (DECAWM), settable tab stops (HTS, TBC),
+and the cursor key and keypad application modes (DECCKM, DECKPAM), in which
+the keyboard sends what a VT100's cursor keys and keypad send there:
+`ESC O A`..`ESC O D` for the cursor keys, and for the keypad the VT100's
+own keypad, which EDT's keypad editing is made of - the digits, `.` and
+Enter as `ESC O p`..`ESC O y`, `ESC O n`, `ESC O M`; the PC keypad's right
+column, `-` and `+`, as the VT100's `-` and `,`; its top row, NumLock, `/`
+and `*`, as PF1, PF2 and PF3, which F1-F3 also are (and F4 is PF4). From
+the VT102 it also inserts and deletes lines (`ESC [ n L`, `ESC [ n M`).
+Movements inside and outside the region are DEC's: `ESC [ A` and `ESC [ B`
+stop at a margin only when the cursor starts inside the region. Not there:
+inserting and deleting characters (VT102), double width and height lines,
+132 columns, smooth scrolling, the reverse screen. `sim/term_test.py`
+checks all of it against pyte's VT100, corrected where pyte is not DEC's
+VT100 (the comments there say where).
 
 **The time of year.** The 8600's time-of-year clock, TODR, lives in its
 console subsystem and runs on a battery, so an operating system finds the
@@ -1983,8 +2003,9 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   storage (STXCS, STXDB).
 - **Unibus devices.** The DW780 is there, but nothing is on its Unibus yet
   (a DZ11 for more terminals is the first candidate).
-- **Terminal.** No scrolling regions (`ESC [ t;b r`), no insert/delete line,
-  no answerback message for Ctrl+E.
+- **Terminal.** No insert/delete character (VT102), double width and height
+  lines, 132 columns, smooth scrolling or reverse screen; no answerback
+  message for Ctrl+E.
 - **Speed.** About 40 clocks per instruction is r-vax's microarchitecture, not
   the memory: even a taken branch costs some 26 clocks. Widening the
   instruction fetch - the CPU fetches one byte at a time out of a
@@ -2052,7 +2073,8 @@ START200=1 BUDGET=70000000 UNTIL="Hit any key" SESSION="@done!|^C|@breakpoint|5~
 RXTRACE=1 ...                                         # log every character the CPU receives
 
 cd sim && python3 term_test.py 40     # terminal against pyte's VT100 (pip install pyte),
-                                      # and its reports (device attributes, cursor)
+                                      # its reports (device attributes, cursor), and the
+                                      # keyboard in the cursor key and keypad modes
 ```
 
 Startup is modelled on what MiSTer Main really does: the module size arrives,

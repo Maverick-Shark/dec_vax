@@ -318,12 +318,12 @@ static char gfx2ascii(int g) {
 }
 
 static void dump_screen() {
-	int top = R->tb_top__DOT__sys__DOT__term__DOT__top;
+	int top = R->tb_top__DOT__sys__DOT__term__DOT__rmap[0];   // the first row's RAM row
 	printf("\n+--------------------------------------------------------------------------------+\n");
 	for (int r = 0; r < 30; r++) {
 		std::string line;
 		for (int c = 0; c < 80; c++) {
-			int v = R->tb_top__DOT__sys__DOT__term__DOT__tram[(((top + r) & 31) << 7) | c];
+			int v = R->tb_top__DOT__sys__DOT__term__DOT__tram[(R->tb_top__DOT__sys__DOT__term__DOT__rmap[r] << 7) | c];
 			int g = v & 0xff;
 			char ch = (g < 0x20) ? gfx2ascii(g) : (g < 0x7f ? (char)g : '?');
 			line.push_back(ch);
