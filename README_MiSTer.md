@@ -40,10 +40,9 @@ devices on its Unibus yet ([docs/IO.md](docs/IO.md)). The OSD boots a
 disk as the 8600's console does, through DEC's VMB (*Booting from a disk:
 VMB*): **NetBSD 11.0** (*Booting NetBSD*) and **OpenVMS VAX 7.3**, the last
 VMS for the 8600 (*Booting OpenVMS*), boot from an RP07 on the board.
-**4.3BSD**, booted with its own /boot as the 8600's console booted it, and
-**VAX/VMS V4.6**, the systems Akio Itoh's Arty S7 port of the core boots,
-boot in the full-system simulation (*Booting 4.3BSD*, *Booting VAX/VMS
-V4.6*).
+So do **4.3BSD**, booted with its own /boot as the 8600's console booted
+it, and **VAX/VMS V4.6**, the systems Akio Itoh's Arty S7 port of the core
+boots (*Booting 4.3BSD*, *Booting VAX/VMS V4.6*).
 See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 
 ```
@@ -966,7 +965,8 @@ and root halts it. The way through the installation is Akio Itoh's
 California's licence and, for its AT&T parts, Caldera's licence for
 ancient UNIX; `.gitignore` keeps `software/43bsd/` out of the repository.
 
-**On the core.** `--boot` also writes three boot programs, one for each
+**On the core** - on the board, `dec_vax_20261129.rbf` boots it to
+`login:` this way. `--boot` also writes three boot programs, one for each
 command file: `boot43.bin` (`defboo.hp`, multi-user), `boot43_single.bin`
 (`hpsboo.com`, single user) and `boot43_ask.bin` (`anyboo.com`: `/boot`
 asks for the file, `hp(0,0)vmunix`, and the kernel for the root device,
@@ -1070,7 +1070,8 @@ with no time in TODR VMS takes the time it saved last instead of asking;
 it is shut down, booted once more with only what the core has, and shut
 down again.
 
-**On the core.** As for V7.3: *RP07 Unit 0* = the image, *Boot Device*
+**On the core** - as on the board, `dec_vax_20261129.rbf`. As for
+V7.3: *RP07 Unit 0* = the image, *Boot Device*
 `DBA0`, *Boot Flags* `0`, *VMB Memory Test* `Off`, then *Boot (VMB.EXE)*.
 The date comes from TODR. After `SYSTEM job terminated`, Return, then
 `Username:` `SYSTEM`, `Password:` `VAXMISTER`; `@SYS$SYSTEM:SHUTDOWN`
@@ -1995,8 +1996,6 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   the architecture allows, and hold off interrupts until they finish: some
   tens of microseconds for EDITPC and the decimal ones, but tens of
   milliseconds for a MOVTC of 65535 bytes.
-- **4.3BSD and VAX/VMS V4.6 on the board.** Both boot in the full-system
-  simulation (*Booting 4.3BSD*, *Booting VAX/VMS V4.6*); the board is next.
 - **The 8600 console's other lines.** No remote services port (modem), no
   environmental monitoring module, no console command strings (the logical
   console's request 20, which diagnostics such as EDKAX use); no console

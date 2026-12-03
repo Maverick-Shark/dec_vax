@@ -25,9 +25,11 @@ the board: its first boots found the 8600 console's transmitter wrong with
 no line enabled and INSQUE and REMQUE not restartable, and TODR now comes
 from MiSTer's clock; Akio Itoh's port of the core to the Arty S7-50, which
 boots 4.3BSD and VAX/VMS V4.6, found the REMQUE bug too and an interrupt
-level race. 4.3BSD and VAX/VMS V4.6 boot on this core's full-system
-simulation too, 4.3BSD as the 8600's console booted it, with its own
-/boot; the board is next.
+level race. 4.3BSD and VAX/VMS V4.6 boot on this core on the board too,
+4.3BSD as the 8600's console booted it, with its own /boot. Then the
+terminal's VT100 modes for full-screen programs (`vi`, EDT), and Akio
+Itoh's fix to the DW780 for a vector read during a DMA burst. Next: a DZ11
+on the Unibus, then speed (see M11).
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -485,6 +487,15 @@ and passes `mmutest.bin`'s 74 tests there.
   pass with it, in simulation and on the board (the build of 24 November
   2026, which meets timing with 1.77 ns of setup slack and uses 64 % of
   the ALMs).
+- The console terminal as a VT100 for full-screen programs - done in
+  simulation, the board next: the scrolling region, origin and autowrap
+  modes, tab stops, the cursor key and keypad application modes, and the
+  VT102's insert and delete line (`sim/term_test.py`).
+- The DW780 serving a DMA burst while a BRRVR read waits for the bus -
+  done (Akio Itoh's fix, found with his DEUNA; `t83`). The logical
+  console's memory array configuration (function 13) - done (`t84`).
+- A DZ11 on the Unibus (Akio Itoh's, from his Arty S7 port): more
+  terminals, line 0 on MiSTer's UART, and PPP for NetBSD through it.
 - The 8600 console's own command language (`>>>`, BOOT, EXAMINE, DEPOSIT,
   CONTINUE, HALT), replacing r-vax's minimal monitor.
 - Console RL02 (`CSA1:`) through STXCS/STXDB.
@@ -512,7 +523,7 @@ and passes `mmutest.bin`'s 74 tests there.
 | EDSAA + EVKAB, EVKAC, EVKAD, EVKAE | DEC's own exercisers under the 8600 Diagnostic Supervisor, booted from the RP07 | M9: the supervisor boots from the RP07 (simulation and board) and loads the four exercisers from it, which pass |
 | NetBSD/vax | a complete OS | M9: single user and `ls /` in the full-system simulation; boots on the board |
 | OpenVMS VAX 7.3 | the goal | M10: boots on the board (the build of 29 November 2026); in the full-system simulation to `%DCL-S-SPAWNED` |
-| 4.3BSD, VAX/VMS V4.6 | the systems Akio Itoh's Arty S7 port of this core boots | M10: images from the distributions (`tools/bsd43`, `tools/vms`); in the full-system simulation, 4.3BSD single user and multi-user to a root login, VMS V4.6 to DCL (`SHOW SYSTEM`); the board next |
+| 4.3BSD, VAX/VMS V4.6 | the systems Akio Itoh's Arty S7 port of this core boots | M10: images from the distributions (`tools/bsd43`, `tools/vms`); both boot on the board (`dec_vax_20261129.rbf`); in the full-system simulation, 4.3BSD single user and multi-user to a root login, VMS V4.6 to DCL (`SHOW SYSTEM`) |
 
 ## SVK, the vax-kernel repository
 
