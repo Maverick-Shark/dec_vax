@@ -549,7 +549,14 @@ gives the bus grant, the device answers with its vector (INTR), and that
 is the read data, negative when the adapter's own request is pending on
 the same level. A BRRVR read with IFS set but BRIE clear does the same
 (polling); with IFS clear, DINTR set, or no request on that BR (a passive
-release) it reads 0, bit 31 apart.
+release) it reads 0, bit 31 apart. A device that is master for a DMA burst
+when the BRRVR read comes keeps the bus: the microsequencer serves its
+cycles as they come and fetches the vector when the burst is over (before
+Akio Itoh's fix, found with the DEUNA of his Arty S7 port, it waited for
+the bus without serving them: the device waited for slave sync, the read
+for the bus, until the device gave up or the SBI timed out;
+`tests/mmu/t83_brvdma.s`). A burst longer than the SBI's 102.4 us still
+ends the read in an SBI timeout, as it would on the SBI.
 
 ### Initialization (TD 2.8, 2.9.1, 2.9.2)
 
@@ -691,6 +698,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t57_ubaerr.s` | DMA errors: read data substitute (a megabyte the PAMM takes away), SBI transfers beyond the memory separator (the direct path's master gives up; a buffer's write: CXTMO, BTE), a buffer with BTE set, a purge through an invalid map register, map and data path parity defeat (MRPF, DPPE, a read with PB: read data substitute, a machine check), USEFIE. 53 longwords |
 | `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a select timeout during INIT, UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 36 longwords |
 | `tests/mmu/t59_ubdev.s` | the device side, with the bench's Unibus test device (`sim/cpu_tb/ubdev.v`): its registers by words and bytes; Unibus interrupts (IFS clear, IFS alone polled, DINTR, IFS and BRIE at SCB 14C, a passive release, BR4 with the adapter's request in one interrupt at SCB 10C, BR6 and BR7 at SCB 18C and 1CC); the device as DMA master (DATO, DATI, DATOB and DATIP-DATO through the direct data path; a buffered path written, purged, read with the prefetch; DATIP through a buffer, an invalid map register, the I/O page: no slave sync; a long burst that makes the adapter's read a select timeout; the interrupt at the end of the DMA); INIT clearing the device. 90 longwords |
+| `tests/mmu/t83_brvdma.s` | a BRRVR read (BR5, polled) while the bench's device is master for a DATI burst of 32 words: the vector after the burst, the burst complete (no NXM, the sum of the words, WC 0), no error. Failed (NXM after 8 words) before the fix. 7 longwords |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by

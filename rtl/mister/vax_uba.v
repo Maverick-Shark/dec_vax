@@ -967,6 +967,14 @@ module vax_uba #(
 			U_BRV1: if (tick) begin
 				if (!ub_br[sb_la[1:0]] || !bus_ok) begin
 					us <= U_ANS;             // passive release: 0
+				end else if (dma_att) begin
+					// A master in a DMA burst has the bus: its cycle
+					// first (only U_IDLE serves it), then the vector
+					// read again. Waiting here for the bus while the
+					// master waited for slave sync hung both (Akio
+					// Itoh's fix, found with his DEUNA; t83).
+					sb_pend <= 1'b1;
+					us <= U_IDLE;
 				end else if (bown == B_FREE && ms != M_ARB) begin
 					bown <= B_INT;
 					ub_bg[sb_la[1:0]] <= 1'b1;

@@ -472,6 +472,7 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t80_lc_ucode | The logical console alone, the microcode version request, the answer through RXDB, the terminal again, as VMS's SYSBOOT does (Akio Itoh) |
 | t81_lc_txint | The transmit interrupt for the logical console line, from the mask and from a byte it takes (Akio Itoh) |
 | t82_remque_p1 | REMQUE on a queue in P1 space, as VMS's (Akio Itoh) |
+| t83_brvdma | A BRRVR read while a Unibus device is master for a DMA burst (bench device only; the DW780's microsequencer now serves the burst first - found by Akio Itoh's DEUNA) |
 
 ```
 make -C sim cputb                 # the CPU test bench
