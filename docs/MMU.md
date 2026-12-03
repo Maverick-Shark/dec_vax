@@ -473,6 +473,7 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t81_lc_txint | The transmit interrupt for the logical console line, from the mask and from a byte it takes (Akio Itoh) |
 | t82_remque_p1 | REMQUE on a queue in P1 space, as VMS's (Akio Itoh) |
 | t83_brvdma | A BRRVR read while a Unibus device is master for a DMA burst (bench device only; the DW780's microsequencer now serves the burst first - found by Akio Itoh's DEUNA) |
+| t84_lc_arrays | The logical console's memory array configuration (function 13): 13, 02, 05, 00 for 32 MB, as the reference simulator; then the microcode version after it |
 
 ```
 make -C sim cputb                 # the CPU test bench

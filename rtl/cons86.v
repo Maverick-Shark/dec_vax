@@ -48,6 +48,10 @@
  *   03, 04  clear the console's WARM (restart) / COLD (bootstrap) flag.
  *   10, 11  the WARM / COLD flag: 10 or 11, then 00 or 01.
  *   12      the microcode version: 12, then the version, low byte first.
+ *   13      the memory array configuration: 13, the number of arrays, then
+ *           the array mask, slots 1-4 and slots 5-8, two bits a slot (01 a
+ *           16 MB array, 10 a 4 MB one): 13, 02, 05, 00, the 32 MB as two
+ *           16 MB arrays, as the reference simulator answers for 32 MB.
  *   30      the snapshot files: 30, then 00 (neither is valid).
  *   31, 32  invalidate a snapshot file: there are none.
  *   70      cancel: answers not yet taken are dropped.
@@ -59,7 +63,7 @@
  * rebooted".
  *
  * The answers wait in a queue of eight bytes; the logical console takes a
- * request only while three more fit, which no request needs to wait for
+ * request only while four more fit, which no request needs to wait for
  * unless the CPU stops reading. They go into RXDB as soon as it is empty,
  * before the console terminal's next character. What a program leaves
  * unread stays for the next reader; processor initialization drops it.
@@ -184,34 +188,37 @@ module cons86 #(
 	reg	[7:0]	lcq [0:7];	/* answers not yet in RXDB */
 	reg	[2:0]	lcq_wp, lcq_rp;
 	reg	[3:0]	lcq_n;
-	wire		lc_room = lcq_n <= 4'd5;
+	wire		lc_room = lcq_n <= 4'd4;	/* an answer of 4 fits */
 
 	wire		lc_wr = !con && wr_txdb && tx_ready && tx_id == ID_LC;
 	wire [7:0]	lc_fn = wdata[7:0];
 
-	/* the answer to this clock's request: n bytes a0, a1, a2 */
-	reg	[1:0]	an;
-	reg	[7:0]	a0, a1, a2;
+	/* the answer to this clock's request: n bytes a0, a1, a2, a3 */
+	reg	[2:0]	an;
+	reg	[7:0]	a0, a1, a2, a3;
 	reg		lc_flush;
 	always @* begin
-		an = 2'd0;
+		an = 3'd0;
 		a0 = 8'h00;
 		a1 = 8'h00;
 		a2 = 8'h00;
+		a3 = 8'h00;
 		lc_flush = 1'b0;
 		if (lc_wr)
 			case (lc_fn)
-			8'h10: begin an = 2'd2; a0 = 8'h10; a1 = { 7'd0, warm }; end
-			8'h11: begin an = 2'd2; a0 = 8'h11; a1 = { 7'd0, cold }; end
-			8'h12: begin an = 2'd3; a0 = 8'h12; a1 = UCODE_VER[7:0];
+			8'h10: begin an = 3'd2; a0 = 8'h10; a1 = { 7'd0, warm }; end
+			8'h11: begin an = 3'd2; a0 = 8'h11; a1 = { 7'd0, cold }; end
+			8'h12: begin an = 3'd3; a0 = 8'h12; a1 = UCODE_VER[7:0];
 			    a2 = UCODE_VER[15:8]; end
-			8'h30: begin an = 2'd2; a0 = 8'h30; a1 = 8'h00; end
+			8'h13: begin an = 3'd4; a0 = 8'h13; a1 = 8'h02;
+			    a2 = 8'h05; a3 = 8'h00; end
+			8'h30: begin an = 3'd2; a0 = 8'h30; a1 = 8'h00; end
 			8'h70: lc_flush = 1'b1;
 			default: ;
 			endcase
 		else if (!con && wr_crbt) begin
 			lc_flush = 1'b1;
-			an = 2'd1;
+			an = 3'd1;
 			a0 = 8'h40;
 		end
 	end
@@ -230,13 +237,14 @@ module cons86 #(
 			lcq_n <= lcq_n - 4'd1;
 		end
 		/* a flush and the new answer can come in the same clock (CRBT) */
-		if (!rst && an != 2'd0) begin
+		if (!rst && an != 3'd0) begin
 			lcq[(lc_flush ? 3'd0 : lcq_wp)] <= a0;
 			lcq[(lc_flush ? 3'd0 : lcq_wp) + 3'd1] <= a1;
 			lcq[(lc_flush ? 3'd0 : lcq_wp) + 3'd2] <= a2;
-			lcq_wp <= (lc_flush ? 3'd0 : lcq_wp) + { 1'b0, an };
+			lcq[(lc_flush ? 3'd0 : lcq_wp) + 3'd3] <= a3;
+			lcq_wp <= (lc_flush ? 3'd0 : lcq_wp) + an;
 			lcq_n <= (lc_flush ? 4'd0 : lcq_n) - { 3'd0, lc_pop } +
-			    { 2'd0, an };
+			    { 1'b0, an };
 		end
 	end
 

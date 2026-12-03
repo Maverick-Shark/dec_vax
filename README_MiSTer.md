@@ -100,9 +100,11 @@ console*. `TXCS<19:16>` enables lines (written with `TXCS<15>` set),
 that around r-vax's serial line, which is the console terminal; the remote
 port has no modem and there is no EMM (both take bytes and drop them), and
 the logical console answers what the CPU asks the console program: the
-microcode version, the COLD and WARM flags, the snapshot files, a reboot
-(the CPU halts; boot it again from the OSD). Programs that never touch the
-mask, like VMB, see the console terminal alone, as on the 8600. A mask of 0
+microcode version, the memory array configuration (two 16 MB arrays for
+the 32 MB, as the reference simulator answers), the COLD and WARM flags,
+the snapshot files, a reboot (the CPU halts; boot it again from the OSD).
+Programs that never touch the mask, like VMB, see the console terminal
+alone, as on the 8600. A mask of 0
 leaves no line: `TXCS<11:8>` reads F, "no lines currently enabled", with the
 ready bit set and an interrupt if it is enabled. VMS's console driver stops
 the line that way when it has nothing more to print and writes a new mask
@@ -1697,10 +1699,12 @@ software interrupt (`t70`). Akio Itoh wrote `t69`-`t82` for his Arty S7
 port of the core, which boots 4.3BSD and VAX/VMS V4.6: code on a kernel
 read-only page as 4.3BSD maps its text (`t71`-`t79`, what the modify
 operands' write intent broke), and the 8600 console's logical console
-(`t80`, `t81`). (The
-programs that end in a processor halt other than t16's, `t22`-`t24` and
-`t49`, those that need generated disks, `t52`-`t54`, and `t59`, which needs
-the test bench's Unibus device, are only run in simulation.)
+(`t80`, `t81`); the logical console's memory array configuration (`t84`).
+(The programs that end in a processor halt other than t16's, `t22`-`t24`
+and `t49`, those that need generated disks, `t52`-`t54`, and `t59` and
+`t83`, which need the test bench's Unibus device - `t83` is a vector read
+while a device is master for a DMA burst, which hung the DW780 until Akio
+Itoh's DEUNA found it - are only run in simulation.)
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (the settings for `hello.bin`).
@@ -1724,8 +1728,9 @@ t67_txidle........ PASS
 t68_queflt........ PASS
    ...
 t82_remque_p1..... PASS
+t84_lc_arrays..... PASS
 
-Passed: 74   Failed: 00
+Passed: 75   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
