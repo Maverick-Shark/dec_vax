@@ -9,14 +9,18 @@
 //                 deposits the registers the 8600 console gives VMB first
 //    vax_kbd      USB keyboard -> ASCII -> console receive line (TTI)
 //    vt_term      console transmit line (TTO) -> on-screen terminal
-//    UART bridge  the same console on the MiSTer UART at 115200 baud
+//    UART bridge  the same console on the MiSTer UART at 115200 baud, or
+//                 (OSD) the DZ11's line 0 there instead
 //    beeper       BEL -> short tone on the audio output
 //
 //  Console wiring: the r-vax console is a serial line inside the CPU
 //  (constx/consrx on IPRs 20h-23h). Its bit rate is set by CLKPERBIT and is
 //  deliberately fast here - it never leaves the FPGA, and a slow line would
 //  only make the screen crawl. The MiSTer UART, which does leave the FPGA,
-//  gets its own pair of 115200 baud converters with FIFOs.
+//  gets its own pair of 115200 baud converters with FIFOs - or, with
+//  uart_dz, it is the DZ11's line 0 (vax_dz11.v, on the Unibus): a second
+//  terminal line at the speed and format the operating system gives it,
+//  wired as a local line (its carrier always on, its DTR not passed on).
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -53,6 +57,7 @@ module vax_system #(
 	input             kbd_es,
 	input             term_7bit,    // the terminal takes 7 bits and parity
 	input             uart_console,
+	input             uart_dz,      // the MiSTer UART is the DZ11's line 0
 	input             ctrlp_halt,   // Ctrl+P halts the CPU instead of being typed
 	input             halt_osd,     // one clock pulse: halt the CPU (OSD)
 	input             selftest_en,
@@ -316,6 +321,8 @@ module vax_system #(
 
 	wire tti_rx, tto_tx;
 
+	wire       dz_txd;           // the DZ11's line 0 (the MiSTer UART, OSD)
+
 	vax_core #(.CLK_HZ(CLK_HZ), .CACHEIDX(CACHEIDX), .TSCALE(TSCALE)) core (
 		.clk        (clk),
 		.rst_mem    (rst_mem),
@@ -371,7 +378,12 @@ module vax_system #(
 		.img_mounted  (img_mounted),
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
-		.disk_active  (disk_active)
+		.disk_active  (disk_active),
+		// the DZ11's line 0 on the MiSTer UART, a local line: carrier on
+		.dz_txd       (dz_txd),
+		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),
+		.dz_dtr       (),
+		.dz_co        (uart_dz)
 	);
 
 	// --------------------------------------------- console output (TTO)
@@ -474,14 +486,23 @@ module vax_system #(
 		end
 	end
 
+	wire       host_txd;
+
 	vax_uart_tx #(.CLKS(UART_CPB + 1)) host_tx (
 		.clk   (clk),
 		.rst   (rst_mem),
 		.data  (utx_byte),
 		.start (utx_start),
 		.busy  (utx_busy),
-		.txd   (uart_txd)
+		.txd   (host_txd)
 	);
+
+	// the MiSTer UART: the console's copy, or the DZ11's line 0
+	assign uart_txd = uart_dz ? dz_txd : host_txd;
+
+	// the console takes input from the UART (OSD) only when the UART is
+	// the console's
+	wire       ucon = uart_console && !uart_dz;
 
 	// host -> console input
 	wire [7:0] urx_data;
@@ -490,7 +511,7 @@ module vax_system #(
 	vax_uart_rx #(.CLKS(UART_CPB + 1)) host_rx (
 		.clk   (clk),
 		.rst   (rst_mem),
-		.rxd   (uart_rxd),
+		.rxd   (uart_dz ? 1'b1 : uart_rxd),
 		.data  (urx_data),
 		.valid (urx_valid)
 	);
@@ -658,14 +679,14 @@ module vax_system #(
 	// instruction and never reaches the program, unless the OSD says it
 	// is a character. The OSD "Halt" entry does the same.
 	wire kbd_ctrlp = kbd_valid && ctrlp_halt && kbd_data == 8'h10;
-	wire urx_ctrlp = urx_valid && uart_console && ctrlp_halt && urx_data == 8'h10;
+	wire urx_ctrlp = urx_valid && ucon && ctrlp_halt && urx_data == 8'h10;
 	initial halt_req = 1'b0;
 	always @(posedge clk)
 		halt_req <= kbd_ctrlp | urx_ctrlp | halt_osd;
 
 	// a report is taken when the autostart is not typing (the UART's own
 	// terminal answers when the UART is a console: these are dropped)
-	assign ans_take = ans_valid && !rst_mem && !as_valid && (uart_console || !txf_full);
+	assign ans_take = ans_valid && !rst_mem && !as_valid && (ucon || !txf_full);
 
 	always @(posedge clk) begin
 		if (rst_mem) begin
@@ -674,12 +695,12 @@ module vax_system #(
 			urx_p  <= 1'b0;
 		end else begin
 			if (kbd_valid && !kbd_ctrlp) begin kbd_h <= kbd_data; kbd_p <= 1'b1; end
-			if (urx_valid && uart_console && !urx_ctrlp) begin urx_h <= urx_data; urx_p <= 1'b1; end
+			if (urx_valid && ucon && !urx_ctrlp) begin urx_h <= urx_data; urx_p <= 1'b1; end
 
 			if (as_valid && !txf_full) begin
 				txf[txf_wp] <= as_data;
 				txf_wp <= txf_wp + 8'd1;
-			end else if (ans_take && !uart_console) begin
+			end else if (ans_take && !ucon) begin
 				txf[txf_wp] <= ans_data;
 				txf_wp <= txf_wp + 8'd1;
 			end else if (kbd_p && !txf_full) begin
@@ -689,7 +710,7 @@ module vax_system #(
 			end else if (urx_p && !txf_full) begin
 				txf[txf_wp] <= urx_h;
 				txf_wp <= txf_wp + 8'd1;
-				if (!(urx_valid && uart_console && !urx_ctrlp)) urx_p <= 1'b0;
+				if (!(urx_valid && ucon && !urx_ctrlp)) urx_p <= 1'b0;
 			end
 		end
 	end

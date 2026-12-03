@@ -1,7 +1,7 @@
 # Verilator simulation of the MiSTer port (run from the project root:
 #   make -C sim   then   sim/obj/Vtb_top software/hello.bin 0 "1000P~"   )
 MISTER = vax_uart.v vax_kbd.v vt_font.v vt_term.v vax_msg.v vax_selftest.v \
-         vax_sdram.v vax_cache.v vax_sbi.v vax_uba.v vax_mba.v vax_rp07.v vax_io.v \
+         vax_sdram.v vax_cache.v vax_sbi.v vax_uba.v vax_dz11.v vax_mba.v vax_rp07.v vax_io.v \
          vax_toy.v vax_core.v vax_system.v
 RVAX = div.v ucode.v intrpt.v intclk.v constx.v consrx.v cons86.v console.v mmu.v \
        argdecode.v alu.v vcache.v decunit.v fpunit.v cmdecode.v cpu.v
@@ -35,7 +35,7 @@ save: obj_save/Vtb_top
 
 # CPU-level test bench (cpu, vcache, mmu, plain memory) for tests/mmu
 CPUTB = $(addprefix ../rtl/,$(RVAX)) ../rtl/mister/vax_sbi.v ../rtl/mister/vax_uba.v \
-        ../rtl/mister/vax_mba.v \
+        ../rtl/mister/vax_dz11.v ../rtl/mister/vax_mba.v \
         ../rtl/mister/vax_rp07.v ../rtl/mister/vax_io.v cpu_tb/ubdev.v cpu_tb/tb_cpu.v
 
 cputb: obj_cpu/Vtb_cpu

@@ -28,6 +28,12 @@
 //               "YYYY-MM-DD HH:MM:SS" (default 2026-11-27 10:00:00), or none
 //   TERM7       the OSD's Terminal 7 bits: bit 7 of what the CPU prints is
 //               parity, left out on the screen, the UART and in TTOLOG/SESSION
+//   UARTDZ      the OSD's UART = DZ11 line 0: the MiSTer UART is the DZ11's
+//               line 0 instead of the console's copy
+//   UARTBAUD=n  the bench's end of the MiSTer UART (default 115200); with
+//               UARTPAR=E or O it sends 7 bits and that parity, and takes
+//               7 bits (the parity bit left out); UARTLOG=file keeps all
+//               it took
 //   UNTIL/UNTIL2/BUDGET/HALT/BANNER/FAULT/SESSION  see below
 //   SESSION     tokens separated by '|': text is typed, "@text" waits for
 //               text to appear on the console (BUDGET clocks at most) after
@@ -41,7 +47,10 @@
 //               "!Dfile@a:n" writes n longwords of memory from a (hex) into
 //               a file, "!Bn" sets the OSD Load Address (0 = 1000, 1 = 0, 2 = 200,
 //               3 = 10000), "!S0" / "!S1" the Start Address (load address
-//               or 200) for the loads after it
+//               or 200) for the loads after it; "#text" types text on the
+//               MiSTer UART (UARTBAUD; '~' = CR, '^X' = Ctrl+X) and
+//               "%text" waits for text from it, as "@text" does on the
+//               console
 //   PRELOAD=f@a put file f into memory at hex address a after the memory
 //               test, as if a previous program had left it there
 //   MEMDUMP=a:n,... at the end, print n longwords of memory from hex a
@@ -73,25 +82,53 @@ static std::string tto_log;
 
 #define R (tb->rootp)
 
-// software UART receiver on UART_TXD, 115200 baud equivalent (435 clocks/bit)
+// software UART receiver on UART_TXD, 115200 baud equivalent (435 clocks/bit;
+// UARTBAUD sets another speed)
 static std::string uart_log;
+static int uart_cpb = 435;
+static int uart_par = 0;                  // UARTPAR: 0 none, 'E' even, 'O' odd
 static void uart_sample() {
 	static int phase = -1, bit = 0, val = 0;
 	static int cnt = 0;
 	if (phase < 0) {
-		if (!tb->uart_txd) { phase = 0; cnt = 435 / 2; bit = 0; val = 0; }
+		if (!tb->uart_txd) { phase = 0; cnt = uart_cpb / 2; bit = 0; val = 0; }
 		return;
 	}
 	if (--cnt > 0) return;
-	cnt = 435;
+	cnt = uart_cpb;
 	if (phase == 0) {                 // middle of the start bit
 		if (tb->uart_txd) { phase = -1; return; }
 		phase = 1;
 		return;
 	}
 	if (bit < 8) { val |= tb->uart_txd << bit; bit++; return; }
-	if (tb->uart_txd) uart_log.push_back((char)val);   // stop bit present
+	if (tb->uart_txd)                         // stop bit present
+		uart_log.push_back((char)(uart_par ? val & 0x7f : val));
 	phase = -1;
+}
+
+// and a transmitter on UART_RXD (the "#text" of SESSION): 8 bits, or 7 and
+// the parity of UARTPAR, one stop bit
+static std::string uart_out;
+static void uart_send() {
+	static int bit = -1, cnt = 0, frame = 0;
+	if (bit < 0) {
+		if (uart_out.empty()) { tb->uart_rxd = 1; return; }
+		int c = (unsigned char)uart_out[0];
+		uart_out.erase(0, 1);
+		if (uart_par) {
+			int p = __builtin_parity(c & 0x7f) ^ (uart_par == 'O');
+			c = (c & 0x7f) | (p << 7);
+		}
+		frame = (1 << 9) | (c << 1);       // start 0, 8 bits, stop 1
+		bit = 0; cnt = uart_cpb;
+		tb->uart_rxd = frame & 1;
+		return;
+	}
+	if (--cnt > 0) return;
+	if (++bit == 10) { bit = -1; tb->uart_rxd = 1; return; }
+	cnt = uart_cpb;
+	tb->uart_rxd = (frame >> bit) & 1;
 }
 
 static int prof_on = 0, prof_last = -1;
@@ -117,6 +154,7 @@ static void tick() {
 	tb->clk = 0; tb->eval();
 	cycles++;
 	uart_sample();
+	uart_send();
 	if (R->tb_top__DOT__sys__DOT__core__DOT__cache__DOT__stat_hit)  nhit++;
 	if (R->tb_top__DOT__sys__DOT__core__DOT__cache__DOT__stat_miss) nmiss++;
 	// cycles with the CPU actually running, and instructions decoded
@@ -460,6 +498,7 @@ static void run_session() {
 	// (a prompt that comes back at once is not missed) and after the
 	// last text it found
 	size_t mark = tto_log.size();
+	size_t umark = uart_log.size();         // the same on the MiSTer UART
 	for (char *tok = strtok(sc, "|"); tok; tok = strtok(0, "|")) {
 		if (tok[0] == '@') {
 			bool ok = wait_done(sbudget, tok + 1, mark);
@@ -501,6 +540,30 @@ static void run_session() {
 			}
 			fclose(df);
 			printf("\n[%llu] --- memory written to %s\n", (unsigned long long)cycles, tok + 2);
+			continue;
+		}
+		if (tok[0] == '#') {                    // #text: typed on the MiSTer UART
+			printf("\n[%llu] --- on the UART: %s\n", (unsigned long long)cycles, tok + 1);
+			for (const char *t = tok + 1; *t; t++) {
+				if (*t == '~') uart_out.push_back('\r');
+				else if (*t == '^' && t[1]) { t++; uart_out.push_back(*t & 0x1f); }
+				else uart_out.push_back(*t);
+			}
+			umark = uart_log.size();
+			while (!uart_out.empty()) tick();
+			run(200000);
+			continue;
+		}
+		if (tok[0] == '%') {                    // %text: waits for it on the UART
+			uint64_t limit = cycles + sbudget;
+			while (cycles < limit && uart_log.find(tok + 1, umark) == std::string::npos)
+				tick();
+			size_t at = uart_log.find(tok + 1, umark);
+			printf("\n[%llu] --- waiting on the UART for \"%s\": %s\n",
+			       (unsigned long long)cycles, tok + 1,
+			       at != std::string::npos ? "seen" : "NOT seen");
+			if (at != std::string::npos)
+				umark = at + strlen(tok + 1);
 			continue;
 		}
 		if (tok[0] == '!' && tok[1] == 'B') {   // !Bn: OSD Load Address n
@@ -575,6 +638,10 @@ static int finish(const char *ppm) {
 		FILE *f = fopen(tl, "wb");
 		if (f) { fwrite(tto_log.data(), 1, tto_log.size(), f); fclose(f); }
 	}
+	if (const char *ul = getenv("UARTLOG")) {       // everything on the MiSTer UART
+		FILE *f = fopen(ul, "wb");
+		if (f) { fwrite(uart_log.data(), 1, uart_log.size(), f); fclose(f); }
+	}
 	if (const char *md = getenv("MEMDUMP")) {       // addr:count,... (hex)
 		std::string spec(md);
 		size_t p = 0;
@@ -615,6 +682,9 @@ int main(int argc, char **argv) {
 	tb->selftest_en = getenv("NOTEST") ? 0 : 1;
 	prof_on = getenv("PROFILE") ? 1 : 0;
 	tb->selftest_go = 0; tb->uart_rxd = 1;
+	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
+	if (const char *ub = getenv("UARTBAUD")) uart_cpb = 50000000 / atoi(ub);
+	if (const char *up = getenv("UARTPAR")) uart_par = up[0];
 	tb->rdphase_sel = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
 	tb->diag = getenv("DIAG") ? atoi(getenv("DIAG")) & 3 : 0;
 	tb->sdram_sz = 0;                       // the HPS reports it later

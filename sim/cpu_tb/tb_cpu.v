@@ -9,7 +9,10 @@
 // their images (DISK0, DISK1) the way the HPS does on the board.
 //
 // Unibus: the DW780 at TR 3 with a test device on its Unibus (ubdev.v,
-// registers at 777400): device registers, interrupts and device DMA.
+// registers at 777400): device registers, interrupts and device DMA; and
+// the core's DZ11 (vax_dz11.v, 760100, vector 300), nearer the adapter on
+// the grant chain, its line 0 looped back outside (TXD to RXD, DTR to
+// carrier: a null modem).
 //
 // Memory: 32 MB at physical 0. Every access takes MEMLAT clocks; addresses
 // beyond the memory and I/O space are never acknowledged, so they end in the
@@ -177,6 +180,16 @@ module tb_cpu #(
 	wire        ub_msyn, ub_ssyn, dv_npr, dv_npg, dv_msyn, dv_ssyn;
 	wire  [3:0] ub_br, ub_bg;
 	wire        ub_intr, ub_init;
+	// the two devices' sides of it
+	wire        dz_ssyn, dz_intr, ud_ssyn, ud_intr;
+	wire [15:0] dz_rd, dz_vec, ud_rd, ud_vec;
+	wire  [3:0] dz_br, ud_br;
+	wire        dz_txd, dz_dtr0;
+	assign ub_ssyn = dz_ssyn | ud_ssyn;
+	assign ub_rd   = dz_ssyn ? dz_rd : ud_rd;
+	assign ub_br   = dz_br | ud_br;
+	assign ub_intr = dz_intr | ud_intr;
+	assign ub_vec  = dz_intr ? dz_vec : ud_vec;
 
 	vax_io #(.CLK_HZ(50000000), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
@@ -239,7 +252,29 @@ module tb_cpu #(
 		.ub_init  (ub_init)
 	);
 
-	// a test device on the DW780's Unibus (cpu_tb/ubdev.v), at 777400
+	// the DZ11, first on the grant chain
+	vax_dz11 #(.CLK_HZ(50000000)) dz (
+		.clk     (clk),
+		.rst     (rst),
+		.ub_a    (ub_a),
+		.ub_c    (ub_c),
+		.ub_d    (ub_d),
+		.ub_msyn (ub_msyn),
+		.ub_ssyn (dz_ssyn),
+		.ub_rd   (dz_rd),
+		.ub_br   (dz_br),
+		.ub_bg   (ub_bg),
+		.ub_intr (dz_intr),
+		.ub_vec  (dz_vec),
+		.ub_init (ub_init),
+		.txd     (dz_txd),
+		.rxd     (dz_txd),
+		.dtr0    (dz_dtr0),
+		.co0     (dz_dtr0)
+	);
+
+	// a test device on the DW780's Unibus (cpu_tb/ubdev.v), at 777400,
+	// after the DZ11 on the grant chain
 	ubdev ubd (
 		.clk     (clk),
 		.rst     (rst),
@@ -247,8 +282,8 @@ module tb_cpu #(
 		.ub_c    (ub_c),
 		.ub_d    (ub_d),
 		.ub_msyn (ub_msyn),
-		.ub_ssyn (ub_ssyn),
-		.ub_rd   (ub_rd),
+		.ub_ssyn (ud_ssyn),
+		.ub_rd   (ud_rd),
 		.dv_npr  (dv_npr),
 		.dv_npg  (dv_npg),
 		.dv_a    (dv_a),
@@ -257,10 +292,10 @@ module tb_cpu #(
 		.dv_msyn (dv_msyn),
 		.dv_ssyn (dv_ssyn),
 		.dv_rd   (dv_rd),
-		.ub_br   (ub_br),
-		.ub_bg   (ub_bg),
-		.ub_intr (ub_intr),
-		.ub_vec  (ub_vec),
+		.ub_br   (ud_br),
+		.ub_bg   (ub_bg & ~dz_br),
+		.ub_intr (ud_intr),
+		.ub_vec  (ud_vec),
 		.ub_init (ub_init)
 	);
 

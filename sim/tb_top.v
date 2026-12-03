@@ -27,6 +27,7 @@ module tb_top #(
 	input   [1:0] color,
 	input         kbd_es,
 	input         term_7bit,
+	input         uart_dz,          // the MiSTer UART is the DZ11's line 0
 	input         selftest_en,
 	input         selftest_go,
 	input   [2:0] rdphase_sel,
@@ -83,6 +84,7 @@ module tb_top #(
 		.load_base(load_base), .start_200(start_200), .autostart(autostart),
 		.boot_unit(boot_unit), .boot_r5(boot_r5),
 		.color(color), .kbd_es(kbd_es), .term_7bit(term_7bit), .uart_console(1'b1),
+		.uart_dz(uart_dz),
 		.ctrlp_halt(1'b1), .halt_osd(1'b0),
 		.selftest_en(selftest_en), .selftest_go(selftest_go),
 		.rdphase_sel(rdphase_sel), .diag(diag), .sdram_sz(sdram_sz), .rtc(rtc),

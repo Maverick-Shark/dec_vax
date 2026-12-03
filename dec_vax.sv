@@ -74,11 +74,12 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 //          2 = 1 (conversational), 3 = 8 (boot block)
 //  22      VMB memory test: 0 = on, 1 = off (R5<7>)
 //  23      terminal: 0 = 8 bits, 1 = 7 bits (the eighth bit is parity)
+//  24      the MiSTer UART: 0 = the console's copy, 1 = the DZ11's line 0
 //  122:121 aspect ratio
 
 `include "build_id.v"
 localparam CONF_STR = {
-	"DEC_VAX;;",
+	"DEC_VAX;UART9600:300:1200:2400:4800:19200:115200;",
 	"-;",
 	"F1,BINEXE,Load Program;",
 	"S0,DSKIMG,RP07 Unit 0;",
@@ -94,6 +95,7 @@ localparam CONF_STR = {
 	"O[6:5],Text Color,Green,Amber,White;",
 	"O[7],Keyboard,US,ES;",
 	"O[23],Terminal,8 bits,7 bits;",
+	"O[24],UART,Console copy,DZ11 line 0;",
 	"O[8],UART Console In,Off,On;",
 	"O[15],Ctrl+P,Halts the CPU,Is a character;",
 	"T[14],Halt CPU (Ctrl+P);",
@@ -280,6 +282,7 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.kbd_es         (status[7]),
 	.term_7bit      (status[23]),
 	.uart_console   (status[8]),
+	.uart_dz        (status[24]),
 	.ctrlp_halt     (~status[15]),
 	.halt_osd       (hl_go),
 	.selftest_en    (~status[9]),

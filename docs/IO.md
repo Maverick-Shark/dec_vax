@@ -44,6 +44,7 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 | *VAX Hardware Handbook*, Volume 1 (1986) | The 8600's Unibus subsystem: the DW780 on SBIA 0 |
 | *RP04/RP05/RP06 Device Control Logic Maintenance Manual*, EK-RP056-MM-01 (1975) | The Massbus drive registers bit by bit (2.4.1.3), the commands and what DRY, PIP and ATA do for each (2.3, table 2-1), the sector format and the header words (2.4.4, 3.6, 3.9), seeks, implied and mid-transfer seeks (3.4), error classes (3.12) |
 | *RP07 Service Manual*, ER-ORP07-SV (1980), *RP07 User Guide*, ER-ORP07-UG (1980) and *RP07 Pathfinder*, ER-ORP07-TM (1981) | The RP07: 630 cylinders, 32 tracks, 50 sectors of 512 bytes, 3633 rpm, seek times (table 1-2); serial number, interleave and dual port options (2.5.2); its drive registers as the microdiagnostics test them |
+| *DZ11 User's Guide*, EK-DZ110-UG-002 (1979), and *DZ11 Asynchronous Multiplexer Technical Manual*, EK-DZ110-TM-002 (1978) | The DZ11's registers bit by bit, what CLR and INIT clear, the master clear's 15 us, the silo (64 characters, the alarm at 16, RDONE for each character at its output, overrun), the line parameters and speeds, the transmitter scanner (TRDY, TLINE, a new line 1.9 us after at the soonest), maintenance mode, the interrupts (BR5, vectors 300 and 304), the byte and word rules for each register |
 | DEC's TOPS-20 RP07 support (`rp07.mac`) | What the RP07 changes in the Massbus registers: drive type 042, DA's sector field <6:0> and track field <13:8>, the look-ahead sector count <12:6>, no offset magnitude in OF |
 
 ## Where it sits
@@ -53,7 +54,7 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── PAMM 00-07: va
      (aligner)                          │       ^
                                         │       │ DMA (PAMM 00-07 only; CPU and DMA take turns)
                                         │       │
-                                        ├── PAMM 18: vax_sbi (SBIA 0) ── SBI ──┬── TR 3 vax_uba (DW780) ── Unibus (no devices yet)
+                                        ├── PAMM 18: vax_sbi (SBIA 0) ── SBI ──┬── TR 3 vax_uba (DW780) ── Unibus: vax_dz11 (DZ11)
                                         │                                      └── TR 8 vax_mba (RH780)
                                         │                                           └── Massbus ── vax_rp07 units 0, 1
                                         │                                                          (images: hps_io)
@@ -588,6 +589,71 @@ data path parity error), which return it to the SBI as read data
 substitute. The microsequencer steps at 5 MHz, its timeouts counted in
 those 200 ns ticks.
 
+## The DZ11 (Unibus 760100)
+
+`rtl/mister/vax_dz11.v` is a DZ11 asynchronous multiplexer, eight lines,
+on the DW780's Unibus at 760100 with vectors 300 (receiver) and 304
+(transmitter) on BR5 - the first DZ11 of 4.3BSD's, NetBSD's and VMS's
+configurations. Line 0 is a real serial line (the MiSTer UART, OSD *UART*
+= *DZ11 line 0*); lines 1-7 have their registers, their UARTs' timing
+and the maintenance loop, with nothing at the other end. It starts from
+Akio Itoh's `arty_dz11.v` (his Arty S7 port, BSD 2-Clause): its bus side,
+line 0's UART and the interrupt requests; what follows DEC's manuals was
+added or changed here.
+
+**Registers** (UG chapter 3): CSR (TRDY, TIE, SA, SAE, TLINE, RDONE, RIE,
+MSE, CLR, MAINT), RBUF (read: DATA VALID, OVRN, FE, PE, the line, the
+character) and LPR (write, words only: RCVR ON, speed, odd parity, parity
+enable, stop code, length, line) at +2, TCR (DTR, line enable; words or
+bytes) at +4, MSR (read: carrier, ring) and TDR (write: break, TBUF) at +6.
+Every read of RBUF takes the character out of the silo, a byte read too,
+as the manual warns. TBUF is taken only while TRDY is set.
+
+**Master clear.** CLR fires a one-shot of 15 us that clears the silo,
+the UARTs (the receivers off, the transmitters idle), the CSR, the line
+enables and the break bits; CLR reads 1 until it is over, and writes in
+the meantime are lost. DTR and MSR are left alone: only INIT clears DTR.
+INIT clears everything.
+
+**Transmitting.** Each line's UART has a holding register and a shift
+register, so a line is ready (enabled, its holding register empty) again
+as soon as its character goes to the shift register, and sends back to
+back. The scanner, while MSE is set, takes the lines in turn from the one
+after the last it found, shows the first ready one in TLINE with TRDY and
+stops; writing TBUF (or disabling that line) lets it go on, and the next
+TLINE comes 1.9 us later at the soonest (TM: "a new line number could
+appear within a minimum of 1.9 us"). Frames have a start bit, 5 to 8 data
+bits, the parity bit if enabled, one or two stop bits (two also for the
+1.5 of 5-bit codes). Speeds are the DZ11's, 50 to 9600 baud; code 15,
+"not used" on the DZ11, is 19200 here, which 4.3BSD's driver asks for
+EXTA. A break holds line 0's output at space, except in maintenance mode.
+
+**Receiving.** A character a line's receiver (RCVR ON) assembles waits
+in its UART until the receiver scanner (MSE set) moves it into the silo;
+a second one before that overruns the first, which is lost, and comes in
+with OVRN. Bits above the length read 0. A frame starts with a falling
+edge after the line has marked, so a break gives one character 0 with a
+framing error, not one each character time. The silo holds 64; RDONE
+shows that a character is at its output, and a read of RBUF clears it
+until the next one gets there (1 us), so each character makes its own
+RDONE. SA is set by the 16th character into the silo since RBUF was last
+read; a read clears it and its count.
+
+**Maintenance mode** (MAINT) turns every line around: the transmitter's
+serial output is its own receiver's input (line 0's still goes out too).
+
+**Interrupts** are DEC's interrupt chip's (DC003): a request for each
+time a condition becomes true - the receiver's when RIE and (SAE ? SA :
+RDONE), the transmitter's when TIE and TRDY -, given up with the grant or
+when its enable is cleared; the receiver's vector first when both wait.
+4.3BSD's `dzprobe` relies on it: it takes one transmitter interrupt and
+returns with TRDY still set.
+
+**Line 0 on the MiSTer** is wired as a local line: its carrier (MSR<8>)
+is on while the MiSTer UART is the DZ11's, and DTR does not leave the
+core. On the CPU bench its output is looped back to its input and its DTR
+to its carrier, a null modem.
+
 ## Machine checks
 
 Two kinds of reference end in a machine check (SCB 04), reads and writes,
@@ -699,6 +765,10 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a select timeout during INIT, UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 36 longwords |
 | `tests/mmu/t59_ubdev.s` | the device side, with the bench's Unibus test device (`sim/cpu_tb/ubdev.v`): its registers by words and bytes; Unibus interrupts (IFS clear, IFS alone polled, DINTR, IFS and BRIE at SCB 14C, a passive release, BR4 with the adapter's request in one interrupt at SCB 10C, BR6 and BR7 at SCB 18C and 1CC); the device as DMA master (DATO, DATI, DATOB and DATIP-DATO through the direct data path; a buffered path written, purged, read with the prefetch; DATIP through a buffer, an invalid map register, the I/O page: no slave sync; a long burst that makes the adapter's read a select timeout; the interrupt at the end of the DMA); INIT clearing the device. 90 longwords |
 | `tests/mmu/t83_brvdma.s` | a BRRVR read (BR5, polled) while the bench's device is master for a DATI burst of 32 words: the vector after the burst, the burst complete (no NXM, the sum of the words, WC 0), no error. Failed (NXM after 8 words) before the fix. 7 longwords |
+| `tests/mmu/t85_dz_regs.s` | the DZ11's registers after a master clear, TCR by words and bytes; CLR reading 1 for its 15 us and clearing the CSR and the line enables but not DTR; 4.3BSD's probe (one transmitter interrupt, vector 304, none more while TRDY stays set; TIE off and on, a second); the scanner going round lines 0, 3, 5, each UART taking a second character, then none ready until the first is out. 24 longwords |
+| `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
+| `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
+| `tests/mmu/t88_dz_line0.s` | line 0 through the bench's null modem: the carrier following DTR, characters out and in at 9600 baud (8 bits, and 7 bits with parity), a break: one character 0 with a framing error. Simulation only. 7 longwords |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by
@@ -709,7 +779,9 @@ DEC's documents give (`tests/mmu/gen/mk_t*.py`). t52 to t54 run with
 generated disks on the CPU bench (`;@ disk0=pattern`, see `sim/hpsdisk.h`)
 and are left out of the board suite, which cannot know what is mounted; t51
 compares DS without MOL and VV for the same reason. t59 needs the bench's
-Unibus test device and is left out of the board suite too.
+Unibus test device and is left out of the board suite too, as are t83 and
+t88 (the bench's null modem on the DZ11's line 0). The DZ11's t85-t87
+need nothing outside the core: they run on the board.
 `tests/mmu/run.py` now dumps every longword a test checks, so a test cannot
 pass without being compared.
 
@@ -736,11 +808,13 @@ pass without being compared.
 | buffered data paths | DMA straight to memory, the DPR only follows the address | quadword buffers, prefetch, purge (TD 3.3), longword access mode |
 | Unibus timing | a reference completes at once; a missing device is a slave sync timeout at once, never a select timeout | the adapter arbitrates for the bus: select timeout after 51.2 us, slave sync timeout after 12.8 us, busy confirmations while a transfer is in progress |
 | a second Unibus timeout while SR<1:0> is locked | sets LEB | sets nothing: LEB belongs to the DMA error field (TD 2.9.3) |
+| DZ11 | CLR at once (reads 0), no maintenance mode, a line found at once, the receive and transmit requests set again by LPR and TCR writes and RBUF reads while their condition holds | the 15 us master clear, maintenance mode, the scanner's 1.9 us, one request for each time a condition becomes true (DC003) |
 
 ## Not done yet
 
-- Unibus devices: a DZ11 next (more terminals on the MiSTer UART), later
-  perhaps a UDA50.
+- Unibus devices: the DZ11 is there; Ethernet (a DEUNA) next, perhaps a
+  UDA50 later. The DZ11's lines 1-7 have nothing at the other end, line
+  0 no modem control.
 - The DW780's SBI parity and faults, its own power supply (AD PDN, AD PUP),
   Unibus parity but for the data path parity error it makes, CRD, RDTO and
   CXTER (nothing on this SBI returns them), DMA to SBI I/O space (no nexus
@@ -767,9 +841,10 @@ pass without being compared.
 | `rtl/mister/vax_mba.v` | the RH780: registers, map, the Massbus control path, the data path (silo, DMA), interrupts |
 | `rtl/mister/vax_rp07.v` | an RP07: registers, commands, rotation and seeks, its two sector buffers and the SD card requests |
 | `rtl/mister/vax_uba.v` | the DW780: registers, the map and data paths (two M10K RAMs), the microsequencer, the adapter as Unibus master, interrupts, initialization and the power fail sequence |
+| `rtl/mister/vax_dz11.v` | the DZ11: registers, the eight UARTs (line 0 real), the silo, the scanners, maintenance mode, interrupts |
 | `sim/cpu_tb/ubdev.v` | the CPU bench's Unibus test device: registers, an interrupt, DMA |
 | `sim/hpsdisk.h` | the HPS's side of the block devices for the benches |
 | `rtl/vcache.v`, `rtl/mmu.v`, `rtl/mister/vax_cache.v` | byte masks: the aligner makes them, the MMU passes them on, the cache writes only those bytes |
 | `rtl/cpu.v` | machine check frame (`mc_frame`), EHSR, MERG, the double error halt, the SBIA interrupt level |
 | `rtl/ucode.def` | `intrq_hw`, `intrq_io` (vector register read), `mcheck` (frame) |
-| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py` | the tests and their expected values |
+| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88` | the tests and their expected values |

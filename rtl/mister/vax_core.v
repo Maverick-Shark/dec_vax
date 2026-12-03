@@ -6,7 +6,10 @@
 //                                                    +-- vax_sbi: SBIA 0 --- SBI --+-- RH780 (vax_mba)
 //                                                                                  |   RP07 0, 1 (vax_rp07)
 //                                                                                  +-- DW780 (vax_uba)
-//                                                                                      Unibus: empty
+//                                                                                      Unibus: DZ11 (vax_dz11)
+//
+//  The DZ11's line 0 leaves on the dz_* ports (vax_system.v puts it on the
+//  MiSTer UART); its lines 1-7 have nothing at the other end.
 //
 //  The RP07s' disks are images on the SD card, served by the HPS (hps_io's
 //  block devices 0 and 1; the dk_* ports).
@@ -89,7 +92,13 @@ module vax_core #(
 	input       [1:0] img_mounted,
 	input             img_readonly,
 	input      [63:0] img_size,
-	output            disk_active
+	output            disk_active,
+
+	// the DZ11's line 0
+	output            dz_txd,
+	input             dz_rxd,
+	output            dz_dtr,
+	input             dz_co
 );
 
 	/* CPU */
@@ -238,6 +247,13 @@ module vax_core #(
 	wire [21:0] mem_pre;
 	wire  [3:0] mem_sel;
 
+	/* the DW780's Unibus (the DZ11 below) */
+	wire [17:0] ub_a;
+	wire  [1:0] ub_c;
+	wire [15:0] ub_d, ub_rd, ub_vec;
+	wire        ub_msyn, ub_ssyn, ub_intr, ub_init;
+	wire  [3:0] ub_br, ub_bg;
+
 	vax_io #(.CLK_HZ(CLK_HZ), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
 		.rst      (rst_cpu),
@@ -283,13 +299,13 @@ module vax_core #(
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
 		.disk_active  (disk_active),
-		// the Unibus: no devices on it yet
-		.ub_a     (),
-		.ub_c     (),
-		.ub_d     (),
-		.ub_msyn  (),
-		.ub_ssyn  (1'b0),
-		.ub_rd    (16'd0),
+		// the Unibus: the DZ11 (no DMA device yet)
+		.ub_a     (ub_a),
+		.ub_c     (ub_c),
+		.ub_d     (ub_d),
+		.ub_msyn  (ub_msyn),
+		.ub_ssyn  (ub_ssyn),
+		.ub_rd    (ub_rd),
 		.dv_npr   (1'b0),
 		.dv_npg   (),
 		.dv_a     (18'd0),
@@ -298,11 +314,32 @@ module vax_core #(
 		.dv_msyn  (1'b0),
 		.dv_ssyn  (),
 		.dv_rd    (),
-		.ub_br    (4'd0),
-		.ub_bg    (),
-		.ub_intr  (1'b0),
-		.ub_vec   (16'd0),
-		.ub_init  ()
+		.ub_br    (ub_br),
+		.ub_bg    (ub_bg),
+		.ub_intr  (ub_intr),
+		.ub_vec   (ub_vec),
+		.ub_init  (ub_init)
+	);
+
+	/* the DZ11 at 760100, vectors 300 and 304, BR5 */
+	vax_dz11 #(.CLK_HZ(CLK_HZ)) dz (
+		.clk     (clk),
+		.rst     (rst_cpu),
+		.ub_a    (ub_a),
+		.ub_c    (ub_c),
+		.ub_d    (ub_d),
+		.ub_msyn (ub_msyn),
+		.ub_ssyn (ub_ssyn),
+		.ub_rd   (ub_rd),
+		.ub_br   (ub_br),
+		.ub_bg   (ub_bg),
+		.ub_intr (ub_intr),
+		.ub_vec  (ub_vec),
+		.ub_init (ub_init),
+		.txd     (dz_txd),
+		.rxd     (dz_rxd),
+		.dtr0    (dz_dtr),
+		.co0     (dz_co)
 	);
 
 	/* memory: 32 MB at physical 0x00000000-0x01FFFFFF */

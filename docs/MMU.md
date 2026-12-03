@@ -474,6 +474,10 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t82_remque_p1 | REMQUE on a queue in P1 space, as VMS's (Akio Itoh) |
 | t83_brvdma | A BRRVR read while a Unibus device is master for a DMA burst (bench device only; the DW780's microsequencer now serves the burst first - found by Akio Itoh's DEUNA) |
 | t84_lc_arrays | The logical console's memory array configuration (function 13): 13, 02, 05, 00 for 32 MB, as the reference simulator; then the microcode version after it |
+| t85_dz_regs | The DZ11 on the Unibus (760100): registers, the 15 us master clear, 4.3BSD's probe interrupt, the transmitter scanner (noref: DEC's DZ11 manuals) |
+| t86_dz_maint | The DZ11's maintenance loop: character formats, the silo alarm, a full silo and an overrun |
+| t87_dz_intr | The DZ11's receiver and transmitter interrupts, one for each character and each TRDY |
+| t88_dz_line0 | The DZ11's line 0 through the bench's null modem: carrier, characters, a break (bench only) |
 
 ```
 make -C sim cputb                 # the CPU test bench
