@@ -28,8 +28,8 @@ boots 4.3BSD and VAX/VMS V4.6, found the REMQUE bug too and an interrupt
 level race. 4.3BSD and VAX/VMS V4.6 boot on this core on the board too,
 4.3BSD as the 8600's console booted it, with its own /boot. Then the
 terminal's VT100 modes for full-screen programs (`vi`, EDT), and Akio
-Itoh's fix to the DW780 for a vector read during a DMA burst. Next: a DZ11
-on the Unibus, then speed (see M11).
+Itoh's fix to the DW780 for a vector read during a DMA burst, and a DZ11
+on the Unibus, its line 0 on the MiSTer UART. Next: speed (see M11).
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -80,7 +80,7 @@ OpenVMS VAX 7.3, the last VAX release, still supports the 8600.
 - **The 8600's I/O side** (M8, below): the physical address memory map,
   SBIA 0 with interrupts and DMA, the 8600's machine checks, an RH780
   Massbus adapter with two RP07 disks on SD card images, and a DW780
-  Unibus adapter, with no devices on its Unibus yet
+  Unibus adapter with a DZ11 on its Unibus (M11)
   ([docs/IO.md](docs/IO.md)). Its tests in `mmutest.bin` pass on the
   board (the disk transfers of t52-t54 need generated disks and run in
   simulation only).
@@ -305,7 +305,7 @@ EVKAC passes - both true in simulation.
   Unibus interrupts through the BRRVRs, the adapter's initialization and
   the Unibus power fail sequence. Tests t55-t59; t59 with a test device on
   the CPU bench's Unibus. Behind it, later: a DZ11 for more terminals on
-  the MiSTer UART, a UDA50 if MSCP disks are ever wanted.
+  the MiSTer UART (there now, M11), a UDA50 if MSCP disks are ever wanted.
 
 All of it in [docs/IO.md](docs/IO.md).
 
@@ -451,7 +451,7 @@ simulation.
   (its branch `arty-s7`). `tools/bsd43/mkimage.py` installs 4.3BSD from
   its distribution tape's files on the reference simulator's 8600, the
   whole distribution on one RP07, with no getty on the DZ11 lines the core
-  does not have; 4.3BSD boots as the 8600's console booted it, with the
+  did not have then (now, with the DZ11, a getty on tty00); 4.3BSD boots as the 8600's console booted it, with the
   command files and the /boot of 4.3BSD's `/sys/consolerl`: the console
   loaded /boot at 0 and started it at 2 with the boot device in R10 and
   the flags in R11, which `tools/bsd43/mkboot43.py` turns into a program
@@ -494,8 +494,11 @@ and passes `mmutest.bin`'s 74 tests there.
 - The DW780 serving a DMA burst while a BRRVR read waits for the bus -
   done (Akio Itoh's fix, found with his DEUNA; `t83`). The logical
   console's memory array configuration (function 13) - done (`t84`).
-- A DZ11 on the Unibus (Akio Itoh's, from his Arty S7 port): more
-  terminals, line 0 on MiSTer's UART, and PPP for NetBSD through it.
+- A DZ11 on the Unibus - done in simulation, the board next
+  (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
+  DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
+  the scanner, maintenance mode, DC003 interrupts; t85-t88): eight lines,
+  line 0 on the MiSTer UART (OSD), and PPP for NetBSD through it.
 - The 8600 console's own command language (`>>>`, BOOT, EXAMINE, DEPOSIT,
   CONTINUE, HALT), replacing r-vax's minimal monitor.
 - Console RL02 (`CSA1:`) through STXCS/STXDB.
@@ -511,7 +514,7 @@ and passes `mmutest.bin`'s 74 tests there.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (85 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), compared with the reference simulator | pass now |
+| `tests/mmu` (89 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), compared with the reference simulator | pass now |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
 | EVKAC (Floating Point Instructions Exerciser) | every floating point instruction of the four formats, with every addressing mode, page faults on the operands and timer interrupts | all 98 tests pass under the Diagnostic Supervisor image, with the QUICK flag and without it (page faults on the operands), and loaded from the RP07 (QUICK in simulation, in full on the board) |

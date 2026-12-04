@@ -68,7 +68,8 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Memory | `rtl/mister/vax_sdram.v` | 32 MB on the MiSTer SDRAM module |
 | MBox and SBIA | `rtl/mister/vax_io.v`, `vax_sbi.v` | Physical address memory map, SBIA 0, machine checks, DMA ([docs/IO.md](docs/IO.md)) |
 | Massbus | `rtl/mister/vax_mba.v`, `vax_rp07.v` | RH780 at TR 8, two RP07 disks on SD card images |
-| Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts; no devices yet |
+| Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
+| Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
@@ -197,7 +198,7 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
      (aligner)                          │       ^ DMA
                                         ├── SBIA 0 ── SBI ──┬── TR 8: RH780 ── Massbus ── RP07 0, 1
                                         │                   │                  (images on the SD card)
-                                        │                   └── TR 3: DW780 ── Unibus (no devices yet)
+                                        │                   └── TR 3: DW780 ── Unibus ── DZ11
                                         └── nothing: non-existent memory (machine check)
 ```
 
@@ -232,8 +233,11 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
   on BR4 (SCB 10C): its registers, the CPU's references to the Unibus, the
   map registers and the direct and buffered data paths for the DMA of
   Unibus devices, the Unibus's interrupts through its vector registers.
-  There are no devices on its Unibus yet; the CPU test bench has a test
-  device there.
+
+* **`vax_dz11.v`** is a DZ11 on that Unibus, at 760100 with vectors 300
+  and 304 on BR5: eight terminal lines, line 0 a real one on the MiSTer
+  UART (see *A second terminal: the DZ11*). The CPU test bench adds a
+  Unibus test device of its own.
 
 All of it is described, with the DEC documents it follows, in
 [docs/IO.md](docs/IO.md).
@@ -525,7 +529,8 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
 | Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
-| UART Console In | Also accept keystrokes from `/dev/ttyS1`. Output always goes there |
+| UART | *Console copy* (default): the console's output goes to the MiSTer UART (`/dev/ttyS1`) too, at 115200 baud. *DZ11 line 0*: the UART is the DZ11's line 0 instead, a second terminal line (*A second terminal: the DZ11*) |
+| UART Console In | With *Console copy*: also accept keystrokes from `/dev/ttyS1` |
 | Power-on Memory Test | On by default |
 | SDRAM Read Phase | *Calibrated* (default) uses what the memory test found; *Force 0..3* overrides it, for diagnosis only |
 | Run Memory Test | Runs it again now. **This clears the first 64 KB of RAM** |
@@ -956,11 +961,12 @@ user on the new root, `/usr` on hp0h (usr.tar, with srcsys.tar in
 `/usr/sys`, vfont.tar in `/usr/lib/vfont` and ingres.tar in `/usr/ingres`)
 and `/usr/src` on hp0g (src.tar, with new.tar in `/usr/src/new`): the whole
 distribution, some 100 MB of the RP07's 516. Two things are changed for the
-core: `/etc/fstab` for the RP07's three file systems, and no getty on the
-DZ11's lines `tty00`-`tty07` in `/etc/ttys`, as the core has no DZ11 (the
-original stays in `/etc/ttys.orig`). Then the image boots once more on the
-reference simulator with only what the core has, multi-user to `login:`,
-and root halts it. The way through the installation is Akio Itoh's
+core: `/etc/fstab` for the RP07's three file systems, and a getty only on
+the DZ11's line 0, `tty00`, the one that leaves the core (`/etc/ttys`, the
+original in `/etc/ttys.orig`; `MAKEDEV dz0` makes the device files). Then
+the image boots once more on the reference simulator with only what the
+core has (one DZ11 on the DW780), multi-user to `login:`, and root halts
+it. The way through the installation is Akio Itoh's
 (`make43.sh` in his Arty S7 port). 4.3BSD comes under the University of
 California's licence and, for its AT&T parts, Caldera's licence for
 ancient UNIX; `.gitignore` keeps `software/43bsd/` out of the repository.
@@ -1113,6 +1119,43 @@ simulator loses it too when its console is made as slow - so wait for the
 line to end. Akio Itoh's README (`arty/README.md` in his branch) has a
 quick reference of DCL for V4.6, and how he installed VAX C and VAX
 FORTRAN.
+
+### A second terminal: the DZ11
+
+An 8600's terminals other than the console hung on DZ11s on its Unibus.
+The core has one, at 760100 with vectors 300 and 304 on BR5, where
+4.3BSD's GENERIC kernel, NetBSD and VMS look for the first DZ11
+(`dz0 at uba0 csr 160100 vec 300, ipl 15` in 4.3BSD's boot messages, TTA0
+to TTA7 on VMS, `dz0` and `tty00`-`tty07` on NetBSD). Its line 0 can be
+the MiSTer UART: OSD *UART* = *DZ11 line 0*. The line runs at the speed
+and format the system gives it - 9600 baud, 7 bits with even parity for
+4.3BSD's getty, 8 bits without parity for VMS's - so the other end has to
+be set the same. Lines 1-7 are there for the software, with nothing at the
+other end. Line 0 is wired as a local line: its carrier is on, its DTR
+does not leave the core. How the DZ11 works, after DEC's manuals, is in
+[docs/IO.md](docs/IO.md).
+
+The other end is the MiSTer's Linux: from a shell on the MiSTer (ssh),
+`screen /dev/ttyS1 9600` (with the MiSTer's own *UART connection* set to
+*None*). The core's configuration string offers the MiSTer's UART
+settings the DZ11's speeds (9600 first, and 115200 for the console's
+copy); *PPP* there runs the MiSTer's `pppd` on the line at that speed, for
+a system on the core with its own `pppd` on `tty00` (NetBSD; not tried
+yet).
+
+- **4.3BSD.** An image `tools/bsd43` makes now has a getty on `tty00`.
+  One made before the DZ11 has none on `tty00`-`tty07` and no device
+  files for them; as root: `cd /dev; sh MAKEDEV dz0`, in `/etc/ttys` `off`
+  changed to `on` on the `tty00` line, and `kill -1 1`. Init starts a getty
+  there and `login:` comes on the line. 4.3BSD's getty sends 7 bits with
+  even parity, as on its console: `screen /dev/ttyS1 9600,istrip` takes
+  the parity bit off.
+- **VAX/VMS V4.6 and OpenVMS.** TTA0 is there at boot (8 bits, no parity):
+  a Return on the line brings `Username:`. `SHOW TERMINAL TTA0:` shows its
+  settings.
+- **NetBSD.** `/dev/tty00`: `on` for `tty00` in `/etc/ttys` and `kill -HUP
+  1` for a login, or `pppd /dev/tty00 9600` with the MiSTer's UART
+  connection on *PPP* for the network.
 
 ### Loading and running a program
 
@@ -1720,12 +1763,15 @@ software interrupt (`t70`). Akio Itoh wrote `t69`-`t82` for his Arty S7
 port of the core, which boots 4.3BSD and VAX/VMS V4.6: code on a kernel
 read-only page as 4.3BSD maps its text (`t71`-`t79`, what the modify
 operands' write intent broke), and the 8600 console's logical console
-(`t80`, `t81`); the logical console's memory array configuration (`t84`).
+(`t80`, `t81`); the logical console's memory array configuration (`t84`);
+the DZ11 (`t85`-`t87`: its registers and master clear, its scanner, its
+maintenance loop, silo and interrupts, nothing needed outside the core).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
-and `t49`, those that need generated disks, `t52`-`t54`, and `t59` and
-`t83`, which need the test bench's Unibus device - `t83` is a vector read
-while a device is master for a DMA burst, which hung the DW780 until Akio
-Itoh's DEUNA found it - are only run in simulation.)
+and `t49`, those that need generated disks, `t52`-`t54`, `t59` and `t83`,
+which need the test bench's Unibus device - `t83` is a vector read while
+a device is master for a DMA burst, which hung the DW780 until Akio Itoh's
+DEUNA found it -, and `t88`, the DZ11's line 0 through the bench's null
+modem, are only run in simulation.)
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (the settings for `hello.bin`).
@@ -1750,8 +1796,11 @@ t68_queflt........ PASS
    ...
 t82_remque_p1..... PASS
 t84_lc_arrays..... PASS
+t85_dz_regs....... PASS
+t86_dz_maint...... PASS
+t87_dz_intr....... PASS
 
-Passed: 75   Failed: 00
+Passed: 78   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
@@ -2000,8 +2049,10 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   environmental monitoring module, no console command strings (the logical
   console's request 20, which diagnostics such as EDKAX use); no console
   storage (STXCS, STXDB).
-- **Unibus devices.** The DW780 is there, but nothing is on its Unibus yet
-  (a DZ11 for more terminals is the first candidate).
+- **Unibus devices.** A DZ11 is on the DW780's Unibus; its lines 1-7
+  have nothing at the other end, line 0 no modem control. No Ethernet
+  (a DEUNA, Akio Itoh's for his Arty S7 port, is the candidate) and no
+  UDA50.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
@@ -2055,6 +2106,15 @@ SESSION="@WBMINFO|!Cck_wbm|@job terminated|!Cck_startup|~|@Username:|SYSTEM~|\
 TERM7=1 NOTEST=1 DISK0=43bsd.dsk UNTIL="Changing root device" BUDGET=3000000000 \
 SESSION="@# |df~|@# " sim/obj_fast/Vtb_top software/43bsd/boot43_single.bin 3 ""
                                  # 4.3BSD single user (TERM7: the OSD's Terminal 7 bits)
+TERM7=1 NOTEST=1 UARTDZ=1 UARTBAUD=9600 UARTPAR=E DISK0=43bsd.dsk \
+UNTIL="Changing root device" BUDGET=1500000000 UARTLOG=dz.txt \
+SESSION="@# |cd /dev; sh MAKEDEV dz0~|@# |echo hello > /dev/tty00~|%hello|@# |\
+cat < /dev/tty00~|!W80000000|#typed on the DZ11~^D|@typed on the DZ11|#^D|@# " \
+    sim/obj_fast/Vtb_top software/43bsd/boot43_single.bin 3 ""
+                                 # the DZ11's line 0 on the MiSTer UART (UARTDZ, the OSD's
+                                 # UART = DZ11 line 0): out and in at 9600, 7 bits, even
+                                 # parity (UARTPAR); cat's open waits for dzscan to see the
+                                 # carrier, up to a second: hence the !W before typing
 BOOT=1 BOOTR5=80 NOTEST=1 DISK0=vms46.dsk UNTIL="VAX/VMS Version" BUDGET=3000000000 \
 SESSION="@job terminated|!W100000000|~|@Username:|SYSTEM~|@Password:|VAXMISTER~|@\$ " \
     sim/obj_fast/Vtb_top software/vmb.exe 1 ""   # VAX/VMS V4.6: Return 2 s after STARTUP
@@ -2164,7 +2224,9 @@ them.
 - Akio Itoh (itoh5588) ported the core to the Digilent Arty S7-50 (his
   branch `arty-s7` boots 4.3BSD and VAX/VMS V4.6) and sent back the fixes
   of REMQUE and of the interrupt level, with `tests/mmu/t69`, `t70`, and
-  the tests `t71`-`t82` taken from his branch; his VAX/VMS V4.6
+  the tests `t71`-`t82` taken from his branch; the DW780's fix for a
+  vector read during a DMA burst is his, and the DZ11,
+  `rtl/mister/vax_dz11.v`, starts from his `arty_dz11.v`; his VAX/VMS V4.6
   installation, `tools/vms/mkvms46.py` and `tools/vms/stabackit.py`, is
   here as he wrote it, and `tools/bsd43/mkimage.py` follows his way through
   the 4.3BSD installation; BSD 2-Clause.

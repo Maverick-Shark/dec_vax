@@ -21,12 +21,13 @@ Operating 4.3BSD on the VAX":
 2. Single user on the new root: /usr (hp0h) from usr.tar, /usr/sys from
    srcsys.tar, /usr/lib/vfont from vfont.tar, /usr/src (hp0g) from src.tar
    and new.tar (/usr/src/new), /usr/ingres from ingres.tar. For the core:
-   /etc/fstab for the RP07 (hp0a /, hp0h /usr, hp0g /usr/src) and no getty
-   on the DZ11's lines tty00-tty07 in /etc/ttys (the core has no DZ11; the
-   original stays in /etc/ttys.orig).
+   /etc/fstab for the RP07 (hp0a /, hp0h /usr, hp0g /usr/src), the DZ11's
+   device files (MAKEDEV dz0) and a getty on its line 0 only, tty00 (the
+   MiSTer UART; lines 1-7 have nothing at the other end): tty01-tty07 off
+   in /etc/ttys, the original kept in /etc/ttys.orig.
 
 Then the image boots on the reference simulator again with only what the
-core has - the RH780 with two RP07s, the DW780 with nothing on its Unibus -
+core has - the RH780 with two RP07s, the DW780 with a DZ11 on its Unibus -
 multi-user to the login prompt; root logs in and halts it (--no-check
 leaves that out). --boot DIR also writes the core's boot programs there
 (mkboot43.py): boot43.bin (multi-user), boot43_single.bin (single user)
@@ -69,7 +70,7 @@ TAPE = [('stand', 512), ('miniroot', 10240), ('rootdump', 10240),
         ('srcsys.tar', 10240), ('usr.tar', 10240), ('vfont.tar', 10240),
         ('src.tar', 10240), ('new.tar', 10240), ('ingres.tar', 10240)]
 RP07_BYTES = 516096000
-OFF = ('dz', 'rl', 'hk', 'ry', 'lpt', 'ts', 'tq', 'rq', 'cr')
+OFF = ('rl', 'hk', 'ry', 'lpt', 'ts', 'tq', 'rq', 'cr')
 FSTAB = ['/dev/hp0a:/:rw:1:1', '/dev/hp0h:/usr:rw:1:2', '/dev/hp0g:/usr/src:rw:1:3']
 
 
@@ -116,6 +117,7 @@ def vax(work, name, rp0, boot, r10, r11, rp1=None, tape=None, new=False):
         f.write('attach -r tu0 %s\n' % tape if tape else 'set tu disable\n')
         for dev in OFF:
             f.write('set %s disable\n' % dev)
+        f.write('set dz lines=8\n')       # one DZ11, the core's
         f.write('set tto 7b\nset console notelnet\nload -o %s 0\n'
                 'deposit r10 %X\ndeposit r11 %X\ngo 2\n' % (boot, r10, r11))
     return Console(REFSIM, ini, work, os.path.join(work, name + '.log'))
@@ -178,14 +180,18 @@ def install(files, dsk, work):
         s.run('mkdir /usr/ingres', check=False)
         s.run('cd /usr/ingres; mt fsf; tar xpbf 20 /dev/rmt12', 1800)
         s.run('cd /; chmod 755 / /usr /usr/sys; rm -rf sys; ln -s /usr/sys sys')
-        # for the core: the RP07's file systems, no DZ11
+        # for the core: the RP07's file systems, a getty on the DZ11's line 0
         s.run('echo %s > /etc/fstab' % FSTAB[0])
         for line in FSTAB[1:]:
             s.run('echo %s >> /etc/fstab' % line)
+        s.run('cd /dev; sh ./MAKEDEV dz0; cd /', check=False)
         s.run('cp /etc/ttys /etc/ttys.orig')
-        s.run("sed -e '/^tty0[0-7]/s/on/off/' /etc/ttys.orig > /etc/ttys")
-        if not re.search(r'\n8\s*\n', s.run("grep -c '^tty0[0-7].*off' /etc/ttys")):
-            sys.exit('/etc/ttys: tty00-tty07 are not all off')
+        s.run("sed -e '/^tty0[1-7]/s/on/off/' /etc/ttys.orig > /etc/ttys")
+        if not re.search(r'\n7\s*\n', s.run("grep -c '^tty0[1-7].*off' /etc/ttys")):
+            sys.exit('/etc/ttys: tty01-tty07 are not all off')
+        tty00 = s.run("grep '^tty00' /etc/ttys; ls -l /dev/tty00", check=False)
+        if not re.search(r'^tty00\s.*\son\b', tty00, re.M) or 'crw' not in tty00:
+            sys.exit('tty00: no getty or no device file:\n' + tty00)
         print(s.run('df').split('\n', 1)[1].rsplit('rc=', 1)[0].rstrip(), flush=True)
         s.run('umount /dev/hp0g; umount /dev/hp0h')
         out = s.run('fsck /dev/rhp0g /dev/rhp0h', 1800)
