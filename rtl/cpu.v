@@ -47,6 +47,7 @@
 `define S_WRITEMEM2	8
 `define S_DECODE	10
 `define WRITEIPR	11
+`define IPRWAIT		12	/* an MTPR waits for the prefetch to end */
 `define ASETUP		13
 `define ARG_GETBWL	14
 `define ARG_ADDTO	15
@@ -238,6 +239,41 @@ module cpu(
 	);
 
 	/*
+	 * Instruction prefetch. The 8600's I-box keeps the instruction stream
+	 * ahead of the instructions; here, while the state machine does not
+	 * use the bus, the longword after the instruction buffer's (itag + 1)
+	 * is read into pf_word, and S_FILLUP takes it from there in one clock
+	 * when the stream gets to it. A prefetch the MMU refuses or the MBox
+	 * cannot complete is dropped (pf_fail: not again until the stream
+	 * moves on); the stream's own fetch takes the fault or the machine
+	 * check if it ever needs that longword. The prefetched longword is
+	 * dropped when the PC is written (branches, REI, exceptions,
+	 * interrupts), when the CPU writes into it, at an MTPR (which waits,
+	 * IPRWAIT, until no prefetch is in flight: the MMU's registers and
+	 * translation buffer change only between references) and at a halt.
+	 */
+	reg [31:2]	pf_tag;		/* the longword (virtual address) */
+	reg [31:0]	pf_word;
+	reg		pf_valid;	/* pf_word holds it */
+	reg		pf_stb;		/* its read is on the bus */
+	reg [1:0]	pf_mode;	/* the access mode it is read in */
+	reg		pf_err;		/* the MBox could not complete it */
+	reg		pf_drop;	/* in flight, but no longer wanted */
+	reg		pf_fail;	/* refused: not again for this stream */
+	reg [1:0]	pf_hold;	/* clocks before the next may start */
+	/* within the clock only (blocking, on purpose) */
+	reg		pf_flush;	/* drop what is prefetched */
+	reg		pf_take;	/* S_FILLUP takes pf_word */
+	reg		pf_newtag;	/* the instruction buffer moved on */
+	reg		pf_ipr;		/* an IPR is written */
+	reg		pf_start;
+	initial begin
+		pf_valid = 1'b0; pf_stb = 1'b0; pf_err = 1'b0; pf_drop = 1'b0;
+		pf_fail = 1'b0; pf_hold = 2'd0; pf_tag = 30'd0; pf_word = 32'd0;
+		pf_mode = 2'd0;
+	end
+
+	/*
 	 * CPU to memory/IPR communications.
 	 */
 	reg [31:0]	cpu_addr, cpu_wdata;
@@ -247,21 +283,35 @@ module cpu(
 	reg		cpu_wint, cpu_probe, cpu_xpush;
 	reg [1:0]	cpu_size;
 	wire		cpu_acki;
-	assign cpu_mcheck  = mcheck;
+	/*
+	 * The bus: the state machine's references (cpu_*), the instruction
+	 * prefetch's (pf_*, below; a longword read in the current mode), or
+	 * the console's while the CPU is halted - but a prefetch that was in
+	 * flight when the CPU halted ends first. pf_err ends a prefetch the
+	 * MBox could not complete in the aligner and the MMU as a machine
+	 * check does, without the machine check.
+	 */
+	wire		con_bus;
+	assign cpu_mcheck  = mcheck | pf_err;
 	assign cpu_halted  = halted;
 	assign cpu_acki = CPU_ACK_I | mcheck;
-	assign CPU_STB_O = halted & ~(con_reg | con_ipr) ? CON_STB_I : cpu_stb;
-	assign CPU_ADR_O = halted ? CON_ADR_I : cpu_addr;
-	assign CPU_DAT_O = halted ? CON_DAT_I : cpu_wdata;
-	assign CPU_WE_O  = halted ? CON_WE_I  : cpu_write;
+	assign con_bus = halted & ~pf_stb;
+	assign CPU_STB_O = con_bus & ~(con_reg | con_ipr) ? CON_STB_I :
+	    (cpu_stb | pf_stb);
+	assign CPU_ADR_O = con_bus ? CON_ADR_I : pf_stb ? { pf_tag, 2'b00 } :
+	    cpu_addr;
+	assign CPU_DAT_O = con_bus ? CON_DAT_I : cpu_wdata;
+	assign CPU_WE_O  = con_bus ? CON_WE_I  : cpu_write & ~pf_stb;
 
-	assign CPU_PMEM_O = halted ? con_pmem : cpu_pmem;
-	assign CPU_WINT_O = halted ? CON_WE_I : (cpu_write | cpu_wint);
-	assign CPU_PROBE_O = halted ? 1'b0 : cpu_probe;
+	assign CPU_PMEM_O = con_bus ? con_pmem : cpu_pmem & ~pf_stb;
+	assign CPU_WINT_O = con_bus ? CON_WE_I :
+	    (cpu_write | cpu_wint) & ~pf_stb;
+	assign CPU_PROBE_O = con_bus | pf_stb ? 1'b0 : cpu_probe;
 	/* a probe carries its access mode in the low bits of the write data */
-	assign CPU_MODE_O = halted ? 2'd0 : cpu_probe ? cpu_wdata[1:0] : cur_mod;
-	assign CPU_CON_O = halted;
-	assign CPU_SIZE_O = halted ? `O_LONG : cpu_size;
+	assign CPU_MODE_O = con_bus ? 2'd0 : pf_stb ? pf_mode :
+	    cpu_probe ? cpu_wdata[1:0] : cur_mod;
+	assign CPU_CON_O = con_bus;
+	assign CPU_SIZE_O = con_bus | pf_stb ? `O_LONG : cpu_size;
 
 	/*
 	 * IPR regs in LUT RAM.
@@ -751,7 +801,7 @@ initial fpd_active = 1'b0;
 			mchk_cnt <= 0;	/* a bus cycle done, or a translation fault */
 		else if (CPU_ACK_I == 0)
 			mchk_cnt <= mchk_cnt + 1;
-		if (CPU_STB_O && IO_ERR_I && !mcheck) begin
+		if (CPU_STB_O && IO_ERR_I && !mcheck && !pf_stb) begin
 			mcheck <= 1;
 			mc_hang <= 0;
 			mc_we <= cpu_write;
@@ -766,7 +816,7 @@ initial fpd_active = 1'b0;
 			   EHM entered, micro-trap vector 8 */
 			mc_ehmsts <= { ehsr[7], 1'b1, 1'b0, ehsr[4], ehsr[3:0],
 			    ehsr[31:27], ehsr[26], ehsr[25], 1'b0, 8'h08, 8'h00 };
-		end else if (CPU_STB_O && &mchk_cnt && !mcheck) begin
+		end else if (CPU_STB_O && &mchk_cnt && !mcheck && !pf_stb) begin
 			mcheck <= 1;
 			mc_hang <= 1;
 		end
@@ -1049,6 +1099,24 @@ initial fpd_active = 1'b0;
 	reg delay_halt;
 	wire [31:0] pc_plus_1;
 	assign pc_plus_1 = curpc + 1;
+
+	/*
+	 * A displacement (byte, word or longword: modes A-F) in one clock,
+	 * when all of it is in the instruction buffer and the prefetched
+	 * longword after it - the eight bytes of the 8600's I-box - instead
+	 * of a byte a clock. disp_n: its bytes (from arg_rdbmsk, set in
+	 * ASETUP); disp_ok: they are all there; disp_val: sign extended;
+	 * disp_next: they run into the prefetched longword.
+	 */
+	wire [2:0]	disp_n = arg_rdbmsk[3] ? 3'd4 : arg_rdbmsk[1] ? 3'd2 : 3'd1;
+	wire [3:0]	disp_end = { 2'b00, curpc[1:0] } + { 1'b0, disp_n };
+	wire		disp_next = disp_end > 4'd4;
+	wire		disp_ok = isvalid && bcnt == 4'd1 && arg_sh[0] &&
+	    (!disp_next || (pf_valid && pf_tag == itag + 30'd1));
+	wire [63:0]	disp_win = { pf_word, inslword } >> { curpc[1:0], 3'b000 };
+	wire [31:0]	disp_val = arg_rdbmsk[3] ? disp_win[31:0] :
+	    arg_rdbmsk[1] ? { {16{disp_win[15]}}, disp_win[15:0] } :
+	    { {24{disp_win[7]}}, disp_win[7:0] };
 
 `ifdef DBGCNT
 `ifdef notdef
@@ -1360,6 +1428,7 @@ initial debug = 0;
 	 */
 	task mchkfault;
 		begin
+			pf_flush = 1'b1;
 			if (mc_hang) begin
 				/* nothing answered the reference at all */
 				haltpos <= `HALT_MCHECK;
@@ -1387,6 +1456,7 @@ initial debug = 0;
 
 	task mmfault;
 		begin
+			pf_flush = 1'b1;
 			cpu_stb <= 0;
 			cpu_write <= 0;
 			cpu_pmem <= 0;
@@ -1434,7 +1504,12 @@ initial debug = 0;
 	endtask
 	wire		cm_odd = cm_inst && cpu_size == `O_WORD && cpu_addr[0];
 
+	/* verilator lint_off BLKSEQ */
 	always @(posedge clk) begin
+		pf_flush = 1'b0;
+		pf_take = 1'b0;
+		pf_newtag = 1'b0;
+		pf_ipr = 1'b0;
 		if (rst) begin
 			/*
 			 * Processor initialization, as the SRM defines it: PSL
@@ -1484,6 +1559,7 @@ initial debug = 0;
 		end else
 		case (state)
 		`S_HALT: begin
+			pf_flush = 1'b1;
 			manhalt <= 1;
 			cm_inst <= 0;
 			if (cont) begin
@@ -1711,7 +1787,19 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				arg_radd <= { 1'b0, pos_arg_size };
 			if (arg_aincd)
 				arg_radd <= 6'd4;
-			if (arg_sh[0]) begin
+			if (disp_ok) begin
+				/* the whole displacement at once */
+				getbwl_OA <= disp_val;
+				curpc <= curpc + { 29'd0, disp_n };
+				if (disp_next) begin
+					/* it ran into the prefetched longword:
+					   that is the instruction buffer now */
+					inslword <= pf_word;
+					itag <= pf_tag;
+					pf_take = 1'b1;
+				end
+				state <= `ARG_ADDTO;
+			end else if (arg_sh[0]) begin
 				if (arg_rdbmsk[0]) begin
 if (debug)$fdisplay(32'h80000002, "ARG_GETBWL2: isvalid %x getbwl_OA %x cur_byte %x\r", isvalid, getbwl_OA, cur_byte);
 					if (isvalid) begin
@@ -2056,7 +2144,7 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 					cpu_pmem <= s_phys;
 					cpu_xpush <= s_xpush;
 				end else if (s_wipr) begin
-					state <= `WRITEIPR;
+					state <= `IPRWAIT;
 				end else if (s_rmem) begin
 					state <= `S_READMEM;
 					cpu_pmem <= s_phys;
@@ -2280,28 +2368,47 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 
 		`S_FILLUP: begin
 //if (debug) $fdisplay(32'h80000002, "FILLUP%d: addr %x acki %d isvalid %d dati %x\r\n", dcount, { curpc[31:2], 2'b00 }, cpu_acki, isvalid, CPU_DAT_I);
-			/* Fetch new longword: a read, never with write intent */
-			cpu_addr <= { curpc[31:2], 2'b00 };
-			cpu_write <= 0;
-			cpu_wint <= 0;
-			cpu_stb <= 1;
-			cpu_size <= `O_LONG;
-			if (cpu_acki) begin
-				inslword <= CPU_DAT_I;
-				itag <= curpc[31:2];
+			if (pf_valid && pf_tag == curpc[31:2]) begin
+				/* the prefetched longword: one clock */
+				inslword <= pf_word;
+				itag <= pf_tag;
 				ivalid <= 1;
-				cpu_stb <= 0;
+				pf_take = 1'b1;
 				case (fupstate)
 				`FUP_FETCH: state <= `S_FETCH;
 				`FUP_ASETUP: state <= `ASETUP;
 				`FUP_ARG_GETBWL: state <= `ARG_GETBWL;
 				default: state <= `S_HALT;
 				endcase
+			end else if (!pf_stb) begin
+				/* (a prefetch on the bus ends first: it may be
+				   this longword) */
+				if (pf_valid)
+					pf_flush = 1'b1;	/* the stream left it */
+				/* Fetch new longword: a read, never with write intent */
+				cpu_addr <= { curpc[31:2], 2'b00 };
+				cpu_write <= 0;
+				cpu_wint <= 0;
+				cpu_stb <= 1;
+				cpu_size <= `O_LONG;
+				if (cpu_acki) begin
+					inslword <= CPU_DAT_I;
+					itag <= curpc[31:2];
+					ivalid <= 1;
+					cpu_stb <= 0;
+					pf_newtag = 1'b1;
+					case (fupstate)
+					`FUP_FETCH: state <= `S_FETCH;
+					`FUP_ASETUP: state <= `ASETUP;
+					`FUP_ARG_GETBWL: state <= `ARG_GETBWL;
+					default: state <= `S_HALT;
+					endcase
+				end
+				if (mcheck)
+					mchkfault;
+				if (CPU_MMF_I)
+					mmfault;
 			end
-			if (mcheck)
-				mchkfault;
-			if (CPU_MMF_I)
-				mmfault;
 		end
 
 		`S_WREG: begin 
@@ -2313,9 +2420,13 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 				 * written by microcode) start fetching afresh:
 				 * the instruction buffer may hold bytes of the old
 				 * instruction stream at the same address (SRM 7.2).
+				 * So does the prefetch; PC moved on past an
+				 * immediate operand ((PC)+) keeps both.
 				 */
-				if (wregstate == `WREG_PREEXEC || cur_inst == 8'h02)
+				if (wregstate == `WREG_PREEXEC || cur_inst == 8'h02) begin
 					ivalid <= 0;
+					pf_flush = 1'b1;
+				end
 			end
 			case (wregstate)
 			`WREG_WRITEMEM: state <= `S_WRITEMEM;
@@ -2328,7 +2439,13 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 			endcase
 		end
 
+		/* an MTPR: no prefetch may be on the bus while the MMU's
+		   registers or translation buffer change (IPR_WE_O) */
+		`IPRWAIT: if (!pf_stb) state <= `WRITEIPR;
+
 		`WRITEIPR: begin
+			pf_flush = 1'b1;
+			pf_ipr = 1'b1;
 			state <= `PREEXEC;
 			if (ipr_addr == `IPR_DU || ipr_addr == `IPR_FPU)
 				state <= `DUWAIT;
@@ -2353,7 +2470,12 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 		   done */
 		`DUWAIT: if (!du_busy && !fpu_busy) state <= `PREEXEC;
 
-		`S_WRITEMEM: begin
+		/* (S_WRITEMEM and S_READMEM wait for a prefetch on the bus) */
+		`S_WRITEMEM: if (!pf_stb) begin
+			/* a write into the prefetched longword drops it */
+			if (pf_valid && (cpu_addr[31:2] == pf_tag ||
+			    cpu_addr[31:2] + 30'd1 == pf_tag))
+				pf_flush = 1'b1;
 			cpu_write <= 1;
 			cpu_stb <= 1;
 			state <= `S_WRITEMEM2;
@@ -2379,7 +2501,7 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 				mchkfault;
 		end
 
-		`S_READMEM: begin
+		`S_READMEM: if (!pf_stb) begin
 			cpu_write <= 0;
 			cpu_stb <= 1;
 			state <= `S_READMEM2;
@@ -2417,6 +2539,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 		 * xrestore: back to the start of the instruction first.
 		 */
 		`XFAULT: begin
+			pf_flush = 1'b1;
 			scounter <= xentry;
 			state <= `PREEXEC;
 			doing_intr <= 1;
@@ -2645,6 +2768,60 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 
 		default: begin state <= `S_HALT; haltpos <= `HALT_BUG; end
 		endcase
+
+		/* ---------------------------------------- instruction prefetch */
+		pf_start = !rst && !pf_stb && !pf_valid && !pf_fail && !pf_flush &&
+		    pf_hold == 2'd0 && ivalid && !halted && !psl_cm && !cm_inst &&
+		    !cpu_stb && state != `S_FILLUP && state != `S_READMEM &&
+		    state != `S_WRITEMEM && state != `S_HALT &&
+		    state != `IPRWAIT && state != `WRITEIPR && state != `XFAULT;
+		if (rst) begin
+			pf_stb <= 1'b0;
+			pf_valid <= 1'b0;
+			pf_err <= 1'b0;
+			pf_drop <= 1'b0;
+			pf_fail <= 1'b0;
+			pf_hold <= 2'd0;
+		end else begin
+			if (pf_ipr)
+				pf_hold <= 2'd3;	/* the MMU takes it a clock later */
+			else if (pf_hold != 2'd0)
+				pf_hold <= pf_hold - 2'd1;
+			if (pf_stb) begin
+				/* the MBox cannot complete it: end it as a
+				   machine check would (cpu_mcheck), no more */
+				if (IO_ERR_I)
+					pf_err <= 1'b1;
+				if (CPU_ACK_I || CPU_MMF_I) begin
+					pf_stb <= 1'b0;
+					pf_err <= 1'b0;
+					pf_drop <= 1'b0;
+					if (!pf_drop && !pf_flush) begin
+						if (CPU_ACK_I && !CPU_MMF_I && !pf_err &&
+						    !IO_ERR_I) begin
+							pf_word <= CPU_DAT_I;
+							pf_valid <= 1'b1;
+						end else
+							pf_fail <= 1'b1;
+					end
+				end else if (pf_flush)
+					pf_drop <= 1'b1;
+			end else if (pf_flush) begin
+				pf_valid <= 1'b0;
+				pf_fail <= 1'b0;
+			end else begin
+				if (pf_take)
+					pf_valid <= 1'b0;
+				if (pf_take || pf_newtag)
+					pf_fail <= 1'b0;
+				if (pf_start) begin
+					pf_tag <= itag + 30'd1;
+					pf_mode <= cur_mod;
+					pf_stb <= 1'b1;
+				end
+			end
+		end
 	end
+	/* verilator lint_on BLKSEQ */
 
 endmodule

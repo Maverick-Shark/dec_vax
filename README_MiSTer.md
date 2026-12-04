@@ -292,6 +292,43 @@ The cache size is the `CACHEIDX` macro in `files.qip` (10 = 1024 lines = 16 KB).
 The device has 553 M10K blocks and the whole core uses about 70, so there is
 room to go much larger if it ever pays off.
 
+**The instruction buffer.** r-vax took the instruction stream a byte a
+clock out of one longword, and fetched the next longword only when the
+stream got to it: an aligned read through the aligner, the MMU and the
+cache, some six clocks each time, a fifth of all the clocks of 4.3BSD's
+boot. The 8600's I-box keeps eight bytes of the stream ahead, prefetched
+while the rest of the CPU works (*VAX Hardware Handbook*, Volume 2, 1986,
+chapter 3: "an 8-byte buffer that stores a copy of the bytes fetched from
+memory"). `cpu.v` does that now: while its state machine does not use the
+bus, it reads the longword after the instruction buffer's, so the buffer
+and the prefetched longword are the eight bytes, and the stream takes the
+next longword from there in a clock. A displacement (byte, word or
+longword: the modes A-F, and PC-relative operands) that is all in those
+eight bytes is taken in one clock instead of a byte a clock. A prefetch
+the MMU refuses or the MBox cannot complete is dropped: the stream's own
+fetch takes the fault or the machine check if it ever gets there. What is
+prefetched is dropped when microcode writes the PC (branches, REI,
+exceptions, interrupts), when the CPU writes into that longword, and at a
+halt; an MTPR waits until no prefetch is on the bus, since the MMU's
+registers and translation buffer must not change under one, and drops it
+too.
+
+| | Clocks | CPI |
+|---|---|---|
+| `bench.bin` loop (20 000 passes), one-longword buffer | 2 968 430 | 36.2 |
+| the same, with the prefetch | 2 624 189 | 32.0 |
+| the same, with the prefetch and displacements at once | 2 439 843 | 29.7 |
+| 4.3BSD's boot to `Changing root device`, one-longword buffer | 275.1 million | 46.7 |
+| the same, with both | 230.6 million | 39.5 |
+| VAX/VMS V4.6's boot to the first `job terminated`, one-longword buffer | 760.2 million | |
+| the same, with both | 683.9 million | |
+
+(Part of VMS's boot is idle time - its NULL process waiting for the disk
+and the clock - which a faster CPU does not shorten.
+`STATEPROF=1` on the full-system simulation prints the clocks spent in
+each state of the CPU's state machine: the instruction fetch went from 20 %
+of 4.3BSD's boot clocks to 12 %, the displacements from 8.5 % to 3.9 %.)
+
 ## Memory: the SDRAM module
 
 The controller drives one 32 MB window and **works on every MiSTer SDRAM
@@ -2057,10 +2094,12 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
 - **Speed.** About 40 clocks per instruction is r-vax's microarchitecture, not
-  the memory: even a taken branch costs some 26 clocks. Widening the
-  instruction fetch - the CPU fetches one byte at a time out of a
-  single-longword buffer - is the obvious next gain. (The ALU's shifter, which
-  r-vax built bit-serial, one clock per bit, is now a one-clock barrel
+  the memory: even a taken branch costs some 26 clocks. The instruction
+  buffer now prefetches and takes displacements at once (*The instruction
+  buffer*, 18 % on 4.3BSD's boot); what is left is mostly the state
+  machine's clock per step: a microcode step is two clocks (PREEXEC, EXEC:
+  28 % of the clocks), every operand specifier several. (The ALU's shifter,
+  which r-vax built bit-serial, one clock per bit, is a one-clock barrel
   shifter: REI and CHMK take about half the clocks they did, CASE and the
   bit branches about a third less.)
 
@@ -2186,6 +2225,7 @@ For finding where the core and a reference simulator part ways:
 | `EXCTRACE=1` | Every entry into the fault microcode and every halt |
 | `INTTRACE=1` | Every interrupt or exception the CPU starts, and the SCB vector it ends up with |
 | `PROFILE=1` | At the end, the clocks spent per opcode |
+| `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
 
 `tb.cpp` plays the part of `hps_io`: it downloads through the ioctl port, sends
 PS/2 events, serves the disk images block by block, decodes both the internal

@@ -60,6 +60,9 @@
 //   DISK0/DISK1 the images of RP07 units 0 and 1 (an image file or a
 //               generated disk, see hpsdisk.h; SDLAT, SDTRACE too), mounted
 //               after the SDRAM is ready, before the HPS's reset
+//   PROFILE     clocks per opcode, from one decode to the next; STATEPROF
+//               clocks in each state of the CPU's state machine (both
+//               printed at the end, counted while the CPU runs)
 
 #include <cstdio>
 #include <cstdlib>
@@ -133,6 +136,29 @@ static void uart_send() {
 
 static int prof_on = 0, prof_last = -1;
 static uint64_t prof_t, prof_cyc[256], prof_cnt[256];
+// STATEPROF: clocks in each state of the CPU's main state machine (cpu.v)
+// while it runs, printed at the end
+static int sprof_on = 0;
+static uint64_t sprof_cyc[256], sprof_ent[256];
+static void sprof_print() {
+	static const char *nm[32] = { "S_HALT", "S_FETCH", "S_WREG", "S_FILLUP",
+		"MCODE", "S_READMEM", "S_READMEM2", "S_WRITEMEM", "S_WRITEMEM2", "9",
+		"S_DECODE", "WRITEIPR", "IPRWAIT", "ASETUP", "ARG_GETBWL", "ARG_ADDTO",
+		"ARG_INDIR", "ARG_READ", "ARGEND", "ENDINST", "PREEXEC", "EXEC",
+		"XFAULT", "DUWAIT", "CM_DECODE", "CM_NEXT", "CM_SPEC", "CM_MEM",
+		"CM_OPND", "CM_SEND", "CM_REG", "CM_REG2" };
+	uint64_t tot = 0;
+	int idx[256];
+	for (int i = 0; i < 256; i++) { tot += sprof_cyc[i]; idx[i] = i; }
+	std::sort(idx, idx + 256, [](int a, int b) { return sprof_cyc[a] > sprof_cyc[b]; });
+	printf("state profile: %llu clocks with the CPU running\n", (unsigned long long)tot);
+	for (int k = 0; k < 32 && sprof_cyc[idx[k]]; k++)
+		printf("  %-12s %12llu clocks %5.1f%%  %10llu times, %5.2f clocks each\n",
+		       idx[k] < 32 ? nm[idx[k]] : "?",
+		       (unsigned long long)sprof_cyc[idx[k]], 100.0 * sprof_cyc[idx[k]] / tot,
+		       (unsigned long long)sprof_ent[idx[k]],
+		       sprof_ent[idx[k]] ? (double)sprof_cyc[idx[k]] / sprof_ent[idx[k]] : 0.0);
+}
 
 static void prof_print() {
 	uint64_t tot = 0;
@@ -195,6 +221,10 @@ static void tick() {
 	// PROFILE: clocks from one instruction decode to the next, per opcode
 	// (operand decode, execution, the following fetch and any interrupt or
 	// exception in between), printed at the end
+	if (sprof_on && !h) {
+		sprof_cyc[st & 0xff]++;
+		if (st != state_d) sprof_ent[st & 0xff]++;
+	}
 	if (prof_on && st == 10 && state_d != 10 && !h) {
 		if (prof_last >= 0) {
 			prof_cyc[prof_last] += cycles - prof_t;
@@ -634,6 +664,7 @@ static int finish(const char *ppm) {
 	       nrun ? 50.0 * ninst / nrun : 0.0);
 	if (itr) fclose(itr);
 	if (prof_on) prof_print();
+	if (sprof_on) sprof_print();
 	if (const char *tl = getenv("TTOLOG")) {        // everything the CPU printed
 		FILE *f = fopen(tl, "wb");
 		if (f) { fwrite(tto_log.data(), 1, tto_log.size(), f); fclose(f); }
@@ -681,6 +712,7 @@ int main(int argc, char **argv) {
 	tb->boot_r5 = getenv("BOOTR5") ? strtoul(getenv("BOOTR5"), 0, 16) : 0;
 	tb->selftest_en = getenv("NOTEST") ? 0 : 1;
 	prof_on = getenv("PROFILE") ? 1 : 0;
+	sprof_on = getenv("STATEPROF") ? 1 : 0;
 	tb->selftest_go = 0; tb->uart_rxd = 1;
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
 	if (const char *ub = getenv("UARTBAUD")) uart_cpb = 50000000 / atoi(ub);

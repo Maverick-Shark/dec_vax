@@ -28,8 +28,9 @@ boots 4.3BSD and VAX/VMS V4.6, found the REMQUE bug too and an interrupt
 level race. 4.3BSD and VAX/VMS V4.6 boot on this core on the board too,
 4.3BSD as the 8600's console booted it, with its own /boot. Then the
 terminal's VT100 modes for full-screen programs (`vi`, EDT), and Akio
-Itoh's fix to the DW780 for a vector read during a DMA burst, and a DZ11
-on the Unibus, its line 0 on the MiSTer UART. Next: speed (see M11).
+Itoh's fix to the DW780 for a vector read during a DMA burst, a DZ11 on
+the Unibus, its line 0 on the MiSTer UART, and the 8600's eight-byte
+instruction buffer with its prefetch (speed, M11).
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -505,9 +506,14 @@ and passes `mmutest.bin`'s 74 tests there.
 - 64 or 128 MB with larger SDRAM modules.
 - Ethernet (DEUNA/DELUA on the Unibus): it needs a path from the core to the
   network, which MiSTer cores normally do not have.
-- Speed: instruction prefetch and a faster operand decoder (r-vax needs about
-  40 clocks per instruction; a real 8600 is about 4 VUPs). The ALU's
-  bit-serial shifter is already a barrel shifter.
+- Speed: instruction prefetch - done in simulation, the board next: the
+  instruction buffer holds eight bytes as the 8600's I-box does (the
+  longword being decoded and the next, prefetched while the bus is free),
+  and a displacement in those eight bytes is taken in one clock; 18 % on
+  4.3BSD's boot (CPI 46.7 to 39.5), 22 % on `bench.bin`. Next: the
+  microcode's two clocks a step and the specifier states (r-vax needs
+  about 40 clocks per instruction; a real 8600 is about 4 VUPs). The
+  ALU's bit-serial shifter is already a barrel shifter.
 
 ## Test programs along the way
 
