@@ -60,6 +60,10 @@
 //   DISK0/DISK1 the images of RP07 units 0 and 1 (an image file or a
 //               generated disk, see hpsdisk.h; SDLAT, SDTRACE too), mounted
 //               after the SDRAM is ready, before the HPS's reset
+//   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
+//               ethpeer.h: a host 10.0.2.2 that answers ARP and ping;
+//               ETHLOG=1 prints the frames; DETRACE=1 its register
+//               references, commands, interrupt bits and interrupts
 //   PROFILE     clocks per opcode, from one decode to the next; STATEPROF
 //               clocks in each state of the CPU's state machine (both
 //               printed at the end, counted while the CPU runs)
@@ -71,6 +75,7 @@
 #include <vector>
 #include <algorithm>
 #include "hpsdisk.h"
+#include "ethpeer.h"
 #include "Vtb_top.h"
 #include "Vtb_top___024root.h"
 #include "verilated.h"
@@ -78,6 +83,7 @@
 static Vtb_top *tb;
 static uint64_t cycles = 0;
 static HpsDisk hps;                     // the disk images (hpsdisk.h)
+static EthPeer eth;                     // the DEUNA's network (ethpeer.h)
 static uint64_t nhit = 0, nmiss = 0, nrun = 0, ninst = 0;
 static FILE *itr = 0;                   // ITRACE file
 static int      halted_d = 1, state_d = 0;
@@ -179,6 +185,7 @@ static void tick() {
 	tb->clk = 1; tb->eval();
 	tb->clk = 0; tb->eval();
 	cycles++;
+	eth.step(tb, cycles);
 	uart_sample();
 	uart_send();
 	if (R->tb_top__DOT__sys__DOT__core__DOT__cache__DOT__stat_hit)  nhit++;
@@ -207,6 +214,42 @@ static void tick() {
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__oldpc,
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__cur_inst,
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__psl);
+	// DETRACE: the DEUNA's register references, port commands, interrupt
+	// bits, states and interrupts
+	static int detrace = getenv("DETRACE") ? 1 : 0;
+	if (detrace) {
+		static int ss_d = 0, ev_d = 0, st_d = 2, in_d = 0, cr_d = 0;
+		int ss = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_ssyn;
+		if (ss && !ss_d) {
+			unsigned a = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_a;
+			unsigned c = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_c;
+			if (c & 2)
+				printf("\n[%llu] DEUNA write %06o %06o%s\n", (unsigned long long)cycles, a,
+				       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_d, (c & 1) ? " (byte)" : "");
+			else
+				printf("\n[%llu] DEUNA read %06o = %06o\n", (unsigned long long)cycles, a,
+				       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_rd);
+		}
+		ss_d = ss;
+		int cr = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__cmd_req;
+		if (cr && !cr_d)
+			printf("\n[%llu] DEUNA port command %d\n", (unsigned long long)cycles,
+			       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__pcmd);
+		cr_d = cr;
+		int ev = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ev_int;
+		if (ev && ev != ev_d)
+			printf("\n[%llu] DEUNA sets %02X (function %02X)\n", (unsigned long long)cycles, ev,
+			       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__pcb0);
+		ev_d = ev;
+		int stt = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__state;
+		if (stt != st_d)
+			printf("\n[%llu] DEUNA state %d\n", (unsigned long long)cycles, stt);
+		st_d = stt;
+		int in = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_intr;
+		if (in && !in_d)
+			printf("\n[%llu] DEUNA interrupt\n", (unsigned long long)cycles);
+		in_d = in;
+	}
 	// ITRACE=file: PC, PSL and opcode of every instruction, from cycle
 	// ITRACE_FROM on (for comparing with a reference simulator's trace)
 	static uint64_t itr_from = 0;
@@ -647,6 +690,9 @@ static int finish(const char *ppm) {
 	while (!(R->tb_top__DOT__sys__DOT__term__DOT__frame & 16)) tick();
 	grab_frame(ppm);
 	printf("audio %d, cycles %llu\n", tb->audio, (unsigned long long)cycles);
+	if (tb->deuna)
+		printf("DEUNA: %llu frames sent, %llu received\n",
+		       (unsigned long long)eth.ntx, (unsigned long long)eth.nrx);
 	printf("MiSTer UART captured %zu bytes; last line: ", uart_log.size());
 	{
 		size_t e = uart_log.find_last_not_of("\r\n");
@@ -715,6 +761,8 @@ int main(int argc, char **argv) {
 	sprof_on = getenv("STATEPROF") ? 1 : 0;
 	tb->selftest_go = 0; tb->uart_rxd = 1;
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
+	tb->deuna = getenv("DEUNA") ? 1 : 0;	// the OSD's DEUNA: on
+	eth.init();
 	if (const char *ub = getenv("UARTBAUD")) uart_cpb = 50000000 / atoi(ub);
 	if (const char *up = getenv("UARTPAR")) uart_par = up[0];
 	tb->rdphase_sel = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;

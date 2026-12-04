@@ -22,6 +22,11 @@
 //  terminal line at the speed and format the operating system gives it,
 //  wired as a local line (its carrier always on, its DTR not passed on).
 //
+//  The DEUNA (vax_deuna.v, on the Unibus) is there when deuna is on (the
+//  OSD); its frames leave and arrive on the eth_* ports, which the top
+//  level ties off until something carries them out of the FPGA: a frame
+//  sent then goes out on a segment where no other station answers.
+//
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
 //============================================================================
@@ -58,6 +63,7 @@ module vax_system #(
 	input             term_7bit,    // the terminal takes 7 bits and parity
 	input             uart_console,
 	input             uart_dz,      // the MiSTer UART is the DZ11's line 0
+	input             deuna,        // the DEUNA is on the Unibus
 	input             ctrlp_halt,   // Ctrl+P halts the CPU instead of being typed
 	input             halt_osd,     // one clock pulse: halt the CPU (OSD)
 	input             selftest_en,
@@ -99,6 +105,19 @@ module vax_system #(
 	input             img_readonly,
 	input      [63:0] img_size,
 	output            disk_active,
+
+	// the DEUNA's frame port (vax_deuna.v)
+	input      [11:0] eth_fb_ad,
+	input       [7:0] eth_fb_wd,
+	input             eth_fb_we,
+	output      [7:0] eth_fb_rd,
+	output            eth_tx_req,
+	output     [11:0] eth_tx_len,
+	input             eth_tx_ack,
+	input             eth_tx_fail,
+	input             eth_rx_req,
+	input      [11:0] eth_rx_len,
+	output            eth_rx_ack,
 
 	// video
 	output            ce_pix,
@@ -383,7 +402,20 @@ module vax_system #(
 		.dz_txd       (dz_txd),
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),
 		.dz_dtr       (),
-		.dz_co        (uart_dz)
+		.dz_co        (uart_dz),
+		// the DEUNA
+		.de_en        (deuna),
+		.eth_fb_ad    (eth_fb_ad),
+		.eth_fb_wd    (eth_fb_wd),
+		.eth_fb_we    (eth_fb_we),
+		.eth_fb_rd    (eth_fb_rd),
+		.eth_tx_req   (eth_tx_req),
+		.eth_tx_len   (eth_tx_len),
+		.eth_tx_ack   (eth_tx_ack),
+		.eth_tx_fail  (eth_tx_fail),
+		.eth_rx_req   (eth_rx_req),
+		.eth_rx_len   (eth_rx_len),
+		.eth_rx_ack   (eth_rx_ack)
 	);
 
 	// --------------------------------------------- console output (TTO)

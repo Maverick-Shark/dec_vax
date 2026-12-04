@@ -70,6 +70,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Massbus | `rtl/mister/vax_mba.v`, `vax_rp07.v` | RH780 at TR 8, two RP07 disks on SD card images |
 | Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
 | Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
+| Ethernet | `rtl/mister/vax_deuna.v` | DEUNA on the Unibus (774510), on with the OSD; its frames do not leave the FPGA yet |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
@@ -198,7 +199,8 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
      (aligner)                          │       ^ DMA
                                         ├── SBIA 0 ── SBI ──┬── TR 8: RH780 ── Massbus ── RP07 0, 1
                                         │                   │                  (images on the SD card)
-                                        │                   └── TR 3: DW780 ── Unibus ── DZ11
+                                        │                   └── TR 3: DW780 ── Unibus ──┬── DZ11
+                                        │                                               └── DEUNA
                                         └── nothing: non-existent memory (machine check)
 ```
 
@@ -238,6 +240,11 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
   and 304 on BR5: eight terminal lines, line 0 a real one on the MiSTer
   UART (see *A second terminal: the DZ11*). The CPU test bench adds a
   Unibus test device of its own.
+
+* **`vax_deuna.v`** is a DEUNA, DEC's Unibus Ethernet port, at 774510 with
+  vector 120 on BR5, when the OSD's *DEUNA* is on: its rings and buffers
+  in VAX memory through the DW780's map, by DMA. Its frames do not leave
+  the FPGA yet (see *Ethernet: the DEUNA*).
 
 All of it is described, with the DEC documents it follows, in
 [docs/IO.md](docs/IO.md).
@@ -568,6 +575,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
 | UART | *Console copy* (default): the console's output goes to the MiSTer UART (`/dev/ttyS1`) too, at 115200 baud. *DZ11 line 0*: the UART is the DZ11's line 0 instead, a second terminal line (*A second terminal: the DZ11*) |
 | UART Console In | With *Console copy*: also accept keystrokes from `/dev/ttyS1` |
+| DEUNA | *Off* (default): no DEUNA on the Unibus. *On (no network)*: a DEUNA at 774510 that the systems find and use, on a segment of its own: what it sends reaches no one, nothing comes in (*Ethernet: the DEUNA*) |
 | Power-on Memory Test | On by default |
 | SDRAM Read Phase | *Calibrated* (default) uses what the memory test found; *Force 0..3* overrides it, for diagnosis only |
 | Run Memory Test | Runs it again now. **This clears the first 64 KB of RAM** |
@@ -1193,6 +1201,37 @@ yet).
 - **NetBSD.** `/dev/tty00`: `on` for `tty00` in `/etc/ttys` and `kill -HUP
   1` for a login, or `pppd /dev/tty00 9600` with the MiSTer's UART
   connection on *PPP* for the network.
+
+### Ethernet: the DEUNA
+
+The 8600's Ethernet port was a DEUNA (later a DELUA) on a DW780's Unibus.
+The core has one, at 774510 with vector 120 on BR5 - the first DEUNA's
+addresses, where 4.3BSD's GENERIC kernel (`de0`), VMS (`XEA0`) and
+NetBSD (`de0`) look for it - when the OSD's *DEUNA* is *On*. It is Akio
+Itoh's DEUNA from his Arty S7 port of this core (`arty_deuna.v`), checked
+there against the reference simulator's DEUNA and the systems' drivers:
+the port commands, the port control block's functions (the physical and
+multicast addresses, the ring format, the mode, the status), the
+transmit and receive rings in VAX memory by DMA through the DW780's map
+registers, chained buffers, the address filter (its own address,
+broadcast, the multicast list, all frames with PROM), 60-byte padding and
+the CRC the DEUNA appends to what it receives. Its default address is
+08-00-2B-00-4E-01 (the systems usually set their own).
+
+What carries the frames out of the FPGA is not there yet: on his board
+it was a W5500 Ethernet chip on SPI; here the DEUNA hands its frames to a
+*frame port* (`vax_deuna.v` describes it) for whatever will carry them,
+and with nothing there a frame it sends goes out on a segment where no
+other station answers. The systems find the DEUNA, set it up and send on
+it; they get no answer. In the simulation the other end of the frame port
+is a host at 10.0.2.2 that answers ARP and ping (`DEUNA=1`, *Simulation*).
+
+- **4.3BSD**: `de0 at uba0 csr 174510 vec 120, ipl 15` and `de0: hardware
+  address 08:00:2b:00:4e:01` at boot; `/etc/ifconfig de0 <address> up`.
+  In the simulation `/etc/ping 10.0.2.2` gets its answers.
+- **VAX/VMS V4.6**: `SHOW DEVICE XE` shows `XEA0:` online (SYSGEN's
+  autoconfiguration finds it at boot).
+- **NetBSD**: its GENERIC kernel looks for `de0` there too (not tried yet).
 
 ### Loading and running a program
 
@@ -2086,10 +2125,12 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   environmental monitoring module, no console command strings (the logical
   console's request 20, which diagnostics such as EDKAX use); no console
   storage (STXCS, STXDB).
-- **Unibus devices.** A DZ11 is on the DW780's Unibus; its lines 1-7
-  have nothing at the other end, line 0 no modem control. No Ethernet
-  (a DEUNA, Akio Itoh's for his Arty S7 port, is the candidate) and no
-  UDA50.
+- **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
+  DZ11's lines 1-7 have nothing at the other end, line 0 no modem
+  control. Nothing carries the DEUNA's frames out of the FPGA yet (its
+  frame port waits for it, *Ethernet: the DEUNA*); its counters read
+  zero, and its self-test ends at once (a real one takes seven to ten
+  seconds). No UDA50.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
@@ -2154,6 +2195,12 @@ cat < /dev/tty00~|!W80000000|#typed on the DZ11~^D|@typed on the DZ11|#^D|@# " \
                                  # UART = DZ11 line 0): out and in at 9600, 7 bits, even
                                  # parity (UARTPAR); cat's open waits for dzscan to see the
                                  # carrier, up to a second: hence the !W before typing
+DEUNA=1 ETHLOG=1 TERM7=1 NOTEST=1 DISK0=43bsd.dsk UNTIL="Changing root device" \
+BUDGET=3000000000 SESSION="@# |/etc/ifconfig de0 10.0.2.15 netmask 255.255.255.0 up~|@# |\
+/etc/ping 10.0.2.2 56 3~|@# " sim/obj_fast/Vtb_top software/43bsd/boot43_single.bin 3 ""
+                                 # the DEUNA (DEUNA: the OSD's DEUNA On): 4.3BSD's de0
+                                 # pings the simulation's host 10.0.2.2, 3 of 3 (ETHLOG:
+                                 # every frame)
 BOOT=1 BOOTR5=80 NOTEST=1 DISK0=vms46.dsk UNTIL="VAX/VMS Version" BUDGET=3000000000 \
 SESSION="@job terminated|!W100000000|~|@Username:|SYSTEM~|@Password:|VAXMISTER~|@\$ " \
     sim/obj_fast/Vtb_top software/vmb.exe 1 ""   # VAX/VMS V4.6: Return 2 s after STARTUP
@@ -2226,6 +2273,7 @@ For finding where the core and a reference simulator part ways:
 | `INTTRACE=1` | Every interrupt or exception the CPU starts, and the SCB vector it ends up with |
 | `PROFILE=1` | At the end, the clocks spent per opcode |
 | `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
+| `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); at the other end of its frame port a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame |
 
 `tb.cpp` plays the part of `hps_io`: it downloads through the ioctl port, sends
 PS/2 events, serves the disk images block by block, decodes both the internal
@@ -2265,8 +2313,10 @@ them.
   branch `arty-s7` boots 4.3BSD and VAX/VMS V4.6) and sent back the fixes
   of REMQUE and of the interrupt level, with `tests/mmu/t69`, `t70`, and
   the tests `t71`-`t82` taken from his branch; the DW780's fix for a
-  vector read during a DMA burst is his, and the DZ11,
-  `rtl/mister/vax_dz11.v`, starts from his `arty_dz11.v`; his VAX/VMS V4.6
+  vector read during a DMA burst is his, the DZ11,
+  `rtl/mister/vax_dz11.v`, starts from his `arty_dz11.v`, and the DEUNA,
+  `rtl/mister/vax_deuna.v`, is his `arty_deuna.v` with a frame port in
+  place of his W5500; his VAX/VMS V4.6
   installation, `tools/vms/mkvms46.py` and `tools/vms/stabackit.py`, is
   here as he wrote it, and `tools/bsd43/mkimage.py` follows his way through
   the 4.3BSD installation; BSD 2-Clause.

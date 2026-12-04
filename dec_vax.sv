@@ -75,6 +75,8 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 //  22      VMB memory test: 0 = on, 1 = off (R5<7>)
 //  23      terminal: 0 = 8 bits, 1 = 7 bits (the eighth bit is parity)
 //  24      the MiSTer UART: 0 = the console's copy, 1 = the DZ11's line 0
+//  25      the DEUNA on the Unibus: 0 = off, 1 = on (its frames go nowhere
+//          yet: nothing carries them out of the FPGA)
 //  122:121 aspect ratio
 
 `include "build_id.v"
@@ -96,6 +98,7 @@ localparam CONF_STR = {
 	"O[7],Keyboard,US,ES;",
 	"O[23],Terminal,8 bits,7 bits;",
 	"O[24],UART,Console copy,DZ11 line 0;",
+	"O[25],DEUNA,Off,On (no network);",
 	"O[8],UART Console In,Off,On;",
 	"O[15],Ctrl+P,Halts the CPU,Is a character;",
 	"T[14],Halt CPU (Ctrl+P);",
@@ -257,6 +260,8 @@ wire        ce_pix, hs, vs, hblank, vblank;
 wire  [7:0] vr, vg, vb;
 wire [15:0] audio;
 wire        led, led_run, disk_act;
+// the DEUNA's frame port: nothing at the other end yet
+wire        eth_tx_req;
 
 vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CACHEIDX)) vax
 (
@@ -322,6 +327,19 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.img_readonly   (img_readonly),
 	.img_size       (img_size),
 	.disk_active    (disk_act),
+
+	.deuna          (status[25]),
+	.eth_fb_ad      (12'd0),
+	.eth_fb_wd      (8'd0),
+	.eth_fb_we      (1'b0),
+	.eth_fb_rd      (),
+	.eth_tx_req     (eth_tx_req),
+	.eth_tx_len     (),
+	.eth_tx_ack     (eth_tx_req),   // sent at once, to no one
+	.eth_tx_fail    (1'b0),
+	.eth_rx_req     (1'b0),
+	.eth_rx_len     (12'd0),
+	.eth_rx_ack     (),
 
 	.ce_pix         (ce_pix),
 	.hs             (hs),

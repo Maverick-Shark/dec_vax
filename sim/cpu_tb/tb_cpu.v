@@ -12,7 +12,11 @@
 // registers at 777400): device registers, interrupts and device DMA; and
 // the core's DZ11 (vax_dz11.v, 760100, vector 300), nearer the adapter on
 // the grant chain, its line 0 looped back outside (TXD to RXD, DTR to
-// carrier: a null modem).
+// carrier: a null modem); and the core's DEUNA (vax_deuna.v, 774510,
+// vector 120), between the two on the grant chain, its frame port on a
+// station that sends every frame back with the addresses swapped (below).
+// The DEUNA and the test device share the adapter's DMA port (an NPR
+// arbiter, below; the DEUNA first).
 //
 // Memory: 32 MB at physical 0. Every access takes MEMLAT clocks; addresses
 // beyond the memory and I/O space are never acknowledged, so they end in the
@@ -180,16 +184,35 @@ module tb_cpu #(
 	wire        ub_msyn, ub_ssyn, dv_npr, dv_npg, dv_msyn, dv_ssyn;
 	wire  [3:0] ub_br, ub_bg;
 	wire        ub_intr, ub_init;
-	// the two devices' sides of it
-	wire        dz_ssyn, dz_intr, ud_ssyn, ud_intr;
-	wire [15:0] dz_rd, dz_vec, ud_rd, ud_vec;
-	wire  [3:0] dz_br, ud_br;
+	// the three devices' sides of it
+	wire        dz_ssyn, dz_intr, ud_ssyn, ud_intr, de_ssyn, de_intr;
+	wire [15:0] dz_rd, dz_vec, ud_rd, ud_vec, de_rd, de_vec;
+	wire  [3:0] dz_br, ud_br, de_br;
 	wire        dz_txd, dz_dtr0;
-	assign ub_ssyn = dz_ssyn | ud_ssyn;
-	assign ub_rd   = dz_ssyn ? dz_rd : ud_rd;
-	assign ub_br   = dz_br | ud_br;
-	assign ub_intr = dz_intr | ud_intr;
-	assign ub_vec  = dz_intr ? dz_vec : ud_vec;
+	assign ub_ssyn = dz_ssyn | ud_ssyn | de_ssyn;
+	assign ub_rd   = dz_ssyn ? dz_rd : de_ssyn ? de_rd : ud_rd;
+	assign ub_br   = dz_br | ud_br | de_br;
+	assign ub_intr = dz_intr | ud_intr | de_intr;
+	assign ub_vec  = dz_intr ? dz_vec : de_intr ? de_vec : ud_vec;
+
+	// NPR: the adapter's one DMA port for the DEUNA and the test device.
+	// Free, it sees either's request; when it grants, the DEUNA takes the
+	// bus if it asks, else the test device; the owner keeps it until it
+	// lets go of NPR and the adapter takes the grant back.
+	wire [17:0] de_a, ud_a;
+	wire  [1:0] de_c, ud_c;
+	wire [15:0] de_d, ud_d;
+	wire        de_npr, ud_npr, de_msyn, ud_msyn;
+	reg   [1:0] npr_own;              // 0 none, 1 the DEUNA, 2 the test device
+	always @(posedge clk)
+		if (rst || !dv_npg) npr_own <= 2'd0;
+		else if (npr_own == 2'd0) npr_own <= de_npr ? 2'd1 : ud_npr ? 2'd2 : 2'd0;
+	assign dv_npr  = (npr_own == 2'd1) ? de_npr : (npr_own == 2'd2) ? ud_npr :
+	                 (de_npr | ud_npr);
+	assign dv_a    = (npr_own == 2'd1) ? de_a : ud_a;
+	assign dv_c    = (npr_own == 2'd1) ? de_c : ud_c;
+	assign dv_d    = (npr_own == 2'd1) ? de_d : ud_d;
+	assign dv_msyn = (npr_own == 2'd1) ? de_msyn : (npr_own == 2'd2) ? ud_msyn : 1'b0;
 
 	vax_io #(.CLK_HZ(50000000), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
@@ -273,8 +296,67 @@ module tb_cpu #(
 		.co0     (dz_dtr0)
 	);
 
+	// the DEUNA, after the DZ11 on the grant chain
+	wire [11:0] fb_ad, tx_len;
+	wire  [7:0] fb_wd, fb_rd;
+	wire        fb_we, tx_req, tx_ack, rx_req, rx_ack;
+	wire [11:0] rx_len;
+	vax_deuna de (
+		.clk      (clk),
+		.rst      (rst),
+		.en       (1'b1),
+		.ub_a     (ub_a),
+		.ub_c     (ub_c),
+		.ub_d     (ub_d),
+		.ub_msyn  (ub_msyn),
+		.ub_ssyn  (de_ssyn),
+		.ub_rd    (de_rd),
+		.ub_br    (de_br),
+		.ub_bg    (ub_bg & ~dz_br),
+		.ub_intr  (de_intr),
+		.ub_vec   (de_vec),
+		.ub_init  (ub_init),
+		.dv_npr   (de_npr),
+		.dv_npg   (dv_npg && npr_own == 2'd1),
+		.dv_a     (de_a),
+		.dv_c     (de_c),
+		.dv_d     (de_d),
+		.dv_msyn  (de_msyn),
+		.dv_ssyn  (dv_ssyn && npr_own == 2'd1),
+		.dv_rd    (dv_rd),
+		.fb_ad    (fb_ad),
+		.fb_wd    (fb_wd),
+		.fb_we    (fb_we),
+		.fb_rd    (fb_rd),
+		.tx_req   (tx_req),
+		.tx_len   (tx_len),
+		.tx_ack   (tx_ack),
+		.tx_fail  (1'b0),
+		.rx_req   (rx_req),
+		.rx_len   (rx_len),
+		.rx_ack   (rx_ack)
+	);
+
+	// the station at the other end of the DEUNA's frame port: every frame
+	// comes back to the DEUNA with its destination and source swapped
+	// (bytes 0-5 and 6-11), read and written through the frame port
+	echo_station echo (
+		.clk     (clk),
+		.rst     (rst),
+		.fb_ad   (fb_ad),
+		.fb_wd   (fb_wd),
+		.fb_we   (fb_we),
+		.fb_rd   (fb_rd),
+		.tx_req  (tx_req),
+		.tx_len  (tx_len),
+		.tx_ack  (tx_ack),
+		.rx_req  (rx_req),
+		.rx_len  (rx_len),
+		.rx_ack  (rx_ack)
+	);
+
 	// a test device on the DW780's Unibus (cpu_tb/ubdev.v), at 777400,
-	// after the DZ11 on the grant chain
+	// after the DZ11 and the DEUNA on the grant chain
 	ubdev ubd (
 		.clk     (clk),
 		.rst     (rst),
@@ -284,16 +366,16 @@ module tb_cpu #(
 		.ub_msyn (ub_msyn),
 		.ub_ssyn (ud_ssyn),
 		.ub_rd   (ud_rd),
-		.dv_npr  (dv_npr),
-		.dv_npg  (dv_npg),
-		.dv_a    (dv_a),
-		.dv_c    (dv_c),
-		.dv_d    (dv_d),
-		.dv_msyn (dv_msyn),
-		.dv_ssyn (dv_ssyn),
+		.dv_npr  (ud_npr),
+		.dv_npg  (dv_npg && npr_own == 2'd2),
+		.dv_a    (ud_a),
+		.dv_c    (ud_c),
+		.dv_d    (ud_d),
+		.dv_msyn (ud_msyn),
+		.dv_ssyn (dv_ssyn && npr_own == 2'd2),
 		.dv_rd   (dv_rd),
 		.ub_br   (ud_br),
-		.ub_bg   (ub_bg & ~dz_br),
+		.ub_bg   (ub_bg & ~dz_br & ~de_br),
 		.ub_intr (ud_intr),
 		.ub_vec  (ud_vec),
 		.ub_init (ub_init)

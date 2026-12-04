@@ -29,8 +29,9 @@ level race. 4.3BSD and VAX/VMS V4.6 boot on this core on the board too,
 4.3BSD as the 8600's console booted it, with its own /boot. Then the
 terminal's VT100 modes for full-screen programs (`vi`, EDT), and Akio
 Itoh's fix to the DW780 for a vector read during a DMA burst, a DZ11 on
-the Unibus, its line 0 on the MiSTer UART, and the 8600's eight-byte
-instruction buffer with its prefetch (speed, M11).
+the Unibus, its line 0 on the MiSTer UART, the 8600's eight-byte
+instruction buffer with its prefetch (speed, M11), and a DEUNA on the
+Unibus whose frames wait for a way out of the FPGA.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -501,11 +502,21 @@ and passes `mmutest.bin`'s 74 tests there.
   the scanner, maintenance mode, DC003 interrupts; t85-t88): eight lines,
   line 0 on the MiSTer UART (OSD), and PPP for NetBSD through it.
 - The 8600 console's own command language (`>>>`, BOOT, EXAMINE, DEPOSIT,
-  CONTINUE, HALT), replacing r-vax's minimal monitor.
-- Console RL02 (`CSA1:`) through STXCS/STXDB.
+  CONTINUE, HALT), replacing r-vax's minimal monitor - as the 8600 has
+  it: a console processor (the 8600's is a T-11, a PDP-11) with its own
+  program, and the console RL02 (`CSA1:`, an RT-11 volume) holding VMB.EXE
+  and the boot command files (DEFBOO.COM, DB0BOO.COM...) that BOOT runs.
+  After DEC's *VAX 8600/8650 Console Software Specification*
+  (EY-4818E-DX-0001). Later.
+- Console RL02 (`CSA1:`) through STXCS/STXDB, for VMS too.
 - 64 or 128 MB with larger SDRAM modules.
-- Ethernet (DEUNA/DELUA on the Unibus): it needs a path from the core to the
-  network, which MiSTer cores normally do not have.
+- Ethernet: a DEUNA on the Unibus - its Unibus side done in simulation
+  (`rtl/mister/vax_deuna.v`, Akio Itoh's `arty_deuna.v` with a frame port
+  in place of his W5500; t89; 4.3BSD's `de0` pings the simulation's host),
+  on with the OSD. Next: what carries the frames out of the FPGA (MiSTer
+  cores normally have no network of their own: the HPS's network through
+  shared memory, or an Ethernet chip on free pins), the counters, the
+  self-test's time.
 - Speed: instruction prefetch - done in simulation, the board next: the
   instruction buffer holds eight bytes as the 8600's I-box does (the
   longword being decoded and the next, prefetched while the bus is free),
@@ -520,7 +531,7 @@ and passes `mmutest.bin`'s 74 tests there.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (89 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), compared with the reference simulator | pass now |
+| `tests/mmu` (90 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89, its frames sent back by the bench), compared with the reference simulator | pass now |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
 | EVKAC (Floating Point Instructions Exerciser) | every floating point instruction of the four formats, with every addressing mode, page faults on the operands and timer interrupts | all 98 tests pass under the Diagnostic Supervisor image, with the QUICK flag and without it (page faults on the operands), and loaded from the RP07 (QUICK in simulation, in full on the board) |

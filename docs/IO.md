@@ -654,6 +654,71 @@ is on while the MiSTer UART is the DZ11's, and DTR does not leave the
 core. On the CPU bench its output is looped back to its input and its DTR
 to its carrier, a null modem.
 
+## The DEUNA (Unibus 774510)
+
+`rtl/mister/vax_deuna.v` is a DEUNA, DEC's Unibus Ethernet port, at 774510
+with vector 120 on BR5 - the first DEUNA's addresses (*DEUNA User's
+Guide*, EK-DEUNA-UG-001, 2.3, 2.4), where 4.3BSD's GENERIC kernel, VMS's
+XEDRIVER and NetBSD look for it. It is on the Unibus only when the OSD's
+*DEUNA* is on (`en`); off, its addresses time out as with no DEUNA in
+the machine. It is Akio Itoh's `arty_deuna.v` (his Arty S7 port, BSD
+2-Clause), which he made after the reference simulator's DEUNA and the
+use 4.3BSD's `de` driver and VMS V4.6's XEDRIVER make of it, with his
+W5500 Ethernet chip's side replaced by a frame port.
+
+**Registers.** PCSR0: <15:8> the interrupt bits SERI (status error), PCEI
+(port command error), RXI, TXI, DNI (port command done), RCBI (receive
+buffer unavailable), USCI, written 1 to clear; <7> INTR, their summary;
+<6> INTE; <5> RSET (reset, reads 0); <3:0> the port command, read back.
+A write that changes INTE only sets DNI and runs no command (the DEUNA's
+interlock). PCSR1: <6:4> the port type, 0 for a DEUNA; <3:0> the state:
+2 ready, 3 running, 5 halted. PCSR2 and PCSR3 hold the port control
+block's Unibus address.
+
+**Port commands.** GETPCBB takes PCSR2/PCSR3; GETCMD runs the port
+control block's function; SELFTEST and RSET end in the ready state with
+DNI at once (a real DEUNA's self-test takes seven to ten seconds, *User's
+Guide* 3.3.1); START (from ready) runs; STOP, HALT; PDMD makes the DEUNA
+look at the transmit ring; BOOT is a port command error (PCEI). The
+functions (octal, *User's Guide* 4.4): no-operation (0, 3), read the
+default physical address (2), read and write the physical address (4, 5;
+a multicast address is refused), read and write the multicast list (6, 7;
+ten addresses), read and write the ring format (10, 11), read the
+counters (12, 13: zeros), read and write the mode (14, 15), read the
+status (16, 17); the rest are refused (PCEI).
+
+**Rings.** The transmit and receive rings and their buffers are in VAX
+memory, reached by NPR cycles through the DW780's map. An entry is four
+words: the buffer's length, its address <15:0>, the flags (OWN, ERRS,
+MTCH or the receive errors, STP, ENP, the address <17:16>) and the
+errors (with the receive message length). Transmit gathers a frame from
+chained entries (STP to ENP, 1514 bytes at most, BUFL beyond), pads it to
+60 bytes, puts the DEUNA's address in as its source and sets MTCH when
+it is addressed to the DEUNA itself (its address, broadcast, the
+multicast list), so the driver gives a copy back to its own system.
+Receive takes the frames for the DEUNA (all with PROM, every multicast
+with ENAL), pads them to 60 bytes, appends the CRC (the message length
+counts it, as both drivers expect) and chains buffers, unless DRDC: then
+one buffer, NCHN when the frame did not fit.
+
+**The frame port.** The module's 4 KB buffer holds the frame being sent
+(at 0), the frame received (at 2048) and the multicast list. Its second
+port and two handshakes are what carries the frames: `tx_req` with
+`tx_len` until `tx_ack` (`tx_fail`: RTRY in the entry); a frame written at
+2048, then `rx_req` with `rx_len` until `rx_ack`. A received frame waits
+there until the ring has a buffer for it. The engine does one thing at a
+time, so the other side must take a frame (`tx_ack`) while one of its own
+waits for `rx_ack`. On the board the port is tied off: what the DEUNA
+sends is gone at once, nothing comes in. On the CPU bench a station
+(`sim/cpu_tb/echo_station.v`) sends every frame back with its addresses
+swapped (`t89`); the full-system simulation has a host at 10.0.2.2 that
+answers ARP and ping (`sim/ethpeer.h`, `DEUNA=1`).
+
+**DMA.** One Unibus cycle per request (DATI, DATO, DATOB); the DEUNA keeps
+the bus while requests follow within 16 clocks, 16 cycles at most, then
+gives it back. On the CPU bench the DEUNA and the bench's test device
+share the adapter's one DMA port through an NPR arbiter.
+
 ## Machine checks
 
 Two kinds of reference end in a machine check (SCB 04), reads and writes,
@@ -812,9 +877,12 @@ pass without being compared.
 
 ## Not done yet
 
-- Unibus devices: the DZ11 is there; Ethernet (a DEUNA) next, perhaps a
-  UDA50 later. The DZ11's lines 1-7 have nothing at the other end, line
-  0 no modem control.
+- Unibus devices: the DZ11 and the DEUNA are there, perhaps a UDA50
+  later. The DZ11's lines 1-7 have nothing at the other end, line 0 no
+  modem control. Nothing carries the DEUNA's frames out of the FPGA; its
+  counters read zero, its self-test takes no time, and the functions the
+  drivers do not use (load and start microaddress, internal memory,
+  system ID, load server address) are refused.
 - The DW780's SBI parity and faults, its own power supply (AD PDN, AD PUP),
   Unibus parity but for the data path parity error it makes, CRD, RDTO and
   CXTER (nothing on this SBI returns them), DMA to SBI I/O space (no nexus
@@ -842,6 +910,9 @@ pass without being compared.
 | `rtl/mister/vax_rp07.v` | an RP07: registers, commands, rotation and seeks, its two sector buffers and the SD card requests |
 | `rtl/mister/vax_uba.v` | the DW780: registers, the map and data paths (two M10K RAMs), the microsequencer, the adapter as Unibus master, interrupts, initialization and the power fail sequence |
 | `rtl/mister/vax_dz11.v` | the DZ11: registers, the eight UARTs (line 0 real), the silo, the scanners, maintenance mode, interrupts |
+| `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands and functions, the rings by DMA, the address filter, padding and CRC, the frame port |
+| `sim/cpu_tb/echo_station.v` | the CPU bench's station on the DEUNA's frame port: every frame back, addresses swapped |
+| `sim/ethpeer.h` | the full-system simulation's network: a host at 10.0.2.2 that answers ARP and ping |
 | `sim/cpu_tb/ubdev.v` | the CPU bench's Unibus test device: registers, an interrupt, DMA |
 | `sim/hpsdisk.h` | the HPS's side of the block devices for the benches |
 | `rtl/vcache.v`, `rtl/mmu.v`, `rtl/mister/vax_cache.v` | byte masks: the aligner makes them, the MMU passes them on, the cache writes only those bytes |

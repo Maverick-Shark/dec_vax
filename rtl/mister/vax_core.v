@@ -7,9 +7,12 @@
 //                                                                                  |   RP07 0, 1 (vax_rp07)
 //                                                                                  +-- DW780 (vax_uba)
 //                                                                                      Unibus: DZ11 (vax_dz11)
+//                                                                                              DEUNA (vax_deuna)
 //
 //  The DZ11's line 0 leaves on the dz_* ports (vax_system.v puts it on the
-//  MiSTer UART); its lines 1-7 have nothing at the other end.
+//  MiSTer UART); its lines 1-7 have nothing at the other end. The DEUNA's
+//  frames leave and arrive on the eth_* ports (its frame port, see
+//  vax_deuna.v); de_en switches it on (the OSD).
 //
 //  The RP07s' disks are images on the SD card, served by the HPS (hps_io's
 //  block devices 0 and 1; the dk_* ports).
@@ -98,7 +101,21 @@ module vax_core #(
 	output            dz_txd,
 	input             dz_rxd,
 	output            dz_dtr,
-	input             dz_co
+	input             dz_co,
+
+	// the DEUNA: on (OSD), and its frame port
+	input             de_en,
+	input      [11:0] eth_fb_ad,
+	input       [7:0] eth_fb_wd,
+	input             eth_fb_we,
+	output      [7:0] eth_fb_rd,
+	output            eth_tx_req,
+	output     [11:0] eth_tx_len,
+	input             eth_tx_ack,
+	input             eth_tx_fail,
+	input             eth_rx_req,
+	input      [11:0] eth_rx_len,
+	output            eth_rx_ack
 );
 
 	/* CPU */
@@ -253,6 +270,20 @@ module vax_core #(
 	wire [15:0] ub_d, ub_rd, ub_vec;
 	wire        ub_msyn, ub_ssyn, ub_intr, ub_init;
 	wire  [3:0] ub_br, ub_bg;
+	/* the devices on it: the DZ11 first on the grant chain, then the DEUNA */
+	wire [15:0] dz_rd, dz_vec, de_rd, de_vec;
+	wire        dz_ssyn, dz_intr, de_ssyn, de_intr;
+	wire  [3:0] dz_br, de_br;
+	assign ub_ssyn = dz_ssyn | de_ssyn;
+	assign ub_rd   = dz_ssyn ? dz_rd : de_rd;
+	assign ub_br   = dz_br | de_br;
+	assign ub_intr = dz_intr | de_intr;
+	assign ub_vec  = dz_intr ? dz_vec : de_vec;
+	/* the DEUNA as DMA master */
+	wire [17:0] dv_a;
+	wire  [1:0] dv_c;
+	wire [15:0] dv_d, dv_rd;
+	wire        dv_npr, dv_npg, dv_msyn, dv_ssyn;
 
 	vax_io #(.CLK_HZ(CLK_HZ), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
@@ -299,21 +330,21 @@ module vax_core #(
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
 		.disk_active  (disk_active),
-		// the Unibus: the DZ11 (no DMA device yet)
+		// the Unibus: the DZ11 and the DEUNA
 		.ub_a     (ub_a),
 		.ub_c     (ub_c),
 		.ub_d     (ub_d),
 		.ub_msyn  (ub_msyn),
 		.ub_ssyn  (ub_ssyn),
 		.ub_rd    (ub_rd),
-		.dv_npr   (1'b0),
-		.dv_npg   (),
-		.dv_a     (18'd0),
-		.dv_c     (2'd0),
-		.dv_d     (16'd0),
-		.dv_msyn  (1'b0),
-		.dv_ssyn  (),
-		.dv_rd    (),
+		.dv_npr   (dv_npr),
+		.dv_npg   (dv_npg),
+		.dv_a     (dv_a),
+		.dv_c     (dv_c),
+		.dv_d     (dv_d),
+		.dv_msyn  (dv_msyn),
+		.dv_ssyn  (dv_ssyn),
+		.dv_rd    (dv_rd),
 		.ub_br    (ub_br),
 		.ub_bg    (ub_bg),
 		.ub_intr  (ub_intr),
@@ -329,17 +360,54 @@ module vax_core #(
 		.ub_c    (ub_c),
 		.ub_d    (ub_d),
 		.ub_msyn (ub_msyn),
-		.ub_ssyn (ub_ssyn),
-		.ub_rd   (ub_rd),
-		.ub_br   (ub_br),
+		.ub_ssyn (dz_ssyn),
+		.ub_rd   (dz_rd),
+		.ub_br   (dz_br),
 		.ub_bg   (ub_bg),
-		.ub_intr (ub_intr),
-		.ub_vec  (ub_vec),
+		.ub_intr (dz_intr),
+		.ub_vec  (dz_vec),
 		.ub_init (ub_init),
 		.txd     (dz_txd),
 		.rxd     (dz_rxd),
 		.dtr0    (dz_dtr),
 		.co0     (dz_co)
+	);
+
+	/* the DEUNA at 774510, vector 120, BR5 */
+	vax_deuna de (
+		.clk      (clk),
+		.rst      (rst_cpu),
+		.en       (de_en),
+		.ub_a     (ub_a),
+		.ub_c     (ub_c),
+		.ub_d     (ub_d),
+		.ub_msyn  (ub_msyn),
+		.ub_ssyn  (de_ssyn),
+		.ub_rd    (de_rd),
+		.ub_br    (de_br),
+		.ub_bg    (ub_bg & ~dz_br),
+		.ub_intr  (de_intr),
+		.ub_vec   (de_vec),
+		.ub_init  (ub_init),
+		.dv_npr   (dv_npr),
+		.dv_npg   (dv_npg),
+		.dv_a     (dv_a),
+		.dv_c     (dv_c),
+		.dv_d     (dv_d),
+		.dv_msyn  (dv_msyn),
+		.dv_ssyn  (dv_ssyn),
+		.dv_rd    (dv_rd),
+		.fb_ad    (eth_fb_ad),
+		.fb_wd    (eth_fb_wd),
+		.fb_we    (eth_fb_we),
+		.fb_rd    (eth_fb_rd),
+		.tx_req   (eth_tx_req),
+		.tx_len   (eth_tx_len),
+		.tx_ack   (eth_tx_ack),
+		.tx_fail  (eth_tx_fail),
+		.rx_req   (eth_rx_req),
+		.rx_len   (eth_rx_len),
+		.rx_ack   (eth_rx_ack)
 	);
 
 	/* memory: 32 MB at physical 0x00000000-0x01FFFFFF */

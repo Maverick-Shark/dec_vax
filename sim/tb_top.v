@@ -28,6 +28,7 @@ module tb_top #(
 	input         kbd_es,
 	input         term_7bit,
 	input         uart_dz,          // the MiSTer UART is the DZ11's line 0
+	input         deuna,            // the DEUNA is on the Unibus
 	input         selftest_en,
 	input         selftest_go,
 	input   [2:0] rdphase_sel,
@@ -64,7 +65,20 @@ module tb_top #(
 	input   [1:0] img_mounted,
 	input         img_readonly,
 	input  [63:0] img_size,
-	output        disk_active
+	output        disk_active,
+
+	// the DEUNA's frame port: tb.cpp's network (ethpeer.h)
+	input  [11:0] eth_fb_ad,
+	input   [7:0] eth_fb_wd,
+	input         eth_fb_we,
+	output  [7:0] eth_fb_rd,
+	output        eth_tx_req,
+	output [11:0] eth_tx_len,
+	input         eth_tx_ack,
+	input         eth_tx_fail,
+	input         eth_rx_req,
+	input  [11:0] eth_rx_len,
+	output        eth_rx_ack
 );
 
 	wire [12:0] sd_a;
@@ -84,7 +98,7 @@ module tb_top #(
 		.load_base(load_base), .start_200(start_200), .autostart(autostart),
 		.boot_unit(boot_unit), .boot_r5(boot_r5),
 		.color(color), .kbd_es(kbd_es), .term_7bit(term_7bit), .uart_console(1'b1),
-		.uart_dz(uart_dz),
+		.uart_dz(uart_dz), .deuna(deuna),
 		.ctrlp_halt(1'b1), .halt_osd(1'b0),
 		.selftest_en(selftest_en), .selftest_go(selftest_go),
 		.rdphase_sel(rdphase_sel), .diag(diag), .sdram_sz(sdram_sz), .rtc(rtc),
@@ -100,7 +114,11 @@ module tb_top #(
 		.dk_buff_dout(dk_buff_dout), .dk_buff_wr(dk_buff_wr),
 		.dk_buff_din0(dk_buff_din0), .dk_buff_din1(dk_buff_din1),
 		.img_mounted(img_mounted), .img_readonly(img_readonly),
-		.img_size(img_size), .disk_active(disk_active)
+		.img_size(img_size), .disk_active(disk_active),
+		.eth_fb_ad(eth_fb_ad), .eth_fb_wd(eth_fb_wd), .eth_fb_we(eth_fb_we),
+		.eth_fb_rd(eth_fb_rd), .eth_tx_req(eth_tx_req), .eth_tx_len(eth_tx_len),
+		.eth_tx_ack(eth_tx_ack), .eth_tx_fail(eth_tx_fail),
+		.eth_rx_req(eth_rx_req), .eth_rx_len(eth_rx_len), .eth_rx_ack(eth_rx_ack)
 	);
 
 	// DQM_ON_A models the modules (128 MB among them) whose chips take their
