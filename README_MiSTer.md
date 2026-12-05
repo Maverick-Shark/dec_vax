@@ -336,6 +336,55 @@ and the clock - which a faster CPU does not shorten.
 each state of the CPU's state machine: the instruction fetch went from 20 %
 of 4.3BSD's boot clocks to 12 %, the displacements from 8.5 % to 3.9 %.)
 
+**References in three clocks.** On its way to the cache a reference went
+through the aligner (`vcache.v`), which took the CPU's strobe into a
+register and the acknowledge into another, and, with mapping on, through
+the MMU, which looked a translation buffer hit up in two more clocks: a read
+that hit the cache took seven clocks from the CPU's strobe to its data. A
+reference inside one longword - nearly every one - now goes straight
+through the aligner, in the clock the CPU raises its strobe, and its answer
+straight back. The MMU reads its translation buffer in every clock at the
+address on the bus, which while the bus is idle is the one the CPU has set
+up for its next reference, so a hit goes on in that same clock too
+(*docs/MMU.md*), and the MBox's latch qualifies the answers with its own
+strobe alone (*docs/IO.md*). A read that hits the cache is three clocks
+from strobe to data now, mapping on or off (four when the translation
+buffer has to be read for its page first). A reference that crosses a
+longword still takes the aligner's state machine, a cycle for each
+longword.
+
+**Microcode steps back to back.** A microcode step was two clocks: PREEXEC
+selected its ALU operands, EXEC ran the ALU, stored the result and chose the
+next step. The step RAM's word now goes through two stages (`ucode.v`):
+PREEXEC also reads the step after the one it selects, and while a step
+executes, the next one's operands are selected in the same clock and it
+executes in the very next - when that is safe: the step goes on in
+sequence (no goto, no memory, register or IPR reference, not the
+instruction's last), the next one reads nothing this one writes, and
+neither is a MUL or a DIV, which take several clocks. All of that is known
+from the two words, before the ALU has a result, so the ALU's paths are not
+longer for it. (The divider in `alu.v` now runs for a DIV step only; it was
+started at every step, which worked only because the ALU's strobe dropped
+between steps.)
+
+| | Clocks | CPI |
+|---|---|---|
+| `bench.bin` loop (20 000 passes), with the instruction buffer (above) | 2 439 843 | 29.7 |
+| the same, references in three clocks | 2 297 461 | 28.0 |
+| the same, and microcode steps back to back | 2 274 455 | 27.7 |
+| 4.3BSD's boot to `Changing root device`, with the instruction buffer | 230.6 million | 39.5 |
+| the same, references in three clocks | 207.9 million | 35.6 |
+| the same, and microcode steps back to back | 197.8 million | 33.8 |
+| VAX/VMS V4.6's boot to the first `job terminated`, with the instruction buffer | 683.9 million | |
+| the same, references in three clocks and steps back to back | 580.0 million | |
+
+(`bench.bin`'s cell is not longword aligned, so its two MOVLs still take two
+cycles each through the aligner's state machine, and its instructions have
+one or two microcode steps: it gains little from either. On 4.3BSD's boot,
+1.27 MIPS at 50 MHz became 1.48: the clocks spent waiting for references
+(S_FILLUP, S_READMEM, S_READMEM2, S_WRITEMEM, S_WRITEMEM2) went from 60.0 to
+37.2 million, the PREEXECs from 31.7 to 21.4 million.)
+
 ## Memory: the SDRAM module
 
 The controller drives one 32 MB window and **works on every MiSTer SDRAM
@@ -2159,12 +2208,15 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
-- **Speed.** About 40 clocks per instruction is r-vax's microarchitecture, not
-  the memory: even a taken branch costs some 26 clocks. The instruction
-  buffer now prefetches and takes displacements at once (*The instruction
-  buffer*, 18 % on 4.3BSD's boot); what is left is mostly the state
-  machine's clock per step: a microcode step is two clocks (PREEXEC, EXEC:
-  28 % of the clocks), every operand specifier several. (The ALU's shifter,
+- **Speed.** About 34 clocks per instruction is r-vax's microarchitecture, not
+  the memory. The instruction buffer prefetches and takes displacements at
+  once (*The instruction buffer*), a reference that hits the cache is three
+  clocks and microcode steps run back to back where they can (*References
+  in three clocks*, *Microcode steps back to back*); what is left is mostly
+  the state machine's clock per state: every operand specifier takes
+  several (a register operand three: ASETUP, ARG_READ, ARGEND), and a
+  microcode step still two after a goto or when it needs the result of the
+  step before. (The ALU's shifter,
   which r-vax built bit-serial, one clock per bit, is a one-clock barrel
   shifter: REI and CHMK take about half the clocks they did, CASE and the
   bit branches about a third less.)

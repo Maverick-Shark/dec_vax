@@ -523,14 +523,23 @@ and passes `mmutest.bin`'s 74 tests there.
   network of their own: the HPS's network through shared memory, or an
   Ethernet chip on free pins), then the maintenance protocol the DEUNA's
   microcode answers on its own (loop, request ID, system ID).
-- Speed: instruction prefetch - done in simulation, the board next: the
+- Speed: instruction prefetch - done (on the board since bundle 15): the
   instruction buffer holds eight bytes as the 8600's I-box does (the
   longword being decoded and the next, prefetched while the bus is free),
   and a displacement in those eight bytes is taken in one clock; 18 % on
-  4.3BSD's boot (CPI 46.7 to 39.5), 22 % on `bench.bin`. Next: the
-  microcode's two clocks a step and the specifier states (r-vax needs
-  about 40 clocks per instruction; a real 8600 is about 4 VUPs). The
-  ALU's bit-serial shifter is already a barrel shifter.
+  4.3BSD's boot (CPI 46.7 to 39.5), 22 % on `bench.bin`. References in
+  three clocks and microcode steps back to back - done in simulation, the
+  board next: a reference inside a longword goes through the aligner at
+  once and a translation buffer hit costs no clock (a cache hit is three
+  clocks from strobe to data instead of seven), and a microcode step that
+  goes on in sequence to one that does not need its result runs straight
+  into it, with no PREEXEC between them; together 17 % on 4.3BSD's boot
+  (CPI 39.5 to 33.8). Next, once the board has shown the timing: the
+  operand specifier states (a register operand is three clocks, ASETUP,
+  ARG_READ, ARGEND), and a step's result passed straight to the next
+  step's operands (r-vax needs about 34 clocks per instruction now; a real
+  8600 is about 4 VUPs). The ALU's bit-serial shifter is already a barrel
+  shifter.
 
 ## Test programs along the way
 

@@ -148,6 +148,8 @@ proc dv_lost {path} {
         {vax_core:core|vax_io:io|vax_uba:uba0|u_acl} {} \
             "ACLO on the Unibus: no device on this Unibus asks for it" \
         {vt_term:term|frame} {5} "top bit of the cursor's blink counter" \
+        {vt_term:term|tabs} {0} \
+            "tab stop at column 0: the next tab stop is always right of the cursor" \
         {vax_selftest:selftest|pace} {6 7} "top bits of the banner's pace counter"]
     set txt [list]
     set bad [list]
