@@ -129,12 +129,23 @@ which may write:
 | 14 | URKW | KESU | K |
 | 15 | UR | KESU | - |
 
-Cost when mapping is on: a TB hit adds two clocks to each longword access.
-On the CPU test bench (plain memory, two wait states) a loop of ADDL2, MOVL
-store, MOVL load and SOBGTR goes from 28.3 to 31.3 clocks per instruction,
-about 10 %. Issuing the bus cycle in the same clock as the TB compare would
-save one of the two clocks; it is left for when Quartus has shown how much
-timing margin there is.
+Cost when mapping is on: usually nothing. The TB RAM is read in every
+clock at the index of the address on the bus, and while the aligner is idle
+that is the address the CPU has set up for its next reference (an
+instruction stream fill shows its address a clock before its strobe too), so
+when the strobe comes the TB word for its page is already out of the RAM.
+`tb_ra_q` holds the index it was read at; if it is this page's, nothing was
+written to the TB or to an MM register in that clock (`tb_stale_q`), the
+tags match, the access is allowed and, for a write, PTE<M> is set, the
+reference goes on to the physical side in that same clock with the page
+frame straight from the RAM's output (`fast`; the MMU then holds the
+physical address in S_ACC). If the word read was another page's, S_LOOK
+compares in the next clock and a hit goes on from there, again in that
+clock (`lpass`): one clock. A miss, a protection fault, PTE<M> to be set
+and the probes take the long way as before. (Every TB hit used to cost
+two clocks, S_IDLE and S_LOOK, before the reference went on from S_ACC: on
+the CPU test bench a loop of ADDL2, MOVL store, MOVL load and SOBGTR went
+from 28.3 to 31.3 clocks per instruction with mapping on.)
 
 ## Faults
 

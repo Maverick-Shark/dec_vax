@@ -131,10 +131,17 @@ a hit is answered in the second clock, as it was without the latch. A
 reference to another megabyte than the one before costs nothing either.
 
 The answers (the cache's and the SBIA's acknowledge, read data and error)
-come from registers and outlast the latched strobe by a clock. Two strobes
-qualify them: the MMU's own, which has gone by then, and the latched one,
-which a new reference has not reached yet; so an answer cannot be taken for
-the next reference's, even when that one follows after a single clock.
+come from registers and outlast the latched strobe by a clock. The latched
+strobe qualifies them: a new reference has not reached the latch in its
+first clock, so an answer cannot be taken for the next reference's, even
+when that one follows after a single clock; and in the clock after the
+MMU's strobe has gone, while the latch still holds it, nothing above takes
+an answer, since the aligner gates every answer with the CPU's strobe.
+(The MMU's strobe used to qualify them as well. A translation buffer
+hit now goes on in the clock its strobe comes, so that strobe starts at the
+TB's RAM, and the answers, which go straight up through the MMU and the
+aligner to the CPU's state machine, would have had that path in front of
+them.)
 
 ## SBIA 0
 

@@ -300,8 +300,13 @@ module vax_io #(
 	assign m_wdat = gnt ? dma_wdat : wdat_r;
 	assign m_sel  = gnt ? dma_sel : sel_r;
 
-	// the answers belong to the reference still on the port (see above)
-	wire live     = stb && stb_r;
+	// the answers belong to the reference in the latch (see above): the
+	// first clock of a reference never takes one, and while the strobe is
+	// down the CPU's side takes none (the aligner gates every answer with
+	// the CPU's strobe). The strobe itself is not looked at here: it can
+	// come out of the MMU's translation buffer in the same clock (mmu.v),
+	// and the answers go up to the CPU's state machine.
+	wire live     = stb_r;
 	wire cpu_mack = !gnt && live && m_ack;
 	wire dma_mack = gnt && dma_stb && m_ack;
 
@@ -622,8 +627,8 @@ module vax_io #(
 	// (MSTAT2 and MEAR are loaded meanwhile); the MMU keeps it until then
 	assign io_err = live & (nxm_q | sb_err | sb_bad);
 
-	assign rdat = (cpu_mack ? m_rdat : 32'd0) | (stb ? sb_rdat : 32'd0);
-	assign ack  = cpu_mack | (stb & sb_ack & ~sb_bad);
+	assign rdat = (cpu_mack ? m_rdat : 32'd0) | (live ? sb_rdat : 32'd0);
+	assign ack  = cpu_mack | (live & sb_ack & ~sb_bad);
 
 endmodule
 

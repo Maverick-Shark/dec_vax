@@ -64,6 +64,17 @@
  * address goes straight through: PA<29:0> = VA<29:0>, no checks, no extra
  * clock.
  *
+ * A translation buffer hit costs no clock either. The TB RAM is read in
+ * every clock at the index of the address on the bus, and the aligner puts
+ * the CPU's address there while it is idle, so when the strobe comes the
+ * word for its page is usually out of the RAM already (tb_ra_q says at which
+ * index it was read): a hit with the access allowed and, for a write, PTE<M>
+ * set goes on to the physical side in that same clock, the page frame from
+ * the RAM's output (S_IDLE, fast). If the word read was another page's, the
+ * lookup takes S_LOOK, a clock, and a hit goes on from there in the same way
+ * (lpass). Anything else - a miss, a protection fault, PTE<M> to be set, a
+ * probe - takes the long way as before.
+ *
  * The IPR writes are taken through a register, a clock after the CPU makes
  * them (it has no reference under way for several clocks after an MTPR):
  * the decoding of the register number, which ends in the 512 valid bits of
@@ -297,7 +308,7 @@ module mmu(
 		S_SRD	= 4'd3,		/* TB read for the process PTE's page */
 		S_SLOOK	= 4'd4,		/* TB data for the PTE address available */
 		S_BUS	= 4'd5,		/* walker bus cycle, waiting for ACK */
-		S_BEND	= 4'd6,		/* walker bus cycle, waiting for ACK to drop */
+		S_BEND	= 4'd6,		/* walker bus cycle done: a clock, strobe down */
 		S_SPTE	= 4'd7,		/* got the system PTE of a process PTE */
 		S_PTE	= 4'd8,		/* got the PTE */
 		S_PTEW	= 4'd9,		/* PTE<M> written */
@@ -335,24 +346,6 @@ module mmu(
 	wire		need_xlate = mapen & ~in_pmem;
 	wire		thru = (state == S_IDLE) & ~in_probe & ~need_xlate;
 
-	/* physical side */
-	assign UT_STB_O = thru ? IN_STB_I :
-			  (state == S_ACC) ? IN_STB_I : bstb;
-	assign UT_WE_O  = (thru || state == S_ACC) ? IN_WE_I : bwe;
-	assign UT_ADR_O = thru ? { 2'b00, IN_ADR_I[29:0] } :
-			  (state == S_ACC) ? pa : badr;
-	assign UT_DAT_O = (thru || state == S_ACC) ? IN_DAT_I : bwdat;
-	/* page table entries are whole longwords */
-	assign UT_SEL_O = (thru || state == S_ACC) ? IN_SEL_I : 4'b1111;
-
-	/* virtual side */
-	assign IN_ACK_O = (thru || state == S_ACC) ? UT_ACK_I :
-			  (state == S_RESP) & IN_STB_I;
-	assign IN_DAT_O = (thru || state == S_ACC) ? UT_DAT_I :
-			  (state == S_RESP && IN_STB_I) ? rdat : 32'd0;
-
-	assign progress = UT_ACK_I;
-
 	/* TB read address: the address being looked up in the next state */
 	always @* begin
 		case (state)
@@ -373,6 +366,55 @@ module mmu(
 	 */
 	wire		hit   = tb_vq && !notb && q_tag == va[30:17];
 	wire		shit  = tb_vq && !notb && q_tag == pte_va[30:17];
+
+	/* where the word in tb_q was read, and whether the TB or an MM
+	   register was written in that clock (then it may be stale) */
+	reg [8:0]	tb_ra_q;
+	reg		tb_stale_q;
+	initial tb_stale_q = 1'b1;
+	always @(posedge clk) begin
+		tb_ra_q <= tb_ra;
+		tb_stale_q <= rst | tb_we | iw;
+	end
+
+	/*
+	 * A TB hit at once (see the top): fast in S_IDLE, from the word read
+	 * at the bus address in the previous clock; lpass in S_LOOK.
+	 */
+	wire [1:0]	i_mode = in_con ? 2'd0 : in_mode;
+	wire		i_wr   = IN_WE_I | in_wint;
+	wire		i_ok   = i_wr ? q_acc[{ 1'b1, i_mode }] :
+				 q_acc[{ 1'b0, i_mode }];
+	wire		fast   = (state == S_IDLE) && IN_STB_I && cpu_stb &&
+			    need_xlate && !in_probe && !tb_stale_q &&
+			    tb_ra_q == tbidx(IN_ADR_I) && tb_vq && !notb &&
+			    q_tag == IN_ADR_I[30:17] && i_ok && !(i_wr && !q_m);
+	wire		lpass  = (state == S_LOOK) && !tbchk && !probe && hit &&
+			    q_ok && !(wr && !q_m);
+	wire [31:0]	fpa    = { 2'b00, q_pfn, IN_ADR_I[8:0] };
+	wire [31:0]	lpa    = { 2'b00, q_pfn, va[8:0] };
+	wire		pass   = thru || fast || lpass || state == S_ACC;
+
+	/* physical side */
+	assign UT_STB_O = pass ? IN_STB_I : bstb;
+	assign UT_WE_O  = pass ? IN_WE_I : bwe;
+	assign UT_ADR_O = thru ? { 2'b00, IN_ADR_I[29:0] } : fast ? fpa :
+			  lpass ? lpa : (state == S_ACC) ? pa : badr;
+	assign UT_DAT_O = pass ? IN_DAT_I : bwdat;
+	/* page table entries are whole longwords */
+	assign UT_SEL_O = pass ? IN_SEL_I : 4'b1111;
+
+	/*
+	 * virtual side: the answer from below in S_IDLE and S_LOOK whether
+	 * the strobe went on or not (if not, nothing below answers), so that
+	 * the answer's path does not start at the TB RAM
+	 */
+	wire		rpass  = state == S_IDLE || state == S_LOOK ||
+			    state == S_ACC;
+	assign IN_ACK_O = rpass ? UT_ACK_I : (state == S_RESP) & IN_STB_I;
+	assign IN_DAT_O = rpass ? UT_DAT_I :
+			  (state == S_RESP && IN_STB_I) ? rdat : 32'd0;
+	assign progress = UT_ACK_I;
 
 	/*
 	 * One update port for single valid bits: set when an entry is written
@@ -473,6 +515,10 @@ module mmu(
 				if (in_probe && !in_pmem && !mapen) begin
 					rdat <= 32'd1;		/* no mapping: all accessible */
 					state <= S_RESP;
+				end else if (fast) begin
+					/* a TB hit, gone on in this clock */
+					pa <= fpa;
+					state <= S_ACC;
 				end else
 					state <= S_LOOK;
 			end
@@ -549,7 +595,10 @@ module mmu(
 				end
 			end
 
-			S_BEND: if (!UT_ACK_I) state <= bret;
+			/* (the strobe is down for a clock at least before the
+			   next cycle: the MBox takes no answer in a reference's
+			   first clock, vax_io.v) */
+			S_BEND: state <= bret;
 
 			S_SPTE: begin
 				/* system PTE that maps the process page table */

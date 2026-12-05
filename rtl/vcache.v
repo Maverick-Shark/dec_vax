@@ -37,8 +37,13 @@
  *
  * An access inside one longword is one cycle: a write writes only its bytes
  * (no read first), a read asks for its bytes, which tells an I/O adapter
- * whether a word or a longword is read. An access that crosses a longword
- * is two cycles, the low longword first. A write that crosses a page
+ * whether a word or a longword is read. Such a cycle goes straight through
+ * (PASS): the strobe, the address, the data in its byte lanes and the mask
+ * reach the MMU in the clock the CPU raises its strobe, and the acknowledge
+ * and the data, moved down to the access's offset, come back in the clock
+ * the MMU gives them - the aligner costs no clock. An access that crosses
+ * a longword is two cycles, the low longword first, made by the state
+ * machine below. A write that crosses a page
  * reads both longwords first, with write intent (in_wint from the CPU), so
  * that a translation fault on the second page leaves memory untouched; then
  * it writes them. The CPU gets its acknowledge when the last cycle has been
@@ -47,7 +52,7 @@
  */
 
 `define	IDLE		0
-`define	FASTPATH	1
+`define	PASS		1	/* inside one longword: straight through */
 `define	SLOWRMEM	2
 `define	SLOWRMEM2	3
 `define	SLOWRMEM3	4
@@ -103,18 +108,11 @@ module vcache(
 	reg [31:0] in_rdata;
 	reg in_ack;
 	assign in_stb = IN_STB_I;
-	assign IN_DAT_O = IN_STB_I ? in_rdata : 32'b0;
-	assign IN_ACK_O = IN_STB_I ? in_ack : 1'b0;
 
 	reg		ut_stb, ut_write;
 	reg [31:0]	ut_addr;
 	reg [31:0]	ut_wdata;
 	reg [3:0]	ut_sel;
-	assign UT_STB_O = ut_stb;
-	assign UT_ADR_O = ut_addr;
-	assign UT_DAT_O = ut_wdata;
-	assign UT_SEL_O = ut_sel;
-	assign UT_WE_O = ut_write;
 
 	/* the access as it comes in */
 	wire [1:0]	isz = in_sz[1] ? `O_LONG : in_sz;
@@ -123,6 +121,31 @@ module vcache(
 			    isz == `O_WORD ? 8'b0000_0011 : 8'b0000_1111) << ioff;
 	wire [63:0]	iwdat = { 32'd0, IN_DAT_I } << { ioff, 3'b000 };
 	wire		itwo = |imask[7:4];
+
+	/*
+	 * Straight through: an access inside one longword, or a physical
+	 * microcode reference (an aligned longword), from the clock the strobe
+	 * rises with the aligner idle (go) until it drops (PASS). Acknowledges
+	 * are gated by the strobe all the way down (the MMU, vax_io.v), and the
+	 * CPU's strobe is low for a clock between two accesses, so an answer
+	 * cannot belong to the access before. While idle the CPU's address is
+	 * passed on too: the MMU reads its translation buffer with it, a clock
+	 * before the strobe comes.
+	 */
+	wire		ione = in_passthru || !itwo;
+	wire		go = (state == `IDLE) && IN_STB_I && ione;
+	wire		thru = go || (state == `PASS);
+	wire [31:0]	tdat = UT_DAT_I >> { ioff, 3'b000 };
+
+	assign UT_STB_O = thru ? IN_STB_I : ut_stb;
+	assign UT_ADR_O = (state == `IDLE || state == `PASS) ? IN_ADR_I : ut_addr;
+	assign UT_DAT_O = !thru ? ut_wdata :
+			  in_passthru ? IN_DAT_I : iwdat[31:0];
+	assign UT_SEL_O = !thru ? ut_sel : in_passthru ? 4'b1111 : imask[3:0];
+	assign UT_WE_O = thru ? IN_WE_I : ut_write;
+	assign IN_DAT_O = !IN_STB_I ? 32'b0 : !thru ? in_rdata :
+			  in_passthru ? UT_DAT_I : tdat;
+	assign IN_ACK_O = !IN_STB_I ? 1'b0 : thru ? UT_ACK_I : in_ack;
 	/* a crossing write within one page needs no reads first; the next
 	   longword is in the next page when this is the page's last one */
 	wire [31:0]	iadrh = { IN_ADR_I[31:2], 2'b0 } + 32'd4;
@@ -174,7 +197,11 @@ module vcache(
 				ut_stb <= 0;
 			else if (in_stb == 0)
 				in_ack <= 0;
-			else begin
+			else if (ione) begin
+				/* inside one longword: straight through */
+				in_ack <= 0;
+				state <= `PASS;
+			end else begin
 				/* the first cycle carries the access's own
 				   address: a fault reports it */
 				ut_addr <= IN_ADR_I;
@@ -186,21 +213,7 @@ module vcache(
 				needtwo <= itwo;
 				cwdat <= iwdat;
 				cmask <= imask;
-				if (in_passthru) begin
-					/* physical microcode references:
-					   aligned longwords */
-					ut_write <= IN_WE_I;
-					ut_wdata <= IN_DAT_I;
-					ut_sel <= 4'b1111;
-					state <= `FASTPATH;
-				end else if (!itwo) begin
-					/* inside one longword: one cycle */
-					ut_write <= IN_WE_I;
-					ut_wdata <= iwdat[31:0];
-					ut_sel <= imask[3:0];
-					state <= (IN_WE_I || ioff == 2'b00) ?
-					    `FASTPATH : `SLOWRMEM;
-				end else if (IN_WE_I && !ipage) begin
+				if (IN_WE_I && !ipage) begin
 					/* crossing a longword, not a page:
 					   write both halves */
 					ut_write <= 1;
@@ -216,13 +229,8 @@ module vcache(
 				end
 			end
 		end
-		`FASTPATH: if (UT_ACK_I) begin
-			if (IN_WE_I == 0)
-				in_rdata <= UT_DAT_I;
-			ut_stb <= 0;
-			in_ack <= 1;
-			state <= `SETTLE;
-		end
+		/* straight through: until the CPU drops its strobe */
+		`PASS: if (in_stb == 0) state <= `IDLE;
 		`SLOWRMEM: if (UT_ACK_I) begin
 			/* got first word */
 			quad[31:0] <= UT_DAT_I;
@@ -234,7 +242,11 @@ module vcache(
 			end else
 				state <= `RETWD;
 		end
-		`SLOWRMEM2: if (UT_ACK_I == 0) begin // wait until settle
+		/* the strobe is down for one clock between the two cycles:
+		   the MBox takes no answer in a reference's first clock, so the
+		   last cycle's, which lasts a clock longer, cannot be taken for
+		   the next one's (vax_io.v) */
+		`SLOWRMEM2: begin
 			ut_stb <= 1; /* start next word */
 			state <= `SLOWRMEM3;
 		end
@@ -248,7 +260,7 @@ module vcache(
 		end
 
 		/* a write crossing a page, both longwords checked: the low one */
-		`SETWD: if (UT_ACK_I == 0) begin
+		`SETWD: begin
 			ut_wdata <= cwdat[31:0];
 			ut_sel <= cmask[3:0];
 			ut_addr <= caddrl;
@@ -267,7 +279,7 @@ module vcache(
 			state <= `WRHIGH2;
 		end
 
-		`WRHIGH2: if (UT_ACK_I == 0) begin
+		`WRHIGH2: begin
 			ut_stb <= 1;
 			state <= `WRHIGH3;
 		end

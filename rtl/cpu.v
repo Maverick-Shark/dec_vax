@@ -298,7 +298,11 @@ module cpu(
 	assign con_bus = halted & ~pf_stb;
 	assign CPU_STB_O = con_bus & ~(con_reg | con_ipr) ? CON_STB_I :
 	    (cpu_stb | pf_stb);
+	/* (an instruction stream fill shows its address a clock before its
+	   strobe, as the other references do: the MMU reads its translation
+	   buffer with the address on the bus) */
 	assign CPU_ADR_O = con_bus ? CON_ADR_I : pf_stb ? { pf_tag, 2'b00 } :
+	    (state == `S_FILLUP && !cpu_stb) ? { curpc[31:2], 2'b00 } :
 	    cpu_addr;
 	assign CPU_DAT_O = con_bus ? CON_DAT_I : cpu_wdata;
 	assign CPU_WE_O  = con_bus ? CON_WE_I  : cpu_write & ~pf_stb;
