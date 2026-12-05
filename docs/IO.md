@@ -658,66 +658,116 @@ to its carrier, a null modem.
 
 `rtl/mister/vax_deuna.v` is a DEUNA, DEC's Unibus Ethernet port, at 774510
 with vector 120 on BR5 - the first DEUNA's addresses (*DEUNA User's
-Guide*, EK-DEUNA-UG-001, 2.3, 2.4), where 4.3BSD's GENERIC kernel, VMS's
-XEDRIVER and NetBSD look for it. It is on the Unibus only when the OSD's
-*DEUNA* is on (`en`); off, its addresses time out as with no DEUNA in
-the machine. It is Akio Itoh's `arty_deuna.v` (his Arty S7 port, BSD
-2-Clause), which he made after the reference simulator's DEUNA and the
-use 4.3BSD's `de` driver and VMS V4.6's XEDRIVER make of it, with his
-W5500 Ethernet chip's side replaced by a frame port.
+Guide*, EK-DEUNA-UG-001, 2.3, 2.4; "UG" below), where 4.3BSD's GENERIC
+kernel, VMS's XEDRIVER and NetBSD look for it. It is on the Unibus only
+when the OSD's *DEUNA* is on (`en`); off, its addresses time out as with
+no DEUNA in the machine. It began as Akio Itoh's `arty_deuna.v` (his Arty
+S7 port, BSD 2-Clause): his Unibus side, DMA, movers, address filter and
+CRC. His W5500 Ethernet chip's side is replaced by a frame port, and the
+rest follows the UG's chapter 4.
 
-**Registers.** PCSR0: <15:8> the interrupt bits SERI (status error), PCEI
-(port command error), RXI, TXI, DNI (port command done), RCBI (receive
-buffer unavailable), USCI, written 1 to clear; <7> INTR, their summary;
-<6> INTE; <5> RSET (reset, reads 0); <3:0> the port command, read back.
-A write that changes INTE only sets DNI and runs no command (the DEUNA's
-interlock). PCSR1: <6:4> the port type, 0 for a DEUNA; <3:0> the state:
-2 ready, 3 running, 5 halted. PCSR2 and PCSR3 hold the port control
-block's Unibus address.
+**Registers** (UG 4.3, tables 4-6 to 4-10). PCSR0: <15:8> SERI (status
+error), PCEI (port command error), RXI, TXI, DNI (port command done),
+RCBI (a packet lost for want of a receive buffer), 0, USCI, written 1 to
+clear; <7> INTR, their OR; <6> INTE; <5> RSET (reads 0); <3:0> the port
+command, read back. A write that changes INTE changes nothing else: the
+port command field keeps its value and no command runs (UG 4.3.1 and its
+example 4-1); INTE set while INTR is set interrupts. PCSR1: <15> XPWR,
+<14> ICAB and <13:8> the self-test code all 0 (no failure); <7> PCTO, a
+port command that ended in a Unibus timeout (with PCEI); <6:4> 0, a
+DEUNA; <3:0> the state: 0 reset (the self-test), 2 ready, 3 running.
+PCSR2 and PCSR3 hold the port control block's address; a reset keeps
+them (UG figure 4-30).
 
-**Port commands.** GETPCBB takes PCSR2/PCSR3; GETCMD runs the port
-control block's function; SELFTEST and RSET end in the ready state with
-DNI at once (a real DEUNA's self-test takes seven to ten seconds, *User's
-Guide* 3.3.1); START (from ready) runs; STOP, HALT; PDMD makes the DEUNA
-look at the transmit ring; BOOT is a port command error (PCEI). The
-functions (octal, *User's Guide* 4.4): no-operation (0, 3), read the
-default physical address (2), read and write the physical address (4, 5;
-a multicast address is refused), read and write the multicast list (6, 7;
-ten addresses), read and write the ring format (10, 11), read the
-counters (12, 13: zeros), read and write the mode (14, 15), read the
-status (16, 17); the rest are refused (PCEI).
+**Port commands** (UG table 4-6, 4.9.2). NO-OP and the reserved codes 6
+and 7 do nothing, not even DNI; 9-14 set DNI and nothing else. GET PCBB;
+GET CMD runs the port control block's function; SELF-TEST puts the DEUNA
+in the reset state for the self-test's seven seconds (UG 3.3.1: seven to
+ten; `T_SELFTEST`, 1 ms on the CPU bench), with everything it keeps back
+to its power-up values, then ready with DNI; START: ready to running,
+the ring pointers at the rings' bases, no buffer owned (ignored when
+running); STOP: running to ready (nothing in another state); POLLING
+DEMAND (PDMD): transmit polling, and receive polling if no buffer is
+acquired. BOOT, which would load the DEUNA's microcode over the network,
+is refused (PCEI). Power-up (`pwr`, the core's first reset) runs the
+self-test; RSET and the Unibus's INIT reset the DEUNA at once (ready,
+DNI), the UG not saying how long they take.
 
-**Rings.** The transmit and receive rings and their buffers are in VAX
-memory, reached by NPR cycles through the DW780's map. An entry is four
-words: the buffer's length, its address <15:0>, the flags (OWN, ERRS,
-MTCH or the receive errors, STP, ENP, the address <17:16>) and the
-errors (with the receive message length). Transmit gathers a frame from
-chained entries (STP to ENP, 1514 bytes at most, BUFL beyond), pads it to
-60 bytes, puts the DEUNA's address in as its source and sets MTCH when
-it is addressed to the DEUNA itself (its address, broadcast, the
-multicast list), so the driver gives a copy back to its own system.
-Receive takes the frames for the DEUNA (all with PROM, every multicast
-with ENAL), pads them to 60 bytes, appends the CRC (the message length
-counts it, as both drivers expect) and chains buffers, unless DRDC: then
-one buffer, NCHN when the frame did not fit.
+**The port control block's functions** (UG 4.4, octal codes), each with
+the UG's checks, any other value a function error (PCEI): no-operation (0,
+3); read the default physical address (2); read and write the physical
+address (4, 5: not a multicast one); read and write the multicast list
+(6, 7: up to ten, a read of as many as asked for; a write with an address
+that is not multicast is refused and the old list stays); read and write
+the ring format (10, 11: a receive ring of one entry and the MBZ fields
+refused; not while running); read, and read and clear, the counters (12,
+13: up to 32 words, UG figure 4-16 - the first the words written, the
+seconds since they were zeroed, packets and bytes received and sent,
+multicast ones, receive and abort bitmaps, losses, aborts; latched at
+their maximum); read and write the mode (14, 15); read, and read and
+clear, the port status (16, 17: ERRS, MERR, CERR, TMOT, RRNG, TRNG; the
+multicast list's length, ten, 32); read and write the system ID
+parameters (22, 23: 28 to 100 words, the UG's defaults after a reset,
+table 4-27); read and write the load server address (24, 25:
+AB-00-00-01-00-00 after a reset). Refused: load and start microaddress
+(1) and dump and load internal memory (20, 21), which load and run code
+in the DEUNA's own processor.
 
-**The frame port.** The module's 4 KB buffer holds the frame being sent
-(at 0), the frame received (at 2048) and the multicast list. Its second
-port and two handshakes are what carries the frames: `tx_req` with
-`tx_len` until `tx_ack` (`tx_fail`: RTRY in the entry); a frame written at
-2048, then `rx_req` with `rx_len` until `rx_ack`. A received frame waits
-there until the ring has a buffer for it. The engine does one thing at a
-time, so the other side must take a frame (`tx_ack`) while one of its own
-waits for `rx_ack`. On the board the port is tied off: what the DEUNA
-sends is gone at once, nothing comes in. On the CPU bench a station
-(`sim/cpu_tb/echo_station.v`) sends every frame back with its addresses
-swapped (`t89`); the full-system simulation has a host at 10.0.2.2 that
-answers ARP and ping (`sim/ethpeer.h`, `DEUNA=1`).
+**Transmit** (UG 4.5, 4.9.4.2). After a polling demand, from the current
+entry for as long as the DEUNA owns entries: an entry owned without STP
+is given back with BUFL; a packet is gathered from STP to ENP, looking at
+each next entry before giving the current one back (without status) -
+when the next is not owned, or starts a packet, BUFL in the last entry
+owned and nothing sent. Lengths as UG table 4-29: 14 to 1514 bytes with
+TPAD (padded to 60), 60 to 1514 without, 64 to 1518 with DTCR (the
+driver's CRC, taken off before the frame port); outside them BUFL. The
+DEUNA's address goes in as the source; MTCH when the packet is for one of
+its addresses. The status goes in the packet's last entry (RTRY when the
+frame port could not send it; MORE, ONE, DEF, LCOL, LCAR never on this
+wire); TXI when polling stops.
 
-**DMA.** One Unibus cycle per request (DATI, DATO, DATOB); the DEUNA keeps
-the bus while requests follow within 16 clocks, 16 cycles at most, then
-gives it back. On the CPU bench the DEUNA and the bench's test device
-share the adapter's one DMA port through an NPR arbiter.
+**Receive** (UG 4.6, 4.9.4.1, 4.9.5). The DEUNA acquires a receive buffer
+ahead: when it starts, on a polling demand, after each packet. A packet
+for it (its address, broadcast, the multicast list, every multicast one
+with ENAL, everything with PROM) that finds no buffer is lost: RCBI, once
+until the next polling demand, and the local buffer error counter. It is
+written with its CRC; when it does not fit, the next buffer is acquired
+before the current one is given back (STP in the first), or with DRDC it
+is truncated to one buffer (NCHN); when the next buffer is not owned it
+is truncated with BUFL. The status - the length placed, with the CRC -
+goes in the entry with ENP; RXI. With LOOP a packet sent comes back
+inside the DEUNA without going out; with HDPX clear the DEUNA receives
+what it sends to its own addresses, with CRC set (UG table 4-22).
+
+**Errors.** A Unibus timeout on a ring entry: TMOT in the port status,
+SERI, and datagram service suspended until STOP (UG 4.9.8); on a buffer:
+UBTO in the entry. MBZ bits in an entry: TRNG or RRNG, SERI.
+
+**The frame port.** The module's 4 KB buffer holds the packet being sent
+(at 0), the packet received (at 2048), the two copies of the multicast
+list and the system ID parameters. Its second port and two handshakes are
+what carries the frames: `tx_req` with `tx_len` until `tx_ack`
+(`tx_fail`: RTRY); a frame written at 2048, then `rx_req` with `rx_len`
+until `rx_ack`. A frame under 60 bytes is padded as the wire would have
+carried it. The engine does one thing at a time, so the other side must
+take a frame (`tx_ack`) while one of its own waits for `rx_ack`. On the
+board the port is tied off: what the DEUNA sends is gone at once,
+nothing comes in. On the CPU bench a station (`sim/cpu_tb/echo_station.v`)
+sends every frame back with its addresses swapped and refuses those of
+type 99-99 (t89-t91); the full-system simulation has a host at 10.0.2.2
+that answers ARP and ping (`sim/ethpeer.h`, `DEUNA=1`).
+
+**DMA.** One Unibus cycle per request (DATI, DATO, DATOB), 10 us without
+slave sync a timeout; the DEUNA keeps the bus while requests follow
+within 16 clocks, 16 cycles at most, then gives it back. On the CPU bench
+the DEUNA and the bench's test device share the adapter's one DMA port
+through an NPR arbiter.
+
+**Not done.** What the DEUNA's microcode answers on the network without
+the driver: the maintenance protocol's loop messages, request ID and
+system ID (every ten minutes), remote boot and down-line load (UG 4.10);
+the collision test (ECT: it always passes); OFLO and FRAM (a frame port
+carries only whole, good frames).
 
 ## Machine checks
 
@@ -879,10 +929,9 @@ pass without being compared.
 
 - Unibus devices: the DZ11 and the DEUNA are there, perhaps a UDA50
   later. The DZ11's lines 1-7 have nothing at the other end, line 0 no
-  modem control. Nothing carries the DEUNA's frames out of the FPGA; its
-  counters read zero, its self-test takes no time, and the functions the
-  drivers do not use (load and start microaddress, internal memory,
-  system ID, load server address) are refused.
+  modem control. Nothing carries the DEUNA's frames out of the FPGA, and
+  its microcode's own network services (the maintenance protocol) are
+  not there (see *The DEUNA*).
 - The DW780's SBI parity and faults, its own power supply (AD PDN, AD PUP),
   Unibus parity but for the data path parity error it makes, CRD, RDTO and
   CXTER (nothing on this SBI returns them), DMA to SBI I/O space (no nexus
@@ -910,8 +959,8 @@ pass without being compared.
 | `rtl/mister/vax_rp07.v` | an RP07: registers, commands, rotation and seeks, its two sector buffers and the SD card requests |
 | `rtl/mister/vax_uba.v` | the DW780: registers, the map and data paths (two M10K RAMs), the microsequencer, the adapter as Unibus master, interrupts, initialization and the power fail sequence |
 | `rtl/mister/vax_dz11.v` | the DZ11: registers, the eight UARTs (line 0 real), the silo, the scanners, maintenance mode, interrupts |
-| `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands and functions, the rings by DMA, the address filter, padding and CRC, the frame port |
-| `sim/cpu_tb/echo_station.v` | the CPU bench's station on the DEUNA's frame port: every frame back, addresses swapped |
+| `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands, the port control block's functions, counters, the rings by DMA (transmit polling, receive buffer acquisition, chaining), the address filter, LOOP and HDPX, padding and CRC, the frame port |
+| `sim/cpu_tb/echo_station.v` | the CPU bench's station on the DEUNA's frame port: every frame back, addresses swapped; type 99-99 refused |
 | `sim/ethpeer.h` | the full-system simulation's network: a host at 10.0.2.2 that answers ARP and ping |
 | `sim/cpu_tb/ubdev.v` | the CPU bench's Unibus test device: registers, an interrupt, DMA |
 | `sim/hpsdisk.h` | the HPS's side of the block devices for the benches |

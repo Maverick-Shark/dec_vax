@@ -2,7 +2,7 @@
 ; at 774510, vector 120, BR5; Akio Itoh's arty_deuna.v with a frame port),
 ; polled, the way 4.3BSD's de driver and VMS's XEDRIVER use it:
 ;
-;   - PCSR1 after power-up: ready (2), a DEUNA (type 0);
+;   - PCSR1 after the power-up self-test: ready (2), a DEUNA (type 0);
 ;   - RSET: DNI; DNI written 1 clears it;
 ;   - GETPCBB; GETCMD with the port control block's functions: read the
 ;     default physical address (08-00-2B-00-4E-01), write and read the
@@ -80,6 +80,8 @@ mapfill:
 	movc5	#0, (r0), #0, #^x800, @#MEM	; the Unibus memory cleared
 
 ; ------------------------------------------- power-up, RSET
+	jsb	dniwait			; the self-test (1 ms on the bench)
+	bicw3	#^xFF, r0, @#PCSR0
 	movzwl	@#PCSR1, (r11)+		; 00000002: ready, a DEUNA
 	movw	#^x20, @#PCSR0		; RSET
 	jsb	dniwait
@@ -196,7 +198,7 @@ cmd:	movw	r1, @#PCSR0
 	bicw3	#^xFF, r0, @#PCSR0	; written 1: cleared; NOOP
 	rsb
 dniwait:
-	movl	#20000, r2
+	movl	#40000, r2
 dni1:	movzwl	@#PCSR0, r0
 	bitw	#DNI+PCEI, r0
 	bneq	dni2

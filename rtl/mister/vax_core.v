@@ -374,8 +374,9 @@ module vax_core #(
 	);
 
 	/* the DEUNA at 774510, vector 120, BR5 */
-	vax_deuna de (
+	vax_deuna #(.CLK_HZ(CLK_HZ)) de (
 		.clk      (clk),
+		.pwr      (rst_mem),             // power-up: its self-test
 		.rst      (rst_cpu),
 		.en       (de_en),
 		.ub_a     (ub_a),

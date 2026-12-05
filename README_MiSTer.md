@@ -1207,16 +1207,41 @@ yet).
 The 8600's Ethernet port was a DEUNA (later a DELUA) on a DW780's Unibus.
 The core has one, at 774510 with vector 120 on BR5 - the first DEUNA's
 addresses, where 4.3BSD's GENERIC kernel (`de0`), VMS (`XEA0`) and
-NetBSD (`de0`) look for it - when the OSD's *DEUNA* is *On*. It is Akio
-Itoh's DEUNA from his Arty S7 port of this core (`arty_deuna.v`), checked
-there against the reference simulator's DEUNA and the systems' drivers:
-the port commands, the port control block's functions (the physical and
-multicast addresses, the ring format, the mode, the status), the
-transmit and receive rings in VAX memory by DMA through the DW780's map
-registers, chained buffers, the address filter (its own address,
-broadcast, the multicast list, all frames with PROM), 60-byte padding and
-the CRC the DEUNA appends to what it receives. Its default address is
-08-00-2B-00-4E-01 (the systems usually set their own).
+NetBSD (`de0`) look for it - when the OSD's *DEUNA* is *On*. It began as
+Akio Itoh's DEUNA from his Arty S7 port of this core (`arty_deuna.v`),
+and follows DEC's *DEUNA User's Guide* (EK-DEUNA-UG-001, chapter 4):
+
+- **Its registers and port commands**: the interrupt bits written 1 to
+  clear; the interlock between INTE and the port command field (a write
+  that changes INTE runs no command); NO-OP and the reserved codes;
+  START, STOP and the polling demand as the guide's state tables have
+  them; a Unibus timeout during a port command (PCEI with PCSR1's PCTO).
+  The self-test takes seven seconds, at power-up and on the SELF-TEST
+  command, in the reset state; RSET and the Unibus's INIT are done at
+  once.
+- **The port control block's functions**, with the guide's checks: the
+  default and the current physical address, the multicast list (ten
+  addresses; a list with a physical address in it is refused and the old
+  one stays), the ring format, the mode, the port status, the 32 words
+  of counters (packets, bytes, multicast ones, losses, errors, aborts),
+  the system ID parameters with the guide's defaults, the load server
+  address.
+- **Datagram service**: the transmit and receive rings in VAX memory by
+  DMA through the DW780's map registers. Transmit polling as the guide
+  describes it: packets gathered from STP to ENP over several entries,
+  BUFL for entries out of place and for lengths outside the limits of
+  TPAD and DTCR, the DEUNA's address put in as the source, MTCH. Receive:
+  the DEUNA acquires a buffer ahead and loses a packet that finds none
+  (RCBI); chaining, or with DRDC one buffer and NCHN; BUFL when the next
+  buffer is not owned; the CRC appended and counted in the length.
+  Internal loopback (LOOP), and what it sends to itself received back
+  with HDPX clear.
+
+Its default address is 08-00-2B-00-4E-01 (the systems set their own).
+Not there: what the DEUNA's own microcode answers on the network without
+the driver (the maintenance protocol's loop messages, request ID and
+system ID, remote boot and down-line load), its BOOT command, and the
+functions that load and run code in it.
 
 What carries the frames out of the FPGA is not there yet: on his board
 it was a W5500 Ethernet chip on SPI; here the DEUNA hands its frames to a
@@ -2128,9 +2153,9 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
   DZ11's lines 1-7 have nothing at the other end, line 0 no modem
   control. Nothing carries the DEUNA's frames out of the FPGA yet (its
-  frame port waits for it, *Ethernet: the DEUNA*); its counters read
-  zero, and its self-test ends at once (a real one takes seven to ten
-  seconds). No UDA50.
+  frame port waits for it, *Ethernet: the DEUNA*), and the maintenance
+  protocol its microcode answers on its own (loop, request ID and system
+  ID messages, remote boot) is not there. No UDA50.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
@@ -2273,7 +2298,7 @@ For finding where the core and a reference simulator part ways:
 | `INTTRACE=1` | Every interrupt or exception the CPU starts, and the SCB vector it ends up with |
 | `PROFILE=1` | At the end, the clocks spent per opcode |
 | `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
-| `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); at the other end of its frame port a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame |
+| `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); at the other end of its frame port a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame, `DETRACE=1` the DEUNA's register references, port commands, interrupt bits and interrupts |
 
 `tb.cpp` plays the part of `hps_io`: it downloads through the ioctl port, sends
 PS/2 events, serves the disk images block by block, decodes both the internal

@@ -299,10 +299,12 @@ module tb_cpu #(
 	// the DEUNA, after the DZ11 on the grant chain
 	wire [11:0] fb_ad, tx_len;
 	wire  [7:0] fb_wd, fb_rd;
-	wire        fb_we, tx_req, tx_ack, rx_req, rx_ack;
+	wire        fb_we, tx_req, tx_ack, tx_fail, rx_req, rx_ack;
 	wire [11:0] rx_len;
-	vax_deuna de (
+	// (its self-test takes 1 ms here instead of seven seconds)
+	vax_deuna #(.CLK_HZ(50000000), .T_SELFTEST(32'd50000)) de (
 		.clk      (clk),
+		.pwr      (rst),
 		.rst      (rst),
 		.en       (1'b1),
 		.ub_a     (ub_a),
@@ -331,7 +333,7 @@ module tb_cpu #(
 		.tx_req   (tx_req),
 		.tx_len   (tx_len),
 		.tx_ack   (tx_ack),
-		.tx_fail  (1'b0),
+		.tx_fail  (tx_fail),
 		.rx_req   (rx_req),
 		.rx_len   (rx_len),
 		.rx_ack   (rx_ack)
@@ -350,6 +352,7 @@ module tb_cpu #(
 		.tx_req  (tx_req),
 		.tx_len  (tx_len),
 		.tx_ack  (tx_ack),
+		.tx_fail (tx_fail),
 		.rx_req  (rx_req),
 		.rx_len  (rx_len),
 		.rx_ack  (rx_ack)
