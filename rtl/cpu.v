@@ -918,7 +918,8 @@ initial fpd_active = 1'b0;
 	wire		s_cmsz;		/* the ALU at the compatibility mode operand size */
 	wire [3:0]	s_dest;
 	wire [11:0]	i_stepoff;
-	wire [3:0]	s_op, s_left, s_right;
+	wire [3:0]	s_op, s_fop, s_left, s_right;
+	wire		s_eload;
 	wire [15:0]	s_const, s_addr;
 	reg [11:0]	scounter, s_stepoff;
 	reg		s_enable;
@@ -965,6 +966,8 @@ initial fpd_active = 1'b0;
 
 		.s_enable(s_enable),
 		.s_stepoff(s_stepoff),
+		.s_eload(s_eload),
+		.s_fop(s_fop),
 
 		.s_left(s_left),
 		.s_right(s_right),
@@ -1186,6 +1189,56 @@ initial debug = 0;
 	    (s_zcond && alu_zero) || (s_nzcond && alu_zero == 0) ||
 	    (s_ncond && alu_neg) || (s_nncond && alu_neg == 0));
 
+	/*
+	 * Steps back to back. PREEXEC selects a step's operands and reads the
+	 * step after it, so while one step executes (EXEC) the next one's word
+	 * is out of the RAM (ucode.v) and its operands can be selected in the
+	 * same clock: it executes in the next clock, with no PREEXEC between
+	 * them (u_skip). Only when the step goes on to the next in sequence -
+	 * no goto, taken or not, no memory, register or IPR reference, not the
+	 * instruction's last - and the next step's operands are nothing this
+	 * one changes (opnd_dep: that would be read a clock too early); MUL
+	 * and DIV, which take several clocks, keep their PREEXEC on both sides
+	 * (the ALU's strobe drops between them and the steps around them).
+	 * All of this comes from registers, not from the ALU's result.
+	 */
+	function opnd_dep;
+		input [3:0]	src;
+		input		left;
+		input [3:0]	dest;
+		input		sav;	/* this step saves condition codes */
+		input		move2;	/* argd[1] <= arg[2] in every EXEC */
+		begin
+			casez (src)
+			4'b00??: opnd_dep = dest == { 2'b01, src[1:0] };
+			4'b010?: opnd_dep = dest == { 3'b001, src[0] } ||
+			    (src[0] && move2);
+			4'b011?: opnd_dep = dest == { 3'b100, src[0] };
+			4'b1000: opnd_dep = dest == 4'd1 || dest == 4'd13;
+			/* left only (the right's 1010-1101 are fixed values):
+			   an IPR (RXDB is read once, in PREEXEC), the register
+			   of cur_reg_num_save, the flags word, alu_upper_res */
+			4'b1010: opnd_dep = left;
+			4'b1011: opnd_dep = left && (dest == 4'd10 || dest == 4'd1);
+			4'b1101: opnd_dep = left && (sav || dest == 4'd1 ||
+			    dest == 4'd8 || dest == 4'd9);
+			4'b1110: opnd_dep = left;
+			default: opnd_dep = 1'b0;
+			endcase
+		end
+	endfunction
+	wire		u_move2 = i_move2 && !doing_intr && !cm_inst;
+	wire		u_sav = s_savv | s_savc | s_savnz;
+	wire		u_dep = opnd_dep(s_left, 1'b1, s_dest, u_sav, u_move2) |
+			    opnd_dep(s_right, 1'b0, s_dest, u_sav, u_move2);
+	wire		u_multi = s_op == `ALU_MUL || s_op == `ALU_DIV ||
+			    s_fop == `ALU_MUL || s_fop == `ALU_DIV;
+	wire		u_seqok = !s_wreg && !s_wmem && !s_wipr && !s_rmem &&
+			    !s_eoi && !s_goto && s_dest != 4'd14 && !u_multi &&
+			    !u_dep;
+	wire		u_skip = state == `EXEC && alu_ack && u_seqok;
+	assign s_eload = state == `PREEXEC || u_skip;
+
 	wire [3:0]	vecoff;
 	wire		intrq;
 	assign vecoff =
@@ -1231,10 +1284,17 @@ initial debug = 0;
 			s_stepoff = `CM_TABLE + { 6'd0, cmd_cls };
 			s_enable = 1;
 		end
+		`PREEXEC: begin
+			/* the step after this one (see u_skip) */
+			s_stepoff = scounter + 12'd1;
+			s_enable = 1;
+		end
 		`EXEC: begin
-			/* goto, computed goto (destination jmp), or the next step */
+			/* goto, computed goto (destination jmp), or the next step;
+			   back to back (u_skip), the one after it */
 			s_stepoff = s_dest == 4'd14 ? alu_res[11:0] :
-			    (wr_cond_ok && s_goto) ? s_addr[11:0] : scounter;
+			    (wr_cond_ok && s_goto) ? s_addr[11:0] :
+			    scounter + { 11'd0, u_seqok };
 			s_enable = alu_ack;
 		end
 		default: begin
@@ -1507,6 +1567,56 @@ initial debug = 0;
 		end
 	endtask
 	wire		cm_odd = cm_inst && cpu_size == `O_WORD && cpu_addr[0];
+
+	/* the operands of the step in ucstep_data (PREEXEC, or EXEC back to
+	   back) */
+	reg [31:0]	op_left, op_right;
+	always @* begin
+		casez (s_left)
+		4'b00??: op_left = arg[s_left[1:0]];
+		4'b010?: op_left = argd[s_left[0]];
+		4'b011?: op_left = argp_isreg[s_left[0]] ?
+		    { 2'b11, 26'b0, argp_regnum[s_left[0]] } :
+			argp[s_left[0]];
+		4'b1000: op_left = psl;
+		4'b1001: op_left = { 16'b0, s_const };
+		4'b1010: op_left = ipr_val;
+		/* compatibility mode: the register's low word */
+		4'b1011: op_left = cm_inst ?
+		    { 16'b0, cur_reg_val[15:0] } : cur_reg_val;
+		4'b1100: op_left = rmem_dat;
+		4'b1101: op_left =
+		    { 11'b0, intlvl, tx_intreq, rx_intreq,
+		      intrq, |cur_mod, 6'b0, argp_isreg[1], argp_isreg[0],
+		      Ntmp, Ztmp, Vtmp, Ctmp };
+		/* <20:16>: the highest interrupt level requested,
+		   <15:14>: console transmit and receive requests,
+		   <13>: interrupt pending, <12>: not in kernel mode,
+		   <5:4>: argp1, argp0 are registers (an address can
+		   have bits 31:30 set too) */
+		4'b1110: op_left = alu_upper_res;
+		4'b1111: op_left = oldpc;
+		default: op_left = 0;
+		endcase
+
+		casez (s_right)
+		4'b00??: op_right = arg[s_right[1:0]];
+		4'b010?: op_right = argd[s_right[0]];
+		4'b011?: op_right = argp_isreg[s_right[0]] ?
+		    { 2'b11, 26'b0, argp_regnum[s_right[0]] } :
+			argp[s_right[0]];
+		4'b1000: op_right = psl;
+		4'b1001: op_right = { 16'b0, s_const };
+		/* compatibility mode (cmdecode.v): cmr, cmr1 the
+		   register field's register and R OR 1, cmbr what a
+		   branch or SOB adds to PC, cmir the instruction */
+		4'b1010: op_right = { 28'b0, cm_r };
+		4'b1011: op_right = { 28'b0, cm_r1 };
+		4'b1100: op_right = cmd_brdisp;
+		4'b1101: op_right = { 16'b0, cm_ir };
+		default: op_right = 0;
+		endcase
+	end
 
 	/* verilator lint_off BLKSEQ */
 	always @(posedge clk) begin
@@ -1998,52 +2108,8 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 
 		`PREEXEC: begin
 if (debug) $fdisplay(32'h80000002, "PREEXEC: op %d sleft %d sright %d scounter %d\r", s_op, s_left, s_right, scounter);
-//if (cur_inst == 8'hf0) $fdisplay(32'h80000002, "PRESTEP:  sc %d left %d right %d \r", scounter, s_left, s_right);
-			casez (s_left)
-			4'b00??: alu_left <= arg[s_left[1:0]];
-			4'b010?: alu_left <= argd[s_left[0]];
-			4'b011?: alu_left <= argp_isreg[s_left[0]] ?
-			    { 2'b11, 26'b0, argp_regnum[s_left[0]] } :
-				argp[s_left[0]];
-			4'b1000: alu_left <= psl;
-			4'b1001: alu_left <= { 16'b0, s_const };
-			4'b1010: alu_left <= ipr_val;
-			/* compatibility mode: the register's low word */
-			4'b1011: alu_left <= cm_inst ?
-			    { 16'b0, cur_reg_val[15:0] } : cur_reg_val;
-			4'b1100: alu_left <= rmem_dat;
-			4'b1101: alu_left <=
-			    { 11'b0, intlvl, tx_intreq, rx_intreq,
-			      intrq, |cur_mod, 6'b0, argp_isreg[1], argp_isreg[0],
-			      Ntmp, Ztmp, Vtmp, Ctmp };
-			/* <20:16>: the highest interrupt level requested,
-			   <15:14>: console transmit and receive requests,
-			   <13>: interrupt pending, <12>: not in kernel mode,
-			   <5:4>: argp1, argp0 are registers (an address can
-			   have bits 31:30 set too) */
-			4'b1110: alu_left <= alu_upper_res;
-			4'b1111: alu_left <= oldpc;
-			default: alu_left <= 0;
-			endcase
-
-			casez (s_right)
-			4'b00??: alu_right <= arg[s_right[1:0]];
-			4'b010?: alu_right <= argd[s_right[0]];
-			4'b011?: alu_right <= argp_isreg[s_right[0]] ?
-			    { 2'b11, 26'b0, argp_regnum[s_right[0]] } :
-				argp[s_right[0]];
-			4'b1000: alu_right <= psl;
-			4'b1001: alu_right <= { 16'b0, s_const };
-			/* compatibility mode (cmdecode.v): cmr, cmr1 the
-			   register field's register and R OR 1, cmbr what a
-			   branch or SOB adds to PC, cmir the instruction */
-			4'b1010: alu_right <= { 28'b0, cm_r };
-			4'b1011: alu_right <= { 28'b0, cm_r1 };
-			4'b1100: alu_right <= cmd_brdisp;
-			4'b1101: alu_right <= { 16'b0, cm_ir };
-			default: alu_right <= 0;
-			endcase
-
+			alu_left <= op_left;
+			alu_right <= op_right;
 			scounter <= scounter + 1;
 			state <= `EXEC;
 		end
@@ -2168,6 +2234,14 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 			/* computed goto: a microcode subroutine returns */
 			if (s_dest == 4'd14)
 				scounter <= alu_res[11:0];
+			/* back to back: the next step's operands, and it
+			   executes in the next clock */
+			if (u_skip) begin
+				alu_left <= op_left;
+				alu_right <= op_right;
+				scounter <= scounter + 1;
+				state <= `EXEC;
+			end
 			if (wr_cond_ok && s_resopflt)
 				resopflt <= 1;
 

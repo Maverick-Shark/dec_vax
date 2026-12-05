@@ -89,10 +89,12 @@ module ucode(
 	/* Microcode step ROM */
 	input			s_enable,
 	input [11:0]		s_stepoff,
+	input			s_eload,	/* the word read is executed next */
 
 	output [3:0]		s_left,
 	output [3:0]		s_right,
 	output [3:0]		s_op,
+	output [3:0]		s_fop,		/* the op of the word read */
 
 	output			s_eoi,
 	output			s_zcond,
@@ -186,35 +188,49 @@ parameter	S_ROM_ADDRS = 4096;
 		if (s_enable)
 			ucstep_data <= ucstep_rom[s_stepoff];
 
-	assign s_op = ucstep_data[3:0];
+	/*
+	 * Two stages. ucstep_data is the word read: its operand fields
+	 * (s_left, s_right, s_const) select the ALU's operands. ucstep_e holds
+	 * the rest of the word being executed, taken when its operands are
+	 * selected (s_eload); so while one step executes, the RAM can read the
+	 * next and the CPU select that one's operands (cpu.v, EXEC).
+	 */
+	reg [44:0]	ucstep_e;	/* bits 52:12 and 3:0 of the word */
+	always @(posedge clk)
+		if (s_eload)
+			ucstep_e <= { ucstep_data[52:12], ucstep_data[3:0] };
+	wire [52:0]	ue = { ucstep_e[44:4], 8'd0, ucstep_e[3:0] };
+
+	assign s_op = ue[3:0];
+	assign s_fop = ucstep_data[3:0];
 	assign s_right = ucstep_data[7:4];
 	assign s_left = ucstep_data[11:8];
-	assign s_wipr = ucstep_data[12];	// 12-14 wipr,wmem,wreg,rmem
-	assign s_wmem = ucstep_data[13];	// 15-17 cond+enab
-	assign s_wreg = ucstep_data[14];
-	assign s_eoi = ucstep_data[15];
-	assign s_zcond = ucstep_data[16];
-	assign s_nzcond = ucstep_data[17];
-	assign s_wback = ucstep_data[18];
-	assign s_savc = ucstep_data[19];
-	assign s_ncond = ucstep_data[20];
-	assign s_nncond = ucstep_data[21];
-	assign s_wback2 = ucstep_data[22];
-	assign s_goto = ucstep_data[23];
-	assign s_savnz = ucstep_data[24];
-	assign s_rmem = ucstep_data[25];
-	assign s_dest = ucstep_data[29:26];
-	assign s_savv = ucstep_data[30];
-	assign s_use8 = ucstep_data[31];
-	assign s_resopflt = ucstep_data[32];
-	assign s_use16 = ucstep_data[33];
-	assign s_phys = ucstep_data[34];
-	assign s_size = ucstep_data[36:35];
-	assign s_wint = ucstep_data[37];	// read with write (modify) intent
-	assign s_probe = ucstep_data[38];	// translate/check only (PROBEx, TBCHK)
-	assign s_xpush = ucstep_data[39];	// exception/interrupt frame push
-	assign s_addr = { 4'b0, ucstep_data[51:40] };	// goto: 4096 steps
-	assign s_cmsz = ucstep_data[52];	// ALU at the compat mode operand size
+	assign s_wipr = ue[12];		// 12-14 wipr,wmem,wreg,rmem
+	assign s_wmem = ue[13];		// 15-17 cond+enab
+	assign s_wreg = ue[14];
+	assign s_eoi = ue[15];
+	assign s_zcond = ue[16];
+	assign s_nzcond = ue[17];
+	assign s_wback = ue[18];
+	assign s_savc = ue[19];
+	assign s_ncond = ue[20];
+	assign s_nncond = ue[21];
+	assign s_wback2 = ue[22];
+	assign s_goto = ue[23];
+	assign s_savnz = ue[24];
+	assign s_rmem = ue[25];
+	assign s_dest = ue[29:26];
+	assign s_savv = ue[30];
+	assign s_use8 = ue[31];
+	assign s_resopflt = ue[32];
+	assign s_use16 = ue[33];
+	assign s_phys = ue[34];
+	assign s_size = ue[36:35];
+	assign s_wint = ue[37];		// read with write (modify) intent
+	assign s_probe = ue[38];	// translate/check only (PROBEx, TBCHK)
+	assign s_xpush = ue[39];	// exception/interrupt frame push
+	assign s_addr = { 4'b0, ue[51:40] };	// goto: 4096 steps
+	assign s_cmsz = ue[52];		// ALU at the compat mode operand size
 	assign s_const = ucstep_data[71:56];
 
 	assign i_argoff = { ucinsn_data[15], ucinsn_data[7:0] };

@@ -78,8 +78,14 @@ parameter SHIFT=1;
 		.r(r),
 		.busy(divbusy)
 	);
+	/*
+	 * The divider runs for a DIV step only (it was started at every step
+	 * once, and a division left running from a step before could end in
+	 * the first clocks of a DIV and be taken for it: cpu.v now runs
+	 * steps back to back with the strobe up between them).
+	 */
 	always @(posedge clk) begin
-		if (stb == 0) begin
+		if (stb == 0 || op != `ALU_DIV) begin
 			divdone <= 0;
 			divstart <= 0;
 			dstate <= BEGIN;
