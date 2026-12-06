@@ -535,18 +535,23 @@ and passes `mmutest.bin`'s 74 tests there.
   strobe to data instead of seven), and a microcode step that goes on in
   sequence to one that does not need its result runs straight into it,
   with no PREEXEC between them; together 17 % on 4.3BSD's boot (CPI 39.5 to
-  33.8). Operand specifiers and write
-  backs in fewer clocks - done in simulation, the board next: a literal or
-  register operand in one clock (ASETUP), the address of a displacement,
-  register deferred or absolute operand and the value of an immediate one
-  in ARG_GETBWL, straight from the instruction buffer, and register write
-  backs in ENDINST; 25 % on 4.3BSD's boot (196.9 to 157.0 million clocks
-  to `Changing root device`, CPI 33.8 to 26.0).
-  Next: a step's result passed straight to the next step's operands, an
-  operand in memory read without the states around its read, the
-  instruction fetch (r-vax needs about 26 clocks per instruction now; a
-  real 8600 is about 4 VUPs). The ALU's bit-serial shifter is already a
-  barrel shifter.
+  33.8). Operand specifiers and write backs in fewer clocks - done (on the
+  board since bundle 19: `bench.bin` 2.245 MIPS, clk_sys 1.9 ns of slack):
+  a literal or register operand in one clock (ASETUP), the address of a
+  displacement, register deferred or absolute operand and the value of an
+  immediate one in ARG_GETBWL, straight from the instruction buffer, and
+  register write backs in ENDINST; 25 % on 4.3BSD's boot (196.9 to 157.0
+  million clocks to `Changing root device`, CPI 33.8 to 26.0). The
+  instruction stream and the microcode, more of it at once - done in
+  simulation, the board next: the instruction buffer moves on to the
+  prefetched longword without an S_FILLUP, an instruction's first microcode
+  step has no PREEXEC, and a conditional microcode goto is taken to be not
+  taken; 12 % on 4.3BSD's boot (157.0 to 140.2 million clocks, CPI 26.0 to
+  22.5). Next: a step's result passed straight to the next step's
+  operands, an operand in memory read without the states around its read,
+  a jump's target fetched sooner (r-vax needs about 22 clocks per
+  instruction now; a real 8600 is about 4 VUPs). The ALU's bit-serial
+  shifter is already a barrel shifter.
 
 ## Test programs along the way
 
