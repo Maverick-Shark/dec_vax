@@ -1157,9 +1157,20 @@ initial fpd_active = 1'b0;
 	wire [2:0]	disp_n = arg_rdbmsk[3] ? 3'd4 : arg_rdbmsk[1] ? 3'd2 : 3'd1;
 	wire [3:0]	disp_end = { 2'b00, curpc[1:0] } + { 1'b0, disp_n };
 	wire		disp_next = disp_end > 4'd4;
-	wire		disp_ok = isvalid && bcnt == 4'd1 && arg_sh[0] &&
-	    (!disp_next || (pf_valid && pf_tag == itag + 30'd1));
-	wire [63:0]	disp_win = { pf_word, inslword } >> { curpc[1:0], 3'b000 };
+	/*
+	 * w_pf: PC has run past the instruction buffer into the prefetched
+	 * longword (its last byte was taken before the prefetch was back).
+	 * Then that longword is the window, for a displacement, an immediate
+	 * or an absolute address all in it, and it becomes the instruction
+	 * buffer in the same clock (no S_FILLUP to take it first).
+	 */
+	wire		w_pf = !isvalid && pf_valid && pf_tag == curpc[31:2];
+	wire		disp_ok = bcnt == 4'd1 && arg_sh[0] &&
+	    ((isvalid && (!disp_next || (pf_valid && pf_tag == itag + 30'd1))) ||
+	     (w_pf && !disp_next));
+	wire [63:0]	disp_win = w_pf ?
+	    { 32'd0, pf_word } >> { curpc[1:0], 3'b000 } :
+	    { pf_word, inslword } >> { curpc[1:0], 3'b000 };
 	wire [31:0]	disp_val = arg_rdbmsk[3] ? disp_win[31:0] :
 	    arg_rdbmsk[1] ? { {16{disp_win[15]}}, disp_win[15:0] } :
 	    { {24{disp_win[7]}}, disp_win[7:0] };
@@ -1186,8 +1197,9 @@ initial fpd_active = 1'b0;
 			    a_argsz == `O_WORD ? 3'd2 : 3'd4;
 	wire [3:0]	g_end = { 2'b00, curpc[1:0] } + { 1'b0, g_n };
 	wire		g_next = g_end > 4'd4;
-	wire		g_win = isvalid &&
-			    (!g_next || (pf_valid && pf_tag == itag + 30'd1));
+	wire		g_win = (isvalid &&
+			    (!g_next || (pf_valid && pf_tag == itag + 30'd1))) ||
+			    (w_pf && !g_next);
 	wire		g_abs = curarg == 8'h9f && !a_emul && g_win;
 	wire		g_imm = curarg == 8'h8f && !a_emul && g_win && arg_aR &&
 			    !arg_aW && !arg_aA && arg_last_wd == 2'd0 && !spec_idx;
@@ -1640,6 +1652,26 @@ initial debug = 0;
 	wire		cm_odd = cm_inst && cpu_size == `O_WORD && cpu_addr[0];
 
 	/*
+	 * The byte at PC taken from the instruction buffer (S_FETCH, ASETUP,
+	 * ARG_GETBWL): if it was the last byte of the buffer's longword and
+	 * the prefetched longword is the next one, that becomes the buffer
+	 * in the same clock, as it does when a displacement runs into it -
+	 * the next byte is there without an S_FILLUP and a second try.
+	 */
+	wire		ib_next = curpc[1:0] == 2'b11 && pf_valid &&
+			    pf_tag == itag + 30'd1;
+	task ibstep;
+		begin
+			curpc <= pc_plus_1;
+			if (ib_next) begin
+				inslword <= pf_word;
+				itag <= pf_tag;
+				pf_take = 1'b1;
+			end
+		end
+	endtask
+
+	/*
 	 * ENDINST writes a register operand back in its own clock (ewb_we):
 	 * the first (writeback) or, that one done, the second (writeback2),
 	 * as S_WREG would have, byte and word into the register's low bits
@@ -1834,7 +1866,7 @@ initial debug = 0;
 				 */
 				if (isvalid) begin
 					cur_inst <= cur_byte;
-					curpc <= pc_plus_1;
+					ibstep;
 					state <= `S_DECODE;
 				end else begin
 					state <= `S_FILLUP;
@@ -1880,7 +1912,7 @@ if (debug) $fdisplay(32'h80000002, "FETCH: pc %x curbyte %x inslword %x pc+1 %x\
 				cur_inst <= cur_byte;
 				oldpc <= curpc;
 				oldpsl <= psl;
-				curpc <= pc_plus_1;
+				ibstep;
 				/* FD: a two-byte opcode, its second byte next */
 				if (cur_byte == 8'hFD)
 					ext_op <= 1;
@@ -1962,7 +1994,7 @@ if (debug) $fdisplay(32'h80000002, "ASETUPx: isvalid %x curpc %x inslword %x\r",
 			state <= `ARG_GETBWL;
 			if (a_emul | isvalid) begin
 				if (a_emul == 0)
-					curpc <= pc_plus_1;
+					ibstep;
 				curarg <= cur_mux;
 				if (a_emul == 0 && resad_spec) begin
 					/* reserved addressing mode fault: PC
@@ -2041,7 +2073,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				/* an immediate operand: the bytes at PC */
 				OP <= disp_win[31:0];
 				curpc <= curpc + { 29'd0, g_n };
-				if (g_next) begin
+				if (g_next || w_pf) begin
 					inslword <= pf_word;
 					itag <= pf_tag;
 					pf_take = 1'b1;
@@ -2060,7 +2092,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				if (g_disp) begin
 					getbwl_OA <= disp_val;
 					curpc <= curpc + { 29'd0, disp_n };
-					if (disp_next) begin
+					if (disp_next || w_pf) begin
 						inslword <= pf_word;
 						itag <= pf_tag;
 						pf_take = 1'b1;
@@ -2068,7 +2100,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				end
 				if (g_abs) begin
 					curpc <= curpc + 32'd4;
-					if (g_next) begin
+					if (g_next || w_pf) begin
 						inslword <= pf_word;
 						itag <= pf_tag;
 						pf_take = 1'b1;
@@ -2078,9 +2110,10 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				/* the whole displacement at once */
 				getbwl_OA <= disp_val;
 				curpc <= curpc + { 29'd0, disp_n };
-				if (disp_next) begin
-					/* it ran into the prefetched longword:
-					   that is the instruction buffer now */
+				if (disp_next || w_pf) begin
+					/* it ran into the prefetched longword
+					   (or is in it): that is the
+					   instruction buffer now */
 					inslword <= pf_word;
 					itag <= pf_tag;
 					pf_take = 1'b1;
@@ -2091,7 +2124,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 if (debug)$fdisplay(32'h80000002, "ARG_GETBWL2: isvalid %x getbwl_OA %x cur_byte %x\r", isvalid, getbwl_OA, cur_byte);
 					if (isvalid) begin
 						getbwl_OA <= { cur_byte, getbwl_OA[31:8] };
-						curpc <= pc_plus_1;
+						ibstep;
 					end else begin
 						state <= `S_FILLUP;
 						fupstate <= `FUP_ARG_GETBWL;
