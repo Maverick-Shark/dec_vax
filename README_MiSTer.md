@@ -325,8 +325,8 @@ too.
 | `bench.bin` loop (20 000 passes), one-longword buffer | 2 968 430 | 36.2 |
 | the same, with the prefetch | 2 624 189 | 32.0 |
 | the same, with the prefetch and displacements at once | 2 439 843 | 29.7 |
-| 4.3BSD's boot to `Changing root device`, one-longword buffer | 275.1 million | 46.7 |
-| the same, with both | 230.6 million | 39.5 |
+| 4.3BSD's boot to `Changing root device`, one-longword buffer | 265.9 million | 46.7 |
+| the same, with both | 229.0 million | 39.5 |
 | VAX/VMS V4.6's boot to the first `job terminated`, one-longword buffer | 760.2 million | |
 | the same, with both | 683.9 million | |
 
@@ -367,23 +367,52 @@ longer for it. (The divider in `alu.v` now runs for a DIV step only; it was
 started at every step, which worked only because the ALU's strobe dropped
 between steps.)
 
+**Operand specifiers and write backs in fewer clocks.** The operand
+specifiers had become 40 % of the clocks of 4.3BSD's boot, 15.5 million of
+them in 80 million clocks: a literal or register operand took three states
+(ASETUP, ARG_READ, ARGEND), a branch's displacement seven or eight, an
+immediate operand eighteen, since it was read through memory as `(PC)+`.
+Now ASETUP does a literal or register operand all at once - its value
+straight into its argument slot, or the register as a write operand's
+location - and reads the next operand's directive in the same clock.
+ARG_GETBWL computes the address of a displacement operand (not deferred,
+PC-relative ones too), a register deferred or an absolute one in the clock
+it takes the displacement out of the instruction buffer: an address or
+write operand is done there, a read goes straight on to ARG_READ. An
+immediate operand of up to a longword comes out of the instruction buffer
+as a displacement does. And ENDINST writes a register operand back in its
+own clock, and ends the instruction in it too when nothing else is left,
+where it went through S_WREG and a second ENDINST. (The instruction buffer
+takes an absolute address or an immediate as it takes a displacement, so
+the VIBASAV of a machine check frame can be a longword further on than it
+was; `tests/mmu/t47_sbia.s` expects that.)
+
 | | Clocks | CPI |
 |---|---|---|
 | `bench.bin` loop (20 000 passes), with the instruction buffer (above) | 2 439 843 | 29.7 |
 | the same, references in three clocks | 2 297 461 | 28.0 |
 | the same, and microcode steps back to back | 2 274 455 | 27.7 |
-| 4.3BSD's boot to `Changing root device`, with the instruction buffer | 230.6 million | 39.5 |
-| the same, references in three clocks | 207.9 million | 35.6 |
-| the same, and microcode steps back to back | 197.8 million | 33.8 |
+| the same, and the operand specifiers and write backs | 1 839 026 | 22.2 |
+| 4.3BSD's boot to `Changing root device`, with the instruction buffer | 229.0 million | 39.5 |
+| the same, references in three clocks | 206.6 million | 35.6 |
+| the same, and microcode steps back to back | 196.9 million | 33.8 |
+| the same, and the operand specifiers and write backs | 157.0 million | 26.0 |
 | VAX/VMS V4.6's boot to the first `job terminated`, with the instruction buffer | 683.9 million | |
 | the same, references in three clocks and steps back to back | 580.0 million | |
+| the same, and the operand specifiers and write backs | 516.0 million | |
 
-(`bench.bin`'s cell is not longword aligned, so its two MOVLs still take two
-cycles each through the aligner's state machine, and its instructions have
-one or two microcode steps: it gains little from either. On 4.3BSD's boot,
-1.27 MIPS at 50 MHz became 1.48: the clocks spent waiting for references
-(S_FILLUP, S_READMEM, S_READMEM2, S_WRITEMEM, S_WRITEMEM2) went from 60.0 to
-37.2 million, the PREEXECs from 31.7 to 21.4 million.)
+(The 4.3BSD figures, here and in the table above, are the clocks the CPU
+ran until the message appeared; they used to include the simulation's
+tail after it. `bench.bin`'s cell is not longword aligned, so its two MOVLs
+still take two cycles each through the aligner's state machine, and its
+instructions have one or two microcode steps. On 4.3BSD's boot, 1.27 MIPS
+at 50 MHz became 1.48 with the references in three clocks and the steps
+back to back, and 1.92 with the operand specifiers and write backs: the
+clocks spent waiting for references (S_FILLUP, S_READMEM, S_READMEM2,
+S_WRITEMEM, S_WRITEMEM2) went from 60.0 to 37.2 million, the PREEXECs from
+31.7 to 21.4 million, the specifiers' own states (ASETUP, ARG_GETBWL,
+ARG_ADDTO, ARG_INDIR, ARG_READ, ARGEND) from 68.7 to 38.1 million and the
+write backs' (ENDINST, S_WREG) from 22.2 to 11.6 million.)
 
 ## Memory: the SDRAM module
 
@@ -2208,15 +2237,17 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
-- **Speed.** About 34 clocks per instruction is r-vax's microarchitecture, not
-  the memory. The instruction buffer prefetches and takes displacements at
-  once (*The instruction buffer*), a reference that hits the cache is three
-  clocks and microcode steps run back to back where they can (*References
-  in three clocks*, *Microcode steps back to back*); what is left is mostly
-  the state machine's clock per state: every operand specifier takes
-  several (a register operand three: ASETUP, ARG_READ, ARGEND), and a
-  microcode step still two after a goto or when it needs the result of the
-  step before. (The ALU's shifter,
+- **Speed.** About 26 clocks per instruction is r-vax's microarchitecture,
+  not the memory. The instruction buffer prefetches and takes displacements
+  at once (*The instruction buffer*), a reference that hits the cache is
+  three clocks, microcode steps run back to back where they can, a literal
+  or register operand is one clock and a register write back none of its
+  own (*References in three clocks*, *Microcode steps back to back*,
+  *Operand specifiers and write backs in fewer clocks*); what is left is
+  mostly the state machine's clock per state: a microcode step is still two
+  after a goto or when it needs the result of the step before, an operand
+  in memory takes its read through ARG_READ, S_READMEM and S_READMEM2, and
+  every instruction S_FETCH and S_DECODE. (The ALU's shifter,
   which r-vax built bit-serial, one clock per bit, is a one-clock barrel
   shifter: REI and CHMK take about half the clocks they did, CASE and the
   bit branches about a third less.)
