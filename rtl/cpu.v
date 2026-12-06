@@ -907,6 +907,7 @@ initial fpd_active = 1'b0;
 	wire		a_fpu;		/* floating: read into an FPU slot */
 	wire [2:0]	a_fmt;		/* its format: 0 F, 1 D, 2 G, 3 H */
 	reg [8:0]	acounter;
+	wire		a_quick;	/* a literal or register operand in ASETUP */
 	reg [7:0]	curarg;
 
 	wire		s_eoi;
@@ -925,8 +926,9 @@ initial fpd_active = 1'b0;
 	reg		s_enable;
 
 	assign i_enable = (state == `S_FETCH) && isvalid;
-	assign a_enable = (state == `S_DECODE) || (state == `ARGEND);
-	assign a_argoff = (state == `S_DECODE) ? i_argoff : acounter;
+	assign a_enable = (state == `S_DECODE) || (state == `ARGEND) || a_quick;
+	assign a_argoff = (state == `S_DECODE) ? i_argoff :
+	    a_quick ? acounter + 9'd1 : acounter;
 	assign arg_aR = a_argcode[2];
 	assign arg_aW = a_argcode[1];
 	assign arg_aA = a_argcode[0];
@@ -1082,6 +1084,33 @@ initial fpd_active = 1'b0;
 	/* the last longword of a read operand: 0, 1 (quadword), 3 (16 bytes) */
 	wire [1:0]	arg_last_wd = a_octa ? 2'd3 :
 			    a_argsz == `O_QUAD ? 2'd1 : 2'd0;
+
+	/*
+	 * A literal or register operand in one clock: ASETUP does what
+	 * ARG_READ and ARGEND would - the value into its argument slot, the
+	 * register as a write operand's location - and reads the directive
+	 * of the next operand (a_enable). Not for a quadword or an octaword
+	 * (two or four registers), an operand of the floating point unit (it
+	 * takes them in ARGEND), an index base (a reserved addressing mode
+	 * anyway), an address operand, or a register the microcode reads for
+	 * an implied operand (a_emul: the register's number is not the byte
+	 * at PC, which ASETUP reads the register file with).
+	 */
+	wire		a_lit = cur_mux[7:6] == 2'b00;
+	wire		a_rmode = cur_mux[7:4] == 4'h5;
+	assign		a_quick = state == `ASETUP && (a_emul || isvalid) &&
+			    !(!a_emul && resad_spec) && (a_lit || a_rmode) &&
+			    !spec_idx && arg_last_wd == 2'd0 && !a_fpu &&
+			    !arg_aA && !(a_emul && a_rmode && arg_aR);
+	/* its value, sign extended to the operand's size as cra does */
+	wire [31:0]	q_raw = a_lit ? { 26'd0, cur_mux[5:0] } : cur_reg_val;
+	reg [31:0]	q_val;
+	always @*
+		case (a_argsz)
+		`O_BYTE: q_val = { {24{q_raw[7]}}, q_raw[7:0] };
+		`O_WORD: q_val = { {16{q_raw[15]}}, q_raw[15:0] };
+		default: q_val = q_raw;
+		endcase
 
 	/* double mux for arguments */
 	reg [31:0]	cra, arg_rv;
@@ -1869,6 +1898,41 @@ if (debug) $fdisplay(32'h80000002, "ASETUPx: isvalid %x curpc %x inslword %x\r",
 					state <= `XFAULT;
 					xentry <= 12'd8;
 					xrestore <= 1;
+				end else if (a_quick) begin
+					/* a literal or register operand, all of
+					   it now (see a_quick) */
+					if (arg_aR) begin
+						if (a_rargno[2])
+							argd[a_rargno[0]] <= q_val;
+						else
+							arg[a_rargno[1:0]] <= q_val;
+					end
+					if (arg_aW) begin
+						if (a_wargno == 0) begin
+							argp[0] <= OA;
+							argp_isreg[0]  <= 1'b1;
+							argp_regnum[0] <= cur_mux[3:0];
+							argp_size[0] <= a_argsz;
+							argp[1] <= OAu;
+							argp_isreg[1] <= 1'b1;
+							argp_regnum[1] <= cur_mux[3:0] + 4'd1;
+							argp_size[1] <= a_argsz;
+						end
+						if (a_wargno == 1) begin
+							argp[1] <= OA;
+							argp_isreg[1] <= 1'b1;
+							argp_regnum[1] <= cur_mux[3:0];
+							argp_size[1] <= a_argsz;
+						end
+					end
+					if (a_last == 0)
+						state <= `ASETUP;
+					else if (i_emul) begin
+						state <= `MCODE;
+						mcodectr <= 13;
+						cur_reg_num_save <= `REG_SP;
+					end else
+						state <= `PREEXEC;
 				end else if (cur_mux[7:6] == 0) // literal
 					state <= `ARG_READ;
 				else if (cur_mux[7:4] == 4'b0100) begin
