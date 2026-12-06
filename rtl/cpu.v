@@ -1154,6 +1154,38 @@ initial fpd_active = 1'b0;
 	    arg_rdbmsk[1] ? { {16{disp_win[15]}}, disp_win[15:0] } :
 	    { {24{disp_win[7]}}, disp_win[7:0] };
 
+	/*
+	 * The operand's address at once, in ARG_GETBWL: a displacement mode
+	 * that is not deferred (A, C, E, PC-relative too) with all of its
+	 * displacement in the buffer (disp_ok), register deferred (6), and
+	 * absolute (9F), its address the longword at PC; and an immediate
+	 * operand (8F) of up to a longword, which is the operand itself, at
+	 * PC. An address or write operand is done then (ARGEND); a read or
+	 * modify operand goes on to ARG_READ for its read, and so does an
+	 * indexed one or a quadword, which ARG_READ finishes (the index is
+	 * added there). Before, every one of these took ARG_ADDTO and
+	 * ARG_INDIR, and the immediate and absolute ones a read of the
+	 * instruction stream through memory as well, as (PC)+ and @(PC)+.
+	 */
+	wire		g_pc = cur_reg_num_save == 4'hf;
+	wire [31:0]	g_base = g_pc ? curpc + { 29'd0, disp_n } : cur_reg_val;
+	wire		g_disp = disp_ok && !arg_indir;
+	wire		g_rdef = curarg[7:4] == 4'h6;
+	/* the bytes at PC: four (absolute) or the operand's (immediate) */
+	wire [2:0]	g_n = curarg[4] ? 3'd4 : a_argsz == `O_BYTE ? 3'd1 :
+			    a_argsz == `O_WORD ? 3'd2 : 3'd4;
+	wire [3:0]	g_end = { 2'b00, curpc[1:0] } + { 1'b0, g_n };
+	wire		g_next = g_end > 4'd4;
+	wire		g_win = isvalid &&
+			    (!g_next || (pf_valid && pf_tag == itag + 30'd1));
+	wire		g_abs = curarg == 8'h9f && !a_emul && g_win;
+	wire		g_imm = curarg == 8'h8f && !a_emul && g_win && arg_aR &&
+			    !arg_aW && !arg_aA && arg_last_wd == 2'd0 && !spec_idx;
+	wire		g_ea = g_disp || g_rdef || g_abs;
+	wire [31:0]	g_addr = g_abs ? disp_win[31:0] :
+			    g_rdef ? cur_reg_val : disp_val + g_base;
+	wire		g_done = !spec_idx && arg_last_wd == 2'd0 && !arg_aR;
+
 `ifdef DBGCNT
 `ifdef notdef
 wire debug;
@@ -1965,7 +1997,44 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				arg_radd <= { 1'b0, pos_arg_size };
 			if (arg_aincd)
 				arg_radd <= 6'd4;
-			if (disp_ok) begin
+			if (g_imm) begin
+				/* an immediate operand: the bytes at PC */
+				OP <= disp_win[31:0];
+				curpc <= curpc + { 29'd0, g_n };
+				if (g_next) begin
+					inslword <= pf_word;
+					itag <= pf_tag;
+					pf_take = 1'b1;
+				end
+				state <= `ARGEND;
+			end else if (g_ea) begin
+				/* the address at once (see g_ea) */
+				if (g_done) begin
+					OP <= g_addr;
+					OA <= g_addr;
+					state <= `ARGEND;
+				end else begin
+					indir_OA <= g_addr;
+					state <= `ARG_READ;
+				end
+				if (g_disp) begin
+					getbwl_OA <= disp_val;
+					curpc <= curpc + { 29'd0, disp_n };
+					if (disp_next) begin
+						inslword <= pf_word;
+						itag <= pf_tag;
+						pf_take = 1'b1;
+					end
+				end
+				if (g_abs) begin
+					curpc <= curpc + 32'd4;
+					if (g_next) begin
+						inslword <= pf_word;
+						itag <= pf_tag;
+						pf_take = 1'b1;
+					end
+				end
+			end else if (disp_ok) begin
 				/* the whole displacement at once */
 				getbwl_OA <= disp_val;
 				curpc <= curpc + { 29'd0, disp_n };
