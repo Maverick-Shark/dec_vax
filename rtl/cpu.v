@@ -1320,7 +1320,63 @@ initial debug = 0;
 			    !s_eoi && !s_goto && s_dest != 4'd14 && !u_multi &&
 			    !u_dep;
 	wire		u_skip = state == `EXEC && alu_ack && u_seqok;
-	assign s_eload = state == `PREEXEC || u_skip;
+	/*
+	 * An instruction's first step without its PREEXEC either. When the
+	 * last operand is done (ARGEND, or ASETUP doing a literal or register
+	 * operand at once), the first step's word is out of the RAM already
+	 * (S_DECODE read it): its operands are selected in that clock and it
+	 * executes in the next (u_first) - unless it reads what the operand
+	 * puts away in that same clock (o_argm, o_argdm, o_argpm: its argument
+	 * slots and pointers, as ARGEND stores them), an IPR (RXDB is read
+	 * once, in PREEXEC), or in ASETUP, which changes cur_reg_num_save,
+	 * the register that selects.
+	 */
+	reg [3:0]	o_argm;
+	reg [1:0]	o_argdm, o_argpm;
+	always @* begin
+		o_argm = 4'b0;
+		o_argdm = 2'b0;
+		o_argpm = 2'b0;
+		if ((arg_aR | arg_aA) && !(a_fpu && arg_aR)) begin
+			if (a_rargno[2])
+				o_argdm[a_rargno[0]] = 1'b1;
+			else
+				o_argm[a_rargno[1:0]] = 1'b1;
+			if (a_argsz == `O_QUAD && !(a_octa && arg_aA))
+				o_argm[a_rargno[1:0] + 2'd1] = 1'b1;
+			if (a_octa && arg_aR) begin
+				o_argm[a_rargno[1:0] + 2'd2] = 1'b1;
+				o_argm[a_rargno[1:0] + 2'd3] = 1'b1;
+			end
+		end
+		if (arg_aW)
+			o_argpm = a_wargno ? 2'b10 : 2'b11;
+	end
+	function first_dep;
+		input [3:0]	src;
+		input		left;
+		input		insetup;	/* ASETUP: cur_reg_num_save changes */
+		input [3:0]	argm;
+		input [1:0]	argdm, argpm;
+		begin
+			casez (src)
+			4'b00??: first_dep = argm[src[1:0]];
+			4'b010?: first_dep = argdm[src[0]];
+			4'b011?: first_dep = argpm[src[0]];
+			4'b1010: first_dep = left;
+			4'b1011: first_dep = left && insetup;
+			4'b1101: first_dep = left && |argpm;
+			default: first_dep = 1'b0;
+			endcase
+		end
+	endfunction
+	wire		u_first = !i_emul && a_last &&
+			    (state == `ARGEND || a_quick) &&
+			    !first_dep(s_left, 1'b1, state == `ASETUP, o_argm,
+				o_argdm, o_argpm) &&
+			    !first_dep(s_right, 1'b0, state == `ASETUP, o_argm,
+				o_argdm, o_argpm);
+	assign s_eload = state == `PREEXEC || u_skip || u_first;
 
 	wire [3:0]	vecoff;
 	wire		intrq;
@@ -1371,6 +1427,12 @@ initial debug = 0;
 			/* the step after this one (see u_skip) */
 			s_stepoff = scounter + 12'd1;
 			s_enable = 1;
+		end
+		`ASETUP, `ARGEND: begin
+			/* the first step's operands now (u_first): the step
+			   after it */
+			s_stepoff = scounter + 12'd1;
+			s_enable = u_first;
 		end
 		`EXEC: begin
 			/* goto, computed goto (destination jmp), or the next step;
@@ -2035,6 +2097,12 @@ if (debug) $fdisplay(32'h80000002, "ASETUPx: isvalid %x curpc %x inslword %x\r",
 						state <= `MCODE;
 						mcodectr <= 13;
 						cur_reg_num_save <= `REG_SP;
+					end else if (u_first) begin
+						/* the first step's operands */
+						alu_left <= op_left;
+						alu_right <= op_right;
+						scounter <= scounter + 1;
+						state <= `EXEC;
 					end else
 						state <= `PREEXEC;
 				end else if (cur_mux[7:6] == 0) // literal
@@ -2291,6 +2359,12 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 				state <= `MCODE;
 				mcodectr <= 13;
 				cur_reg_num_save <= `REG_SP;
+			end else if (u_first) begin
+				/* the first step's operands (see u_first) */
+				alu_left <= op_left;
+				alu_right <= op_right;
+				scounter <= scounter + 1;
+				state <= `EXEC;
 			end else /* if (|scounter) */ begin
 				state <= `PREEXEC;
 //if (cur_inst == 8'hf0) $fdisplay(32'h80000002, "INSV pos %x size %x base %x src %x pc %x\r", arg[0], arg[1], arg[2], arg[3], oldpc);
