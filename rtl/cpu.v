@@ -1278,12 +1278,14 @@ initial debug = 0;
 	 * is out of the RAM (ucode.v) and its operands can be selected in the
 	 * same clock: it executes in the next clock, with no PREEXEC between
 	 * them (u_skip). Only when the step goes on to the next in sequence -
-	 * no goto, taken or not, no memory, register or IPR reference, not the
+	 * no goto taken (below), no memory, register or IPR reference, not the
 	 * instruction's last - and the next step's operands are nothing this
 	 * one changes (opnd_dep: that would be read a clock too early); MUL
 	 * and DIV, which take several clocks, keep their PREEXEC on both sides
 	 * (the ALU's strobe drops between them and the steps around them).
-	 * All of this comes from registers, not from the ALU's result.
+	 * All of this comes from registers, not from the ALU's result - but
+	 * for whether a conditional goto is taken, which only decides between
+	 * EXEC and PREEXEC for the next clock (u_skip, below).
 	 */
 	function opnd_dep;
 		input [3:0]	src;
@@ -1316,10 +1318,19 @@ initial debug = 0;
 			    opnd_dep(s_right, 1'b0, s_dest, u_sav, u_move2);
 	wire		u_multi = s_op == `ALU_MUL || s_op == `ALU_DIV ||
 			    s_fop == `ALU_MUL || s_fop == `ALU_DIV;
+	/*
+	 * A conditional goto is taken to be not taken: the next step's
+	 * operands are selected and its word loaded all the same (u_spec,
+	 * which does not wait for the ALU's result), and only going on in
+	 * EXEC (u_skip) waits for the condition; if the goto is taken, PREEXEC
+	 * selects the operands of the step it goes to, as before.
+	 */
+	wire		u_cond = s_zcond | s_nzcond | s_ncond | s_nncond;
 	wire		u_seqok = !s_wreg && !s_wmem && !s_wipr && !s_rmem &&
-			    !s_eoi && !s_goto && s_dest != 4'd14 && !u_multi &&
-			    !u_dep;
-	wire		u_skip = state == `EXEC && alu_ack && u_seqok;
+			    !s_eoi && !(s_goto && !u_cond) && s_dest != 4'd14 &&
+			    !u_multi && !u_dep;
+	wire		u_spec = state == `EXEC && alu_ack && u_seqok;
+	wire		u_skip = u_spec && !(s_goto && wr_cond_ok);
 	/*
 	 * An instruction's first step without its PREEXEC either. When the
 	 * last operand is done (ARGEND, or ASETUP doing a literal or register
@@ -1376,7 +1387,7 @@ initial debug = 0;
 				o_argdm, o_argpm) &&
 			    !first_dep(s_right, 1'b0, state == `ASETUP, o_argm,
 				o_argdm, o_argpm);
-	assign s_eload = state == `PREEXEC || u_skip || u_first;
+	assign s_eload = state == `PREEXEC || u_spec || u_first;
 
 	wire [3:0]	vecoff;
 	wire		intrq;
@@ -2514,11 +2525,14 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 			/* computed goto: a microcode subroutine returns */
 			if (s_dest == 4'd14)
 				scounter <= alu_res[11:0];
-			/* back to back: the next step's operands, and it
-			   executes in the next clock */
-			if (u_skip) begin
+			/* back to back: the next step's operands (u_spec),
+			   and unless a conditional goto is taken it executes
+			   in the next clock (u_skip) */
+			if (u_spec) begin
 				alu_left <= op_left;
 				alu_right <= op_right;
+			end
+			if (u_skip) begin
 				scounter <= scounter + 1;
 				state <= `EXEC;
 			end
