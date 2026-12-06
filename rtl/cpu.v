@@ -874,9 +874,19 @@ initial fpd_active = 1'b0;
 	/* in compatibility mode a register is written as a word */
 	wire [31:0]	greg_wbval = cm_inst ? { 16'b0, greg_wbdata[15:0] } :
 			    greg_wbdata;
+	/*
+	 * One write port: S_WREG, or ENDINST writing a register operand back
+	 * itself (ewb_we, below), without an S_WREG and a second ENDINST.
+	 */
+	wire		ewb_we;
+	wire [3:0]	ewb_num;
+	wire [31:0]	ewb_val;
+	wire		rf_we = state == `S_WREG || ewb_we;
+	wire [3:0]	rf_num = state == `S_WREG ? greg_wregnum : ewb_num;
+	wire [31:0]	rf_val = state == `S_WREG ? greg_wbval : ewb_val;
 	always @(posedge clk)
-		if (state == `S_WREG)
-			general_reg[greg_wregnum] <= greg_wbval;
+		if (rf_we)
+			general_reg[rf_num] <= rf_val;
 		else if (state == `XFAULT && xrestore)
 			for (gi = 0; gi < 15; gi = gi + 1)
 				general_reg[gi] <= gshadow[gi];
@@ -1628,6 +1638,36 @@ initial debug = 0;
 		end
 	endtask
 	wire		cm_odd = cm_inst && cpu_size == `O_WORD && cpu_addr[0];
+
+	/*
+	 * ENDINST writes a register operand back in its own clock (ewb_we):
+	 * the first (writeback) or, that one done, the second (writeback2),
+	 * as S_WREG would have, byte and word into the register's low bits
+	 * (cur_reg_val, as before), 16 bits in compatibility mode. If nothing
+	 * is left to do (no second write back, no trap, no interrupt), the
+	 * instruction ends in that clock as well.
+	 */
+	wire		ewb_ok = state == `ENDINST && !(resopflt | mcheck) &&
+			    !anyfault;
+	wire		ewb_0 = ewb_ok && writeback && argp_isreg[0];
+	wire		ewb_1 = ewb_ok && !writeback && writeback2 &&
+			    argp_isreg[1];
+	assign		ewb_we = ewb_0 || ewb_1;
+	assign		ewb_num = ewb_0 ? argp_regnum[0] : argp_regnum[1];
+	wire [1:0]	ewb_size = ewb_0 ? argp_size[0] : argp_size[1];
+	wire [31:0]	ewb_src = ewb_0 ? argd[0] : argd[1];
+	reg [31:0]	ewb_m;
+	always @*
+		case (ewb_size)
+		`O_BYTE: ewb_m = { cur_reg_val[31:8], ewb_src[7:0] };
+		`O_WORD: ewb_m = { cur_reg_val[31:16], ewb_src[15:0] };
+		default: ewb_m = ewb_src;
+		endcase
+	assign		ewb_val = cm_inst ? { 16'b0, ewb_m[15:0] } : ewb_m;
+	/* after the first: the second, or a trap or an interrupt to take */
+	wire		ewb_more0 = writeback2 || argp_size[0] == `O_QUAD ||
+			    trapreq || intrq;
+	wire		ewb_more1 = trapreq || intrq;
 
 	/* the operands of the step in ucstep_data (PREEXEC, or EXEC back to
 	   back) */
@@ -2435,22 +2475,18 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 				state <= `S_HALT;
 			end else if (writeback) begin
 				if (argp_isreg[0]) begin
-if (debug) $fdisplay(32'h80000002, "WB0: argd0 %x size %d curreg %x curval %x\r", argd[0], argp_size[0], cur_reg_num_save, cur_reg_val);
-					case (argp_size[0])
-					`O_BYTE: greg_wbdata <= 
-					    { cur_reg_val[31:8], argd[0][7:0] };
-					`O_WORD: greg_wbdata <= 
-					    { cur_reg_val[31:16],argd[0][15:0]};
-					default: greg_wbdata <= argd[0];
-					endcase
-					greg_wregnum <= argp_regnum[0];
-					cur_reg_num_save <= argp_regnum[0];
-	//				if (writeback2)
-						wregstate <= `WREG_xENDINST;
-	//				else
-	//					wregstate <= `WREG_FETCH;
+					/* the register is written in this clock
+					   (ewb_we); PC as S_WREG writes it */
+					if (argp_regnum[0] == `REG_PC) begin
+						curpc <= ewb_val;
+						if (cur_inst == 8'h02) begin
+							ivalid <= 0;
+							pf_flush = 1'b1;
+						end
+					end
 					cur_reg_num_save <= argp_regnum[1];
-					state <= `S_WREG;
+					if (ewb_more0)
+						state <= `ENDINST;
 				end else begin
 					cpu_addr <= argp[0];
 					cpu_wdata <= argd[0];
@@ -2461,23 +2497,23 @@ if (debug) $fdisplay(32'h80000002, "WB0: argd0 %x size %d curreg %x curval %x\r"
 				writeback <= 0;
 				if (argp_size[0] == `O_QUAD)
 					writeback2 <= 1; // XXX hack
-				cm_inst <= cm_inst;
+				/* (the instruction ends here if nothing is left) */
+				cm_inst <= (argp_isreg[0] && !ewb_more0) ? 1'b0 :
+				    cm_inst;
 			end else if (writeback2) begin
 				if (argp_isreg[1]) begin
-					case (argp_size[1])
-					`O_BYTE: greg_wbdata <= 
-					    { cur_reg_val[31:8], argd[1][7:0] };
-					`O_WORD: greg_wbdata <= 
-					    { cur_reg_val[31:16],argd[1][15:0]};
-					default: greg_wbdata <= argd[1];
-					endcase
-					greg_wregnum <= argp_regnum[1];
+					/* the register in this clock (ewb_we) */
+					if (argp_regnum[1] == `REG_PC) begin
+						curpc <= ewb_val;
+						if (cur_inst == 8'h02) begin
+							ivalid <= 0;
+							pf_flush = 1'b1;
+						end
+					end
 					cur_reg_num_save <= argp_regnum[1];
-	//				wregstate <= `WREG_FETCH;
-					wregstate <= `WREG_xENDINST;
-					state <= `S_WREG;
+					if (ewb_more1)
+						state <= `ENDINST;
 				end else begin
-if (debug) $fdisplay(32'h80000002, "WB1: argd1 %x size %d addr %x\r", argd[1], argp_size[1], argp[1]);
 					cpu_addr <= argp[1];
 					cpu_wdata <= argd[1];
 					cpu_size <= argp_size[1];
@@ -2485,7 +2521,8 @@ if (debug) $fdisplay(32'h80000002, "WB1: argd1 %x size %d addr %x\r", argd[1], a
 					wmemstate <= `WMEM_xENDINST;
 				end
 				writeback2 <= 0;
-				cm_inst <= cm_inst;
+				cm_inst <= (argp_isreg[1] && !ewb_more1) ? 1'b0 :
+				    cm_inst;
 			end else if (trapreq) begin
 				/*
 				 * Arithmetic trap (SCB 34): the results are stored,
