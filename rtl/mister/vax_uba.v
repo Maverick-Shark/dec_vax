@@ -364,6 +364,7 @@ module vax_uba #(
 
 	// work handed on: a register for the microsequencer, a Unibus transfer
 	reg         sb_pend, sb_wr;
+	reg         brv_wait;       // a BRRVR read gave way to DMA: no new NPR grant
 	reg  [10:0] sb_la;
 	reg  [31:0] sb_wd;
 	reg         lr_pend;                     // CNFGR or DCR read
@@ -530,6 +531,7 @@ module vax_uba #(
 			uip <= 1'b0; rip <= 1'b0; aip <= 1'b0; riff <= 1'b0;
 			taken <= 1'b0; rd_live <= 1'b0;
 			sb_pend <= 1'b0; lr_pend <= 1'b0; ue_pend <= 1'b0;
+			brv_wait <= 1'b0;
 			ps <= 2'd0; u_acl <= 1'b0; u_dcl <= 1'b0; u_ini <= 1'b0;
 			bown <= B_FREE; m_msyn <= 1'b0; ms <= M_IDLE; m_rdy <= 1'b0;
 			s_ssyn <= 1'b0; s_pb <= 1'b0; s_eng <= 1'b0; dma_att <= 1'b0;
@@ -565,6 +567,7 @@ module vax_uba #(
 			uip <= 1'b0; rip <= 1'b0; aip <= 1'b0;
 			riff <= 1'b0;
 			sb_pend <= 1'b0; lr_pend <= 1'b0;
+			brv_wait <= 1'b0;
 			ue_pend <= 1'b0;
 			ms <= M_IDLE; m_msyn <= 1'b0; m_rdy <= 1'b0;
 			if (bown != B_DEV) bown <= B_FREE;
@@ -737,8 +740,11 @@ module vax_uba #(
 			end
 
 			/* ---------------------- devices that want the bus (NPR) */
+			// not while an interrupt vector fetch waits: a device doing
+			// DMA back to back would hold it off past the SBI timeout
+			// (4.3BSD on a DEUNA: a machine check on BRRVR 5; t92)
 			if (bown == B_FREE && dv_npr && bus_ok && ms != M_ARB &&
-			    us != U_BRV1) begin
+			    us != U_BRV1 && !brv_wait) begin
 				bown   <= B_DEV;
 				dv_npg <= 1'b1;
 			end else if (bown == B_DEV && !dv_npr && !dv_msyn) begin
@@ -941,6 +947,7 @@ module vax_uba #(
 
 			U_ANS: begin                 // read data to the SBI
 				aip <= 1'b0;
+				brv_wait <= 1'b0;
 				rip <= 1'b0;
 				if (rd_live) begin
 					nx_ack  <= 1'b1;
@@ -972,8 +979,12 @@ module vax_uba #(
 					// first (only U_IDLE serves it), then the vector
 					// read again. Waiting here for the bus while the
 					// master waited for slave sync hung both (Akio
-					// Itoh's fix, found with his DEUNA; t83).
-					sb_pend <= 1'b1;
+					// Itoh's fix, found with his DEUNA; t83). No new
+					// DMA gets the bus until the vector has been
+					// read: back-to-back bursts would hold it off
+					// past the SBI timeout (t92).
+					sb_pend  <= 1'b1;
+					brv_wait <= 1'b1;
 					us <= U_IDLE;
 				end else if (bown == B_FREE && ms != M_ARB) begin
 					bown <= B_INT;

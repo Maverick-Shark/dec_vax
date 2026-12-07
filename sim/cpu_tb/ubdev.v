@@ -9,7 +9,9 @@
 //    777400 CSR  <15> GO (written 1: start the DMA, reads 0), <14> NXM
 //                (no slave sync in 10 us: the DMA stopped), <13:12> the
 //                function: 00 DATI, 01 DATIP then DATO of the word plus 1,
-//                10 DATO, 11 DATOB; <7:6> interrupt level, BR4 + <7:6>;
+//                10 DATO, 11 DATOB; <8> bursts of 16 cycles: after each
+//                the bus back and a new NPR at once, as a DEUNA does;
+//                <7:6> interrupt level, BR4 + <7:6>;
 //                <5> interrupt request (written 1: BR until the grant;
 //                written 0: taken back, a passive release); <4> interrupt
 //                at the end of the DMA; <0> DONE (the DMA over)
@@ -21,7 +23,8 @@
 //                word (byte) written, each next one plus 1
 //    777414 LAST the last word read
 //
-//  The DMA holds the bus (NPR) for its whole burst; each cycle puts its
+//  The DMA holds the bus (NPR) for its whole burst (with CSR<8>, for 16
+//  cycles at a time); each cycle puts its
 //  address, control and data out at least 150 ns before MSYN, as the
 //  Unibus wants. INIT clears everything.
 //
@@ -74,7 +77,7 @@ module ubdev (
 
 	function [15:0] rreg(input [2:0] r);
 		case (r)
-		3'd0: rreg = {1'b0, csr[14:6], ireq, csr[4:0]};
+		3'd0: rreg = {1'b0, csr[14:12], 3'd0, csr[8:6], ireq, csr[4:0]};
 		3'd1: rreg = vec;
 		3'd2: rreg = ba;
 		3'd3: rreg = {14'd0, bae};
@@ -86,8 +89,9 @@ module ubdev (
 
 	// master: the DMA
 	localparam [2:0] M_IDLE = 3'd0, M_NPR = 3'd1, M_SET = 3'd2, M_SYN = 3'd3,
-	                 M_REL = 3'd4, M_END = 3'd5;
+	                 M_REL = 3'd4, M_END = 3'd5, M_AGN = 3'd6;
 	reg   [2:0] ms;
+	reg   [3:0] m_n;                 // cycles in this burst (CSR<8>)
 	reg   [9:0] mt;
 	reg         m_wr2;               // DATIP done: the DATO of the word + 1
 
@@ -123,6 +127,7 @@ module ubdev (
 							end
 							if (!ub_c[0] || ub_a[0]) begin
 								csr[14:12] <= ub_d[14:12];
+								csr[8]     <= ub_d[8];
 								if (ub_d[15] && ms == M_IDLE) begin
 									csr[0]  <= 1'b0;
 									csr[14] <= 1'b0;
@@ -166,6 +171,7 @@ module ubdev (
 				dv_npr <= 1'b1;
 				if (dv_npr && dv_npg) begin
 					mt <= 10'd0;
+					m_n <= 4'd0;
 					ms <= (wc == 16'd0) ? M_END : M_SET;
 				end
 			end
@@ -209,9 +215,17 @@ module ubdev (
 						dat <= dat + 16'd1;
 					{bae, ba} <= {bae, ba} + ((csr[13:12] == 2'b11) ? 18'd1 : 18'd2);
 					wc <= wc - 16'd1;
-					ms <= (wc == 16'd1) ? M_END : M_SET;
+					m_n <= m_n + 4'd1;
+					if (wc == 16'd1)
+						ms <= M_END;
+					else if (csr[8] && m_n == 4'd15) begin
+						dv_npr <= 1'b0;          // the bus back, ask again
+						ms <= M_AGN;
+					end else
+						ms <= M_SET;
 				end
 			end
+			M_AGN: if (!dv_npg) ms <= M_NPR;
 			M_END: begin
 				dv_npr  <= 1'b0;
 				csr[0]  <= 1'b1;
