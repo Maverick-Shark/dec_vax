@@ -1375,6 +1375,7 @@ whatever is there (zeros are `HALT`, so you just get `00000006` back).
 | `hello.bin`, `bench.bin`, `mmutest.bin` | `0x00001000` | Load address | *Load Program* |
 | `evkaa.exe` | `0x00000000` | `0x00000200` | *Load Program*, Enter at `Hit any key` |
 | `evkae_ds.bin` | `0x00000000` | `0x00000200` | *Load Program*, then `START` at `DS>` |
+| `edsaa_ds.bin` | `0x00000000` | `0x00000200` | *Load Program*; `DS>` some 5 s later |
 
 With *Autostart* = Yes the core types `FR<start>`, Enter and `G` for you right
 after the load. With *Autostart* = No, do it by hand at the `>` prompt: `FR`,
@@ -1766,6 +1767,40 @@ What the tests give in the full-system simulation:
 operand fault on its `REI` into it, and the runs were `START/TEST:1:2` and
 `START/TEST:4`.) To run the same in the simulation: `make -C sim fast`,
 then `tests/evkae/run_sim.sh 1:11`.
+
+**The supervisor as the 8600's console starts it.** The console starts the
+supervisor from its RL02 with the command file `EDSAA.COM`: `INIT`,
+`DEP CSWP 8`, `CLEAR MEMORY`, `LOAD/START:0FE00 EDSAA` (the image header
+block at FE00, the image from 10000 on), `DEP CSWP B`, `UNJAM`,
+`START 10000`. `tests/evkae/mkedsaa.py` turns an `EDSAA.EXE` into
+`software/edsaa_ds.bin`, which does the same on the core: memory from 0 to
+the end of the supervisor loaded at FE00, with `tests/evkae/edsaastart.s`
+at 200 doing the rest of `EDSAA.COM` (CSWP, `CLEAR MEMORY` above the image
+over the megabytes the PAMM maps to memory arrays, a write to SBIA 0's
+UNJAM register, the general registers 0) and jumping to 10000. Nothing has
+run elsewhere: the supervisor starts on the core from its first
+instruction.
+
+```
+python3 tests/evkae/mkedsaa.py path/to/EDSAA.EXE   # -> software/edsaa_ds.bin
+```
+
+Load it as the images above (*Load Address* `0x00000000`, *Start Address*
+`0x00000200`). `DS>` comes some 5 seconds after the `G`: 3.5 s of
+`CLEAR MEMORY`, then the supervisor's start and the second it gives the
+terminal to answer `ESC Z`. With ZZ-EDSAA-10.11-385 (March 1988, newer than
+the 10.10 of `VAX_MINIMUM_DIAGS.dsk`) the full-system simulation prints
+what the reference simulator prints: the banner, `SHOW DEVICE`,
+`SHOW MEMORY`, and, with `VAX_MINIMUM_DIAGS.dsk` on *RP07 Unit 0* and the
+`ATTACH`, `SET LOAD DRA0:[SYSMAINT]` and `SELECT` commands above,
+`DIRECTORY`, `LOAD EVKAE` and `START/TEST:1:2` with 0 errors. Without
+`SET LOAD` the supervisor loads from `CSA0`, the console's RL02, through
+STXCS and STXDB, which the core does not have yet: `DIRECTORY` and `LOAD`
+then end in `?? Reserved operand Fault/abort through SCB vector: 18(X)` and
+`DS>` again (the reference simulator, with no pack in that RL02, says
+`%SYSTEM-F-CTRLERR, fatal controller error`). Like the other images,
+`edsaa_ds.bin` is DEC software in another form and stays out of the
+repository.
 
 ## Running EVKAB
 

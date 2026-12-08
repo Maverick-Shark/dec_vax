@@ -49,11 +49,19 @@ __pycache__/
 !rtl/uc-*.hex
 
 # DEC documents and diagnostics: not ours to publish (disk images, the
-# folders tools/vaxdisk.py extracts them into, the supervisor images)
+# folders tools/vaxdisk.py extracts them into, the supervisor images,
+# DEC's .EXE files with their notes and console command files, tapes)
 docs/*.pdf
 software/evkaa.exe
 software/vmb.exe
 software/*.dsk
 software/*/
 software/*_ds.bin
+software/*.EXE
+software/*.DOC
+software/*.COM
+tests/evkae/*.EXE
+tests/evkae/*.DOC
+tests/evkae/*.COM
+tests/evkae/*.tap
 evkae_sim.*
