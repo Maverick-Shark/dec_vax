@@ -1772,9 +1772,9 @@ then `tests/evkae/run_sim.sh 1:11`.
 supervisor from its RL02 with the command file `EDSAA.COM`: `INIT`,
 `DEP CSWP 8`, `CLEAR MEMORY`, `LOAD/START:0FE00 EDSAA` (the image header
 block at FE00, the image from 10000 on), `DEP CSWP B`, `UNJAM`,
-`START 10000`. `tests/evkae/mkedsaa.py` turns an `EDSAA.EXE` into
+`START 10000`. `tests/edsaa/mkedsaa.py` turns an `EDSAA.EXE` into
 `software/edsaa_ds.bin`, which does the same on the core: memory from 0 to
-the end of the supervisor loaded at FE00, with `tests/evkae/edsaastart.s`
+the end of the supervisor loaded at FE00, with `tests/edsaa/edsaastart.s`
 at 200 doing the rest of `EDSAA.COM` (CSWP, `CLEAR MEMORY` above the image
 over the megabytes the PAMM maps to memory arrays, a write to SBIA 0's
 UNJAM register, the general registers 0) and jumping to 10000. Nothing has
@@ -1782,7 +1782,7 @@ run elsewhere: the supervisor starts on the core from its first
 instruction.
 
 ```
-python3 tests/evkae/mkedsaa.py path/to/EDSAA.EXE   # -> software/edsaa_ds.bin
+python3 tests/edsaa/mkedsaa.py path/to/EDSAA.EXE   # -> software/edsaa_ds.bin
 ```
 
 Load it as the images above (*Load Address* `0x00000000`, *Start Address*

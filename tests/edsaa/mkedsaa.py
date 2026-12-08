@@ -4,9 +4,9 @@ Supervisor, EDSAA.EXE, as a memory image the core loads at 0 and starts at
 200 (the OSD settings of the other diagnostics), started the way the 8600's
 console starts it.
 
-    python3 tests/evkae/mkedsaa.py [EDSAA.EXE] [-o out.bin] [-k]
+    python3 tests/edsaa/mkedsaa.py [EDSAA.EXE] [-o out.bin] [-k]
 
-    EDSAA.EXE   the supervisor (default tests/evkae/EDSAA.EXE)
+    EDSAA.EXE   the supervisor (default tests/edsaa/EDSAA.EXE)
     -o          the output (default software/edsaa_ds.bin)
     -k          keep the work directory
 
