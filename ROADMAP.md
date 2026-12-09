@@ -494,7 +494,10 @@ and passes `mmutest.bin`'s 74 tests there.
   modes, tab stops, the cursor key and keypad application modes, and the
   VT102's insert and delete line (`sim/term_test.py`).
 - The DW780 serving a DMA burst while a BRRVR read waits for the bus -
-  done (Akio Itoh's fix, found with his DEUNA; `t83`). The logical
+  done (Akio Itoh's fix, found with his DEUNA; `t83`), and granting no
+  new NPR until the vector has been read, as the DW780 takes the grant
+  itself (his second fix: 4.3BSD's machine check on BRRVR 5 under bulk
+  telnet output; `t95`). The logical
   console's memory array configuration (function 13) - done (`t84`).
 - The 8600's own diagnostics, from DEC's field service tapes
   (`tools/ansitap.py`, `tests/edsaa/mkdiagdisk.py`; README, *Running the

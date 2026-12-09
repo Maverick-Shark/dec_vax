@@ -2116,11 +2116,13 @@ console's `?Console Reboot Initiated` between the test's dots and its
 a machine check puts back (`t93`), and PAMACC writing the PAMM entry it
 names (`t94`).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
-and `t49`, those that need generated disks, `t52`-`t54`, `t59` and `t83`,
-which need the test bench's Unibus device - `t83` is a vector read while
-a device is master for a DMA burst, which hung the DW780 until Akio Itoh's
-DEUNA found it -, and `t88`, the DZ11's line 0 through the bench's null
-modem, are only run in simulation.)
+and `t49`, those that need generated disks, `t52`-`t54`, `t59`, `t83` and
+`t95`, which need the test bench's Unibus device - `t83` is a vector read
+while a device is master for a DMA burst, which hung the DW780 until Akio
+Itoh's DEUNA found it, `t95` one while the device does burst after burst,
+which held the read off past the SBI timeout until his second fix -, and
+`t88`, the DZ11's line 0 through the bench's null modem, are only run in
+simulation.)
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (the settings for `hello.bin`).

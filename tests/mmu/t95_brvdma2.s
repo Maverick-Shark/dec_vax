@@ -1,4 +1,4 @@
-; t92_brvdma2 - a BRRVR read while a Unibus device does DMA in bursts that
+; t95_brvdma2 - a BRRVR read while a Unibus device does DMA in bursts that
 ; follow each other at once, as a DEUNA does (16 cycles, the bus back, a
 ; new NPR). t83 has one burst; here the burst ends and the device asks
 ; again straight away. Found with Akio Itoh's DEUNA on his Arty S7 port:

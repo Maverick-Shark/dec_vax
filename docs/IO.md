@@ -573,7 +573,10 @@ NPR is granted until the vector has been read: a device that gives the bus
 back and asks again at once, as the DEUNA does every 16 cycles, would
 otherwise get it each time and hold the read off past the SBI's 102.4 us
 (4.3BSD panicked with a machine check on BRRVR 5 under bulk network
-output; `tests/mmu/t92_brvdma2.s`). A single burst longer than 102.4 us
+output; Akio Itoh's second fix, `tests/mmu/t95_brvdma2.s`). It is what
+the DW780 does: in the interrupt dialogue the UBA asserts NPR itself, "so
+that no other device can start a transfer before the UBA can issue BG",
+and stops the next grant from going further (TD 2.11.1, 3.5.4.2). A single burst longer than 102.4 us
 still ends the read in an SBI timeout, as it would on the SBI.
 
 ### Initialization (TD 2.8, 2.9.1, 2.9.2)
@@ -907,11 +910,13 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a select timeout during INIT, UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 36 longwords |
 | `tests/mmu/t59_ubdev.s` | the device side, with the bench's Unibus test device (`sim/cpu_tb/ubdev.v`): its registers by words and bytes; Unibus interrupts (IFS clear, IFS alone polled, DINTR, IFS and BRIE at SCB 14C, a passive release, BR4 with the adapter's request in one interrupt at SCB 10C, BR6 and BR7 at SCB 18C and 1CC); the device as DMA master (DATO, DATI, DATOB and DATIP-DATO through the direct data path; a buffered path written, purged, read with the prefetch; DATIP through a buffer, an invalid map register, the I/O page: no slave sync; a long burst that makes the adapter's read a select timeout; the interrupt at the end of the DMA); INIT clearing the device. 90 longwords |
 | `tests/mmu/t83_brvdma.s` | a BRRVR read (BR5, polled) while the bench's device is master for a DATI burst of 32 words: the vector after the burst, the burst complete (no NXM, the sum of the words, WC 0), no error. Failed (NXM after 8 words) before the fix. 7 longwords |
-| `tests/mmu/t92_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
 | `tests/mmu/t85_dz_regs.s` | the DZ11's registers after a master clear, TCR by words and bytes; CLR reading 1 for its 15 us and clearing the CSR and the line enables but not DTR; 4.3BSD's probe (one transmitter interrupt, vector 304, none more while TRDY stays set; TIE off and on, a second); the scanner going round lines 0, 3, 5, each UART taking a second character, then none ready until the first is out. 24 longwords |
 | `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
 | `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
 | `tests/mmu/t88_dz_line0.s` | line 0 through the bench's null modem: the carrier following DTR, characters out and in at 9600 baud (8 bits, and 7 bits with parity), a break: one character 0 with a framing error. Simulation only. 7 longwords |
+| `tests/mmu/t93_evmqsav.s` | machine checks on non-existent memory by the E-box's references (a BSBB's, PUSHL's and JSB's push, an RSB's pop) and by the I-box's (a MOVL's `-(R6)` write, a TSTL's read): EVMQSAV (the failing address, or for the I-box's the last REI's pop), IVASAV, and what is put back (SP left decremented after a failing push, R6 restored). 20 longwords |
+| `tests/mmu/t94_pamacc.s` | a PAMACC write goes to the entry its own <29:20> names, wherever PAMLOC points; PAMLOC selects the entry PAMACC reads; the remapped megabyte reaches its array, and goes back to non-existent. 4 longwords |
+| `tests/mmu/t95_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by
@@ -922,7 +927,7 @@ DEC's documents give (`tests/mmu/gen/mk_t*.py`). t52 to t54 run with
 generated disks on the CPU bench (`;@ disk0=pattern`, see `sim/hpsdisk.h`)
 and are left out of the board suite, which cannot know what is mounted; t51
 compares DS without MOL and VV for the same reason. t59 needs the bench's
-Unibus test device and is left out of the board suite too, as are t83, t92
+Unibus test device and is left out of the board suite too, as are t83, t95
 and t88 (the bench's null modem on the DZ11's line 0). The DZ11's t85-t87
 need nothing outside the core: they run on the board.
 `tests/mmu/run.py` now dumps every longword a test checks, so a test cannot
@@ -995,4 +1000,4 @@ pass without being compared.
 | `rtl/vcache.v`, `rtl/mmu.v`, `rtl/mister/vax_cache.v` | byte masks: the aligner makes them, the MMU passes them on, the cache writes only those bytes |
 | `rtl/cpu.v` | machine check frame (`mc_frame`), EHSR, MERG, the double error halt, the SBIA interrupt level |
 | `rtl/ucode.def` | `intrq_hw`, `intrq_io` (vector register read), `mcheck` (frame) |
-| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88`, `t92` | the tests and their expected values |
+| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88`, `t93`-`t95` | the tests and their expected values |

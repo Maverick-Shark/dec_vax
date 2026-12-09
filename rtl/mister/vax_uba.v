@@ -742,7 +742,10 @@ module vax_uba #(
 			/* ---------------------- devices that want the bus (NPR) */
 			// not while an interrupt vector fetch waits: a device doing
 			// DMA back to back would hold it off past the SBI timeout
-			// (4.3BSD on a DEUNA: a machine check on BRRVR 5; t92)
+			// (4.3BSD on a DEUNA: a machine check on BRRVR 5; t95). The
+			// DW780 itself asserts NPR during the interrupt dialogue and
+			// takes the next grant, "so that no other device can start a
+			// transfer before the UBA can issue BG" (TD 2.11.1, 3.5.4.2)
 			if (bown == B_FREE && dv_npr && bus_ok && ms != M_ARB &&
 			    us != U_BRV1 && !brv_wait) begin
 				bown   <= B_DEV;
@@ -982,7 +985,7 @@ module vax_uba #(
 					// Itoh's fix, found with his DEUNA; t83). No new
 					// DMA gets the bus until the vector has been
 					// read: back-to-back bursts would hold it off
-					// past the SBI timeout (t92).
+					// past the SBI timeout (t95).
 					sb_pend  <= 1'b1;
 					brv_wait <= 1'b1;
 					us <= U_IDLE;
