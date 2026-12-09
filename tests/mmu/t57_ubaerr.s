@@ -90,7 +90,7 @@ clr1:	clrl	(r0)+
 
 ; ----------------------------- megabyte 30 is not memory: the MBox aborts
 	mtpr	#^x01E00000, #PAMLOC
-	mtpr	#^x1F, #PAMACC
+	mtpr	#^x01E0001F, #PAMACC
 	movl	#-1, r0
 	movw	@#UB+^x200, r0		; DDP read
 	movl	r0, (r11)+		; FFFF0000
@@ -105,7 +105,7 @@ clr1:	clrl	(r0)+
 	movl	@#FMER, (r11)+		; 00000002
 	movl	@#DPR+4, (r11)+		; 0: no BTE for a read
 	movl	#^x7FF, @#UASR
-	mtpr	#^x07, #PAMACC		; megabyte 30 is memory again
+	mtpr	#^x01E00007, #PAMACC	; megabyte 30 is memory again
 	movl	#^x7FFF, @#ERRSUM	; the SBIA's MBox errors
 
 ; ------------------------------------------- beyond the memory separator

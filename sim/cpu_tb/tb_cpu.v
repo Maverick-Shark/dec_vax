@@ -26,7 +26,8 @@
 
 module tb_cpu #(
 	parameter MEMLAT = 2,
-	parameter TSCALE = 16           // the disks' mechanical times / 16
+	parameter TSCALE = 16,          // the disks' mechanical times / 16
+	parameter [27:0] CRBT_CLKS = 28'd1200000 // a console reboot: 24 ms, not 2 s
 ) (
 	input         clk,
 	input         rst,
@@ -68,7 +69,9 @@ module tb_cpu #(
 	wire  [4:0] io_ipl, pamm_rd;
 	wire [31:0] io_mstat2, io_mear;
 
-	cpu cpu (
+	cpu #(
+		.CRBT_CLKS  (CRBT_CLKS)
+	) cpu (
 		.clk        (clk),
 		.rst        (rst),
 		.CPU_ADR_O  (cpu_addr),

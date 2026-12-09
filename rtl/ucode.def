@@ -779,6 +779,12 @@ sbwc:	and psl 1	arg3		# old C
 # management registers are checked (P0BR, P1BR in S0 and longword aligned,
 # SBR, PCBB, SCBB aligned, a length above 2^21 reserved) and stored masked;
 # mmu.v keeps its own copy of them by watching the IPR write.
+# Which of the VAX 8600's own registers (40-4F) can be written and which
+# read is the 8600's (VAX Hardware Handbook, Volume 1, 1986, table 10-5),
+# as DEC's CPU kernel exerciser, EDKAX, checks it in its test 1: a write to
+# DFI or ESPD is taken without effect, a read of NICR (write-only) is a
+# reserved operand. STXCS and STXDB, the console block storage, are not
+# here yet (reserved operands).
 mtpr:
 	and savpsw 1000	nzcond goto priv_flt	# kernel mode only
 	plus arg1 0	savnz			# NZ flags
@@ -827,7 +833,7 @@ mtpr_2:
 	minus arg2 42	zcond goto mtpr_ok	# 8600 CSWP
 	minus arg2 45	zcond goto mtpr_ok	# 8600 MDCTL
 	minus arg2 47	zcond goto mtpr_ok	# 8600 MERG
-	minus arg2 48	zcond goto mtpr_end	# 8600 CRBT: ignored
+	minus arg2 48	zcond goto mtpr_ok	# 8600 CRBT: the console reboots
 	minus arg2 4A	zcond goto mtpr_ok	# 8600 EHSR
 
 	minus arg2 38	zcond goto mtpr_mapen	# MAPEN
@@ -844,7 +850,7 @@ mtpr_2:
 	bis arg3 psl	psl goto mtpr_ok
 
 mtpr_12:
-	minus arg2 14	nzcond goto mtpr_resop	# SIRR
+	minus arg2 14	nzcond goto mtpr_8600	# SIRR
 	and 15 15	crn			# fetch SISR
 	and arg1 F	arg1			# only soft bits
 	shl 1 arg1	arg1			# make mask
@@ -852,6 +858,15 @@ mtpr_12:
 	bis civ arg1	crw wipr		# write back SISR
 	plus 0 0	eoi
 
+# the 8600's registers for diagnostics, after all the others so that
+# those take no more steps than before
+mtpr_8600:
+	minus arg2 43	zcond goto mtpr_ok	# 8600 MDECC
+	minus arg2 44	zcond goto mtpr_ok	# 8600 MENA
+	minus arg2 46	zcond goto mtpr_ok	# 8600 MCCTL
+	minus arg2 49	zcond goto mtpr_end	# 8600 DFI: no fault insertion
+	minus arg2 4E	zcond goto mtpr_ok	# 8600 ESPA
+	minus arg2 4F	zcond goto mtpr_end	# 8600 ESPD: read-only, ignored
 mtpr_resop:
 	plus 0 0	resopflt eoi
 
@@ -940,7 +955,7 @@ mfpr_1:
 	minus arg1 13	zcond goto mfpr_ok	# ASTLVL
 	minus arg1 15	zcond goto mfpr_ok	# SISR
 	minus arg1 18	zcond goto mfpr_ok	# ICCS
-	minus arg1 19	zcond goto mfpr_ok	# NICR
+	minus arg1 19	zcond goto mfpr_12	# NICR: write-only
 	minus arg1 1A	zcond goto mfpr_ok	# ICR
 	minus arg1 1B	zcond goto mfpr_ok	# TODR
 	minus arg1 20	zcond goto mfpr_ok	# RXCS
@@ -956,7 +971,7 @@ mfpr_1:
 	minus arg1 47	zcond goto mfpr_ok	# 8600 MERG
 	minus arg1 4A	zcond goto mfpr_ok	# 8600 EHSR
 
-	minus arg1 12	nzcond goto mfpr_12	# IPL
+	minus arg1 12	nzcond goto mfpr_8600	# IPL
 
 	shr psl 10	argd0
 	and argd0 1F	argd0 savnz eoi
@@ -967,6 +982,12 @@ mfpr_isp:
 	and E E		crn
 	plus crv 0	argd0 eoi savnz
 
+# the 8600's registers for diagnostics, after all the others (as MTPR's)
+mfpr_8600:
+	minus arg1 43	zcond goto mfpr_ok	# 8600 MDECC
+	minus arg1 44	zcond goto mfpr_ok	# 8600 MENA
+	minus arg1 46	zcond goto mfpr_ok	# 8600 MCCTL
+	minus arg1 4F	zcond goto mfpr_ok	# 8600 ESPD
 mfpr_12:
 	plus 0 0	resopflt eoi
 

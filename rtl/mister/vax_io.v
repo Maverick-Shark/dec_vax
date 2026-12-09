@@ -14,8 +14,13 @@
 //  The PAMM (VAX 8600/8650 System Fault Isolation Manual EK-8600S-MM-004,
 //  M-03) holds a five-bit code for every megabyte of the 1 GB physical
 //  address space, addressed by PA<29:20>: 00-07 array slot, 18-1B ABus
-//  adapter 0-3, 1F non-existent. Software reaches it with the IPRs PAMLOC
-//  (the megabyte, <29:20>) and PAMACC (its code, <4:0>). Processor
+//  adapter 0-3, 1F non-existent. Software reaches it with the IPRs PAMACC
+//  and PAMLOC: a write to PAMACC puts its code (<4:0>) into the entry of
+//  the megabyte its own <29:20> names; a read of PAMACC gives the code of
+//  the megabyte PAMLOC<29:20> selects (VAX Hardware Handbook, volume 1,
+//  figures 10-58 and 10-59: "contains both the address of the location to
+//  be loaded and the data to be stored"; DEC's EDKAX, test 7, writes it
+//  so). Processor
 //  initialization loads it as the console does when it sizes the system:
 //  32 MB as eight 4 MB arrays in slots 0-7, SBIA 0 at 2000 0000 - 21FF FFFF,
 //  everything else 1F. A memory reference goes to its slot's array at the
@@ -199,7 +204,7 @@ module vax_io #(
 
 	always @* begin
 		pw   = 1'b0;
-		pw_a = pamloc;
+		pw_a = id[29:20];	// MTPR PAMACC: the entry it names
 		pw_d = id[4:0];
 		if (walking) begin
 			pw   = 1'b1;

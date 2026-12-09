@@ -70,10 +70,16 @@
 `define	IPR_PAMACC	7'h40
 `define	IPR_PAMLOC	7'h41
 `define	IPR_CSWP	7'h42
+`define	IPR_MDECC	7'h43
+`define	IPR_MENA	7'h44
 `define	IPR_MDCTL	7'h45
+`define	IPR_MCCTL	7'h46
 `define	IPR_MERG	7'h47
 `define	IPR_CRBT	7'h48
+`define	IPR_DFI		7'h49
 `define	IPR_EHSR	7'h4a
+`define	IPR_ESPA	7'h4e
+`define	IPR_ESPD	7'h4f
 
 /*
  * Internal registers, not reachable with MTPR/MFPR (microcode only). A

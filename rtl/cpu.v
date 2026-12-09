@@ -131,7 +131,11 @@
 `define	HALT_BUG	8'h0f	/* the CPU reached a state it should not */
 /* microcode halts (IPR_HALT): 7, 8 SCB vector<1:0> = 3, 2; A, B CHMx */
 
-module cpu(
+module cpu #(
+	/* how long the console takes to reboot when CRBT is written, in
+	   clocks (cons86.v): 2 s at 50 MHz */
+	parameter [27:0] CRBT_CLKS = 28'd100000000
+) (
 	input clk,
 	input rst,
 
@@ -344,16 +348,37 @@ module cpu(
 	 * (mc_tog): <23:16> micro-trap vector 8, <6> EHM entered clear, <5>
 	 * VMS entered set; VMS clears <5> before its REI. ACCS reads as zero:
 	 * no floating point accelerator.
+	 *
+	 * And, after the VAX Hardware Handbook, Volume 1 (1986), chapter 10
+	 * (figures 10-61, 10-62, 10-64, 10-75): MDECC (M-box data ECC) keeps
+	 * its check bit inversion bits <7:1> and reads <18:17> as ones, the
+	 * error flags and the syndrome as zeros (this memory has no ECC to
+	 * report on); MENA (M-box error enable) keeps the enables it defines,
+	 * <23:19,11:8,7:3,0>, all set at power-up and initialization as the
+	 * console leaves them after a bootstrap ("normally initialized by the
+	 * console subsystem during the bootstrap sequence"); MCCTL (M-box MCC
+	 * control) keeps <13:8> and <1:0>; ESPA (E-box scratch pad address,
+	 * write-only) selects what ESPD reads: the machine check frame that
+	 * the error handling microcode builds in scratch pad 17-2D (EK-8600S-
+	 * MM-004 appendix K gives each field's location; see mc_frame).
 	 */
 	reg [3:0]	cswp;
 	reg [14:0]	mdctl;
 	reg [9:0]	merg;
 	reg [31:0]	ehsr;
+	reg [7:1]	mdecc;
+	reg [23:0]	mena;
+	reg [13:0]	mcctl;
+	reg [7:0]	espa;
 	reg		mc_tog, mc_tog_q;
 	initial cswp = 4'd0;
 	initial mdctl = 15'd0;
 	initial merg = 10'd0;
 	initial ehsr = 32'd0;
+	initial mdecc = 7'd0;
+	initial mena = 24'hF80FF9;
+	initial mcctl = 14'd0;
+	initial espa = 8'd0;
 	initial mc_tog = 1'b0;
 	initial mc_tog_q = 1'b0;
 	always @(posedge clk) begin
@@ -361,17 +386,25 @@ module cpu(
 		if (rst) begin
 			merg <= 10'd0;
 			ehsr <= 32'd0;
+			mena <= 24'hF80FF9;
 		end else if (mc_tog != mc_tog_q)
 			ehsr <= (ehsr & ~32'h00FF0040) | 32'h00080020;
 		else if (ipr_write || state == `WRITEIPR)
 			case (ipr_regaddr)
 			`IPR_CSWP:	cswp <= ipr_regwdata[3:0];
+			`IPR_MDECC:	mdecc <= ipr_regwdata[7:1];
+			`IPR_MENA:	mena <= ipr_regwdata[23:0] & 24'hF80FF9;
 			`IPR_MDCTL:	mdctl <= ipr_regwdata[14:0] & 15'h6F0F;
+			`IPR_MCCTL:	mcctl <= ipr_regwdata[13:0] & 14'h3F03;
 			`IPR_MERG:	merg <= { ipr_regwdata[12:9], ipr_regwdata[5:0] };
 			`IPR_EHSR:	ehsr <= ipr_regwdata;
+			`IPR_ESPA:	espa <= ipr_regwdata[7:0];
 			default:	;
 			endcase
 	end
+	/* MDECC as it reads, in the register and in the machine check frame */
+	wire [31:0]	mdecc_rd = { 13'b0, 2'b11, 9'b0, mdecc, 1'b0 };
+	wire [31:0]	esp_dat;	/* ESPD, see mc_frame */
 
 	/*
 	 * The registers that processor initialization sets (SRM, System
@@ -426,8 +459,12 @@ module cpu(
 		`IPR_PAMACC: ipr_val = { 2'b0, pamloc, 15'b0, PAMM_I };
 		`IPR_PAMLOC: ipr_val = { 2'b0, pamloc, 20'b0 };
 		`IPR_CSWP: ipr_val = { 28'b0, cswp };
+		`IPR_MDECC: ipr_val = mdecc_rd;
+		`IPR_MENA: ipr_val = { 8'b0, mena };
 		`IPR_MDCTL: ipr_val = { 17'b0, mdctl };
+		`IPR_MCCTL: ipr_val = { 18'b0, mcctl };
 		`IPR_EHSR: ipr_val = ehsr;
+		`IPR_ESPD: ipr_val = esp_dat;
 		`IPR_MERG: ipr_val = { 19'b0, merg[9:6], ipr_mapen, 2'b0, merg[5:0] };
 		`IPR_ACCS: ipr_val = 32'b0;
 		`IPR_ASTLVL: ipr_val = { 29'b0, ipr_astlvl };
@@ -494,8 +531,8 @@ module cpu(
 	/*
 	 * The physical address memory map itself (one 5-bit code per
 	 * megabyte) is in the MBox, vax_io.v, which watches the IPR writes:
-	 * MTPR PAMACC writes the code for the megabyte PAMLOC<29:20> selects,
-	 * MFPR PAMACC reads it back (PAMM_I).
+	 * MTPR PAMACC writes its code <4:0> into the entry its own <29:20>
+	 * names, MFPR PAMACC reads the entry PAMLOC<29:20> selects (PAMM_I).
 	 */
 	always @(posedge clk)
 		if (rst)
@@ -514,6 +551,9 @@ module cpu(
 	reg		argp_isreg[1:0];
 	reg [3:0]	argp_regnum[1:0];
 	reg [1:0]	argp_size[1:0];
+	/* the destination is the E-box's: an implied operand (a_emul) or
+	   one the microcode computed, not a specifier (see ebox_va) */
+	reg		argp_ebox[1:0];
 /* verilator lint_on UNDRIVEN */
 /* verilator lint_on UNUSED */
 
@@ -793,9 +833,39 @@ initial fpd_active = 1'b0;
 	 * find the machine hung).
 	 */
 	reg		mc_hang, mc_we, mc_ifetch;
-	reg [31:0]	mc_va, mc_viba, mc_pc, mc_ehmsts;
+	reg [31:0]	mc_va, mc_viba, mc_pc, mc_ehmsts, mc_vmq;
 	reg [4:0]	mc_idx;		/* IPR_MCFRAME: longword selected */
 	initial mc_hang = 1'b0;
+
+	/*
+	 * EVMQSAV, the E-box's virtual address / multiplier quotient register:
+	 * "During EBox port requests this register contains the virtual
+	 * address that was acknowledged by the MBox (PA ACK)" (EK-8600S-MM-
+	 * 004 appendix K). The E-box's own references are the microcode's:
+	 * the implied operands (a BSBB's or a PUSHL's push, an RSB's pop),
+	 * exception frames, REI, CALLS and the string instructions; the
+	 * specifiers' reads and their results' writes are the I-box's (its
+	 * port). r-vax decodes the implied operands as specifiers that the
+	 * microcode supplies (a_emul), so they are told apart here. DEC's
+	 * EDKAX (test 2) finds no part of the address of a MOVL, TSTL or a
+	 * MOVL result that ran into non-existent memory or a bad I/O address
+	 * in the frame - only an address of its own stack, below 1 MB - and
+	 * the address of a BSBB's push that did, FFFFFFF8 with SP at
+	 * FFFFFFFC.
+	 */
+	reg [31:0]	ebox_va;
+	reg		wb_ebox, rd_ebox;	/* see argp_ebox */
+	initial ebox_va = 32'd0;
+	wire		ebox_ref =
+	    ((state == `S_READMEM || state == `S_READMEM2) &&
+	     (rmemstate == `RMEM_PREEXEC ||
+	      (rmemstate == `RMEM_ARG_READ && rd_ebox))) ||
+	    ((state == `S_WRITEMEM || state == `S_WRITEMEM2) &&
+	     (wmemstate == `WMEM_PREEXEC || wmemstate == `WMEM_MCODE ||
+	      (wmemstate == `WMEM_xENDINST && wb_ebox)));
+	always @(posedge clk)
+		if (CPU_STB_O && ebox_ref)
+			ebox_va <= cpu_addr;
 
 	always @(posedge clk) begin
 		if (rst || CPU_STB_O == 0) begin
@@ -813,6 +883,7 @@ initial fpd_active = 1'b0;
 			   instruction word or an index word) */
 			mc_ifetch <= (state == `S_FILLUP) || cm_ifetch;
 			mc_va <= cpu_addr;
+			mc_vmq <= ebox_va;
 			mc_viba <= (state == `S_FILLUP || cm_ifetch) ? cpu_addr :
 			    { itag, 2'b00 };
 			mc_pc <= oldpc;
@@ -858,8 +929,22 @@ initial fpd_active = 1'b0;
 	 * whatever its microcode wrote before the fault (the 8600 keeps a
 	 * register log in its I-box for the same purpose). Instructions that
 	 * save their progress with PSL<FPD> set are not restored.
+	 *
+	 * A machine check puts back less (xmc_rlog): the 8600's error
+	 * handling microcode "rolls back the RLog and PCs" (Fault Isolation
+	 * Manual, EK-8600S-MM-004, 1-5), the I-box's register log, which
+	 * holds what the specifiers changed - ibox_dirty here, the explicit
+	 * specifiers' autoincrements and autodecrements (and compatibility
+	 * mode's). What the E-box changed stays: the microcode's own
+	 * register writes, the implied operands' (a BSBB's push leaves SP
+	 * decremented when the push fails, as DEC's EDKAX, test 2, expects),
+	 * the results.
 	 */
 	reg [31:0]	gshadow[14:0];
+	reg [14:0]	ibox_dirty;
+	reg		wreg_emul;	/* ARG_ADDTO's S_WREG: an implied operand */
+	reg		xmc_rlog;
+	initial xmc_rlog = 1'b0;
 	reg		xrestore;
 	reg [11:0]	xentry;
 	reg		xhalt;		/* XFAULT ends in a halt (IPR_HALT<8>) */
@@ -870,6 +955,13 @@ initial fpd_active = 1'b0;
 		if (state == `S_FETCH)
 			for (gi = 0; gi < 15; gi = gi + 1)
 				gshadow[gi] <= general_reg[gi];
+	always @(posedge clk)
+		if (state == `S_FETCH)
+			ibox_dirty <= 15'd0;
+		else if (state == `S_WREG && greg_wregnum != `REG_PC &&
+		    (wregstate == `WREG_CM ||
+		     (wregstate == `WREG_ARG_INDIR && !wreg_emul)))
+			ibox_dirty[greg_wregnum] <= 1'b1;
 
 	/* in compatibility mode a register is written as a word */
 	wire [31:0]	greg_wbval = cm_inst ? { 16'b0, greg_wbdata[15:0] } :
@@ -889,7 +981,8 @@ initial fpd_active = 1'b0;
 			general_reg[rf_num] <= rf_val;
 		else if (state == `XFAULT && xrestore)
 			for (gi = 0; gi < 15; gi = gi + 1)
-				general_reg[gi] <= gshadow[gi];
+				if (!xmc_rlog || ibox_dirty[gi])
+					general_reg[gi] <= gshadow[gi];
 	wire [31:0] cur_reg_val;
 	assign cur_reg_val =
 	    (greg_addr == `REG_PC ? curpc : general_reg[greg_addr]);
@@ -1483,19 +1576,31 @@ initial debug = 0;
 	/*
 	 * The machine check frame (DEC STD 032 table B-26; the Fault
 	 * Isolation Manual EK-8600S-MM-004, appendix K, defines each field),
-	 * read by the microcode one longword at a time through IPR_MCFRAME.
-	 * Index 0 is EHM.STS, the longword after the byte count. The fields
-	 * this processor has nothing for (parity and correction status, the
-	 * F-box, the console control store) are 0.
+	 * read by the microcode one longword at a time through IPR_MCFRAME,
+	 * and by software through ESPA and ESPD: the microcode builds it in
+	 * the E-box scratch pad, byte count at 17, EHM.STS (index 0) at 18,
+	 * to CSES at 2D. The fields this processor has nothing for (parity
+	 * and correction status) are 0; MDECC is the register as it reads;
+	 * FBXERR, which the microcode reads from F-box registers, is all ones
+	 * without an F-box (ACCS 0), and CSES, which only the console writes,
+	 * when it corrects a control store, is all ones too, as EDKAX test 2
+	 * expects them on an 8600.
 	 */
 	/* an I/O adapter's error: CP I/O buffer error or bad read data */
 	wire		mc_iobuf = IO_MSTAT2_I[2] | IO_MSTAT2_I[14];
 	reg [31:0]	mc_frame;
+	wire		esp_frame = espa >= 8'h18 && espa <= 8'h2D;
+	wire [4:0]	frame_idx = (ipr_regaddr == `IPR_ESPD) ?
+			    espa[4:0] - 5'h18 : mc_idx;
+	assign esp_dat = espa == 8'h17 ? 32'h00000058 :
+			    esp_frame ? mc_frame : 32'd0;
 	always @*
-		case (mc_idx)
+		case (frame_idx)
 		5'd0:	mc_frame = mc_ehmsts;
-		/* EVMQSAV, IVASAV: the virtual address of the operand */
-		5'd1, 5'd8:	mc_frame = mc_ifetch ? 32'd0 : mc_va;
+		/* EVMQSAV: the E-box's last reference */
+		5'd1:	mc_frame = mc_vmq;
+		/* IVASAV: the virtual address of the operand */
+		5'd8:	mc_frame = mc_ifetch ? 32'd0 : mc_va;
 		/* EBCS: frame revision 1, PME, M-box fatal error, M-box
 		   interrupt pending, memory write, I/O read */
 		5'd2:	mc_frame = { 8'h00, 3'b001, ipr_pme, 4'h0, 2'b11, 11'h000,
@@ -1513,9 +1618,11 @@ initial debug = 0;
 		5'd13:	mc_frame = { mc_ifetch ? 2'b11 : 2'b10,
 			    mc_we ? 4'hD : 4'hE, 26'd0 };
 		5'd14:	mc_frame = IO_MSTAT2_I;
+		5'd15:	mc_frame = mdecc_rd;
 		5'd16:	mc_frame = { 19'b0, merg[9:6], ipr_mapen, 2'b0, merg[5:0] };
 		5'd17:	mc_frame = 32'd3;	/* CSHCTL: both caches on */
 		5'd18:	mc_frame = IO_MEAR_I;
+		5'd20, 5'd21:	mc_frame = 32'hFFFFFFFF;	/* FBXERR, CSES */
 		default: mc_frame = 32'd0;
 		endcase
 
@@ -1559,6 +1666,7 @@ initial debug = 0;
 	 * The interval clock.
 	 */
 	wire	wrnicr, wriccs, wrtodr;
+	wire	con_rebooting;		/* the console reboots (CRBT) */
 	assign wrnicr = (ipr_write || state == `WRITEIPR) &&
 	    (ipr_regaddr == `IPR_NICR);
 	assign wriccs = (ipr_write || state == `WRITEIPR) &&
@@ -1578,6 +1686,7 @@ initial debug = 0;
 		.wrtodr(wrtodr),
 		.todr_ld(TODR_LD_I),
 		.todr_in(TODR_I),
+		.todr_hold(con_rebooting),
 		.iprdb(ipr_regwdata),
 
 		.err_o(iccs_err),
@@ -1599,7 +1708,9 @@ initial debug = 0;
 	    ipr_greg_read && CON_ADR_I[6:0] == `IPR_RXDB :
 	    state == `PREEXEC && s_left == 4'b1010 && ipr_regaddr == `IPR_RXDB;
 
-	cons86 cons86(
+	cons86 #(
+		.REBOOT_CLKS(CRBT_CLKS)
+	) cons86 (
 		.clk(clk),
 		.rst(rst),
 		.con(halted),
@@ -1620,6 +1731,7 @@ initial debug = 0;
 
 		.boot(con_boot),
 		.reboot(con_reboot),
+		.rebooting(con_rebooting),
 
 		.tto_tx(tto_tx),
 		.tti_rx(tti_rx)
@@ -1638,9 +1750,10 @@ initial debug = 0;
 	/*
 	 * A reference the MBox could not complete (instruction stream or
 	 * data, read or write): the 8600's machine check (SCB 04), taken like
-	 * a fault, with the PC, the registers and the PSL as at the start of
-	 * the instruction - the error handling microcode rolls the
-	 * instruction back (Fault Isolation Manual M-03, M-04); the frame
+	 * a fault, with the PC and the PSL as at the start of the instruction
+	 * and the registers its specifiers changed put back - the error
+	 * handling microcode rolls the instruction back (Fault Isolation
+	 * Manual M-03, M-04; the register log, see ibox_dirty); the frame
 	 * says which reference failed. One while an exception or interrupt is
 	 * being initiated, or while EHSR<05> says the VMS machine check
 	 * handler has not finished with the last one, halts the processor
@@ -1668,6 +1781,7 @@ initial debug = 0;
 				mc_tog <= ~mc_tog;	/* EHSR: vector 8, VMS entered */
 				xentry <= 12'd1;
 				xrestore <= 1;
+				xmc_rlog <= 1;	/* only the I-box's changes back */
 				state <= `XFAULT;
 			end
 			ivalid <= 0;	/* an instruction fetch got no data */
@@ -2090,16 +2204,19 @@ if (debug) $fdisplay(32'h80000002, "ASETUPx: isvalid %x curpc %x inslword %x\r",
 							argp_isreg[0]  <= 1'b1;
 							argp_regnum[0] <= cur_mux[3:0];
 							argp_size[0] <= a_argsz;
+							argp_ebox[0] <= a_emul;
 							argp[1] <= OAu;
 							argp_isreg[1] <= 1'b1;
 							argp_regnum[1] <= cur_mux[3:0] + 4'd1;
 							argp_size[1] <= a_argsz;
+							argp_ebox[1] <= a_emul;
 						end
 						if (a_wargno == 1) begin
 							argp[1] <= OA;
 							argp_isreg[1] <= 1'b1;
 							argp_regnum[1] <= cur_mux[3:0];
 							argp_size[1] <= a_argsz;
+							argp_ebox[1] <= a_emul;
 						end
 					end
 					if (a_last == 0)
@@ -2231,6 +2348,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_ADDTO: getbwl_OA %x cur_reg_val %x cur_re
 				greg_wbdata <= cur_reg_val +
 				    { {26{arg_radd[5]}}, arg_radd };
 				greg_wregnum <= cur_reg_num_save;
+				wreg_emul <= a_emul;
 				state <= `S_WREG;
 			end else
 				state <= `ARG_INDIR;
@@ -2288,6 +2406,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_READ2: arg_read_add %x indir_OA %x lit %d
 				 */
 				cpu_size <= a_argsz;
 				rmemstate <= `RMEM_ARG_READ;
+				rd_ebox <= a_emul;
 				if (!arg_rd) begin
 					cpu_addr <= arg_read_add;
 					cpu_wint <= arg_aW;
@@ -2352,16 +2471,19 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 					argp_isreg[0]  <= OA_isreg;
 					argp_regnum[0] <= OA_regnum;
 					argp_size[0] <= a_argsz;
+					argp_ebox[0] <= a_emul;
 					argp[1] <= OAu;
 					argp_isreg[1] <= OA_isreg;
 					argp_regnum[1] <= OA_regnum + 1;
 					argp_size[1] <= a_argsz;
+					argp_ebox[1] <= a_emul;
 				end
 				if (a_wargno == 1) begin
 					argp[1] <= OA;
 					argp_isreg[1] <= OA_isreg;
 					argp_regnum[1] <= OA_regnum;
 					argp_size[1] <= a_argsz;
+					argp_ebox[1] <= a_emul;
 				end
 			end
 			if (a_last == 0)
@@ -2429,12 +2551,14 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 				argp_regnum[0] <= alu_res[3:0];
 				argp_size[0] <= `O_LONG;
 				argp_isreg[0] <= &alu_res[31:30];
+				argp_ebox[0] <= 1'b1;
 			end
 			9: begin
 				argp[1] <= alu_res;
 				argp_regnum[1] <= alu_res[3:0];
 				argp_size[1] <= `O_LONG;
 				argp_isreg[1] <= &alu_res[31:30];
+				argp_ebox[1] <= 1'b1;
 			end
 			10: begin
 				cur_reg_num_save <= alu_res[3:0];
@@ -2612,6 +2736,7 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 					cpu_addr <= argp[0];
 					cpu_wdata <= argd[0];
 					cpu_size <= argp_size[0];
+					wb_ebox <= argp_ebox[0];
 					state <= `S_WRITEMEM;
 					wmemstate <= `WMEM_xENDINST;
 				end
@@ -2638,6 +2763,7 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 					cpu_addr <= argp[1];
 					cpu_wdata <= argd[1];
 					cpu_size <= argp_size[1];
+					wb_ebox <= argp_ebox[1];
 					state <= `S_WRITEMEM;
 					wmemstate <= `WMEM_xENDINST;
 				end
@@ -2912,6 +3038,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 			scounter <= xentry;
 			state <= `PREEXEC;
 			doing_intr <= 1;
+			xmc_rlog <= 0;
 			ext_op <= 0;
 			writeback <= 0;
 			writeback2 <= 0;

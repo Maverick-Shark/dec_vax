@@ -164,7 +164,7 @@ n08:	clrl	@#DCR
 
 ; ------------------------------------------------- a DMA the MBox aborts
 	mtpr	#^x01000000, #PAMLOC	; megabyte 10 (1000000): nothing
-	mtpr	#^x1F, #PAMACC
+	mtpr	#^x0100001F, #PAMACC
 	movl	#^xB0400000, @#QCLR	; buffer B; the CPU's write completes
 	movl	@#ERRSUM, (r11)+	; 1C000100: B, MBox detected error
 	movl	@#SBIA+^x20, (r11)+	; B0400000
@@ -184,7 +184,7 @@ n08:	clrl	@#DCR
 	movl	@#ERRSUM, (r11)+	; 1C000000
 
 ; ---------------------------------------------------- SBI memory space
-	mtpr	#^x18, #PAMACC		; megabyte 10 to SBIA 0
+	mtpr	#^x01000018, #PAMACC	; megabyte 10 to SBIA 0
 	movab	f09, r7
 	movab	n09, r8
 	tstl	r8
@@ -197,7 +197,7 @@ n09:	movl	@#ERRSUM, (r11)+	; 1C001000: C, not locked
 	movl	@#ERRSUM, (r11)+	; 1C000010
 	movl	@#SBIA+^x18, (r11)+	; 20400001: write masked
 	movl	#^x10, @#ERRSUM
-	mtpr	#4, #PAMACC		; megabyte 10 back to array 4
+	mtpr	#^x01000004, #PAMACC	; megabyte 10 back to array 4
 	movl	@#ERRSUM, (r11)+	; 1C000000
 	movl	r9, (r11)+		; nothing unexpected
 	halt

@@ -48,19 +48,33 @@
  *   03, 04  clear the console's WARM (restart) / COLD (bootstrap) flag.
  *   10, 11  the WARM / COLD flag: 10 or 11, then 00 or 01.
  *   12      the microcode version: 12, then the version, low byte first.
- *   13      the memory array configuration: 13, the number of arrays, then
- *           the array mask, slots 1-4 and slots 5-8, two bits a slot (01 a
- *           16 MB array, 10 a 4 MB one): 13, 02, 05, 00, the 32 MB as two
- *           16 MB arrays, as the reference simulator answers for 32 MB.
+ *   13      the memory array configuration: 13, the slots in use, one bit
+ *           a slot (<0> slot 1), then the array types, slots 1-4 and
+ *           slots 5-8, two bits a slot (01 a 16 MB array, 10 a 4 MB one):
+ *           13, 03, 05, 00, the 32 MB as two 16 MB arrays in slots 1 and
+ *           2. (The reference simulator sends the number of arrays first;
+ *           DEC's EDKAX, test 6, reads that byte as the slot mask the
+ *           8600's console sends and checks it against the types.)
  *   30      the snapshot files: 30, then 00 (neither is valid).
  *   31, 32  invalidate a snapshot file: there are none.
  *   70      cancel: answers not yet taken are dropped.
  *   20 (a console command string, used by diagnostics such as EDKAX) needs
  *   the console's command language and is not here: it gets no answer.
  * The console sets COLD when it begins a bootstrap (the OSD's Boot entry,
- * input boot). A write to CRBT reboots the console: it clears COLD and
- * WARM, drops what it had queued and answers 40, "the console has been
- * rebooted".
+ * input boot).
+ *
+ * A write to CRBT reboots the console (Console Software Specification
+ * 3.4.2, 5.10, 10.1.2): the T-11 prints "?Console Reboot Initiated" on the
+ * console terminal and boots the console program again; that finds the CPU
+ * running, goes back to program I/O mode and tells the CPU so through the
+ * logical console: 40, "console reboot successful". In between nothing
+ * serves the CPU: TXCS offers no line, typed characters wait, answers not
+ * yet taken are gone, and TODR, which the console's kernel adds 1 to every
+ * 10 ms, stands still (rebooting: intclk.v) until the console program,
+ * running again, takes the time of year from its TOY clock - DEC's EDKAX
+ * (test 4) checks that it stops. The reboot forces COLD and WARM off (9,
+ * SET FLAGS). Here it takes REBOOT_CLKS clocks, 2 s; the 8600's console
+ * took longer, loading its program from the RL02 again.
  *
  * The answers wait in a queue of eight bytes; the logical console takes a
  * request only while four more fit, which no request needs to wait for
@@ -104,7 +118,9 @@ module cons86 #(
 	/* answer to the logical console's microcode version request: the 8600
 	   console reported the version of the microcode files it had loaded;
 	   this is the reference simulator's */
-	parameter [15:0] UCODE_VER = 16'h0001
+	parameter [15:0] UCODE_VER = 16'h0001,
+	/* how long a console reboot (CRBT) takes, in clocks: 2 s at 50 MHz */
+	parameter [27:0] REBOOT_CLKS = 28'd100000000
 ) (
 	input		clk,
 	input		rst,		/* processor initialization */
@@ -128,6 +144,8 @@ module cons86 #(
 
 	input		boot,		/* the console begins a bootstrap */
 	output reg	reboot,		/* CPU reboot request, one clock */
+	output		rebooting,	/* the console reboots (CRBT): TODR
+					   stands still */
 
 	output		tto_tx,
 	input		tti_rx
@@ -144,6 +162,22 @@ module cons86 #(
 	reg	[3:0]	tx_mask, tx_id;
 	reg		tx_rdy, tx_ie;
 
+	/* ------------------------------------------------- console reboot */
+	localparam [4:0] RB_LEN = 5'd29;
+	localparam [8*29-1:0] RB_TEXT = { 8'h0D, 8'h0A,
+	    "?Console Reboot Initiated", 8'h0D, 8'h0A };
+	reg		rb;		/* the console is rebooting */
+	reg	[27:0]	rb_cnt;
+	reg	[4:0]	rb_msg;		/* the next byte of its message */
+	initial begin
+		rb = 1'b0;
+		rb_cnt = 28'd0;
+		rb_msg = RB_LEN;
+	end
+	wire		rb_start = !con && wr_crbt;
+	wire		rb_done = rb && rb_cnt == 28'd0;
+	assign rebooting = rb;
+
 	/* ------------------------------------------------- console terminal */
 	wire		ct_txrdy;
 	/*
@@ -152,18 +186,42 @@ module cons86 #(
 	 * halted, so a program that goes on after the monitor's G sees the
 	 * terminal ready only when it is.
 	 */
-	wire		tx_ready = tx_rdy && (tx_id != ID_CT || ct_txrdy);
+	wire		tx_ready = tx_rdy && !rb && (tx_id != ID_CT || ct_txrdy);
 	/* the monitor writes the terminal directly; the CPU through line 0 */
 	wire		ct_wr = wr_txdb && (con || (tx_ready && tx_id == ID_CT));
+
+	/* the console's own message when it reboots */
+	wire		rb_wr = rb && !con && rb_msg != RB_LEN && ct_txrdy;
+	wire [7:0]	rb_byte = RB_TEXT[8 * (RB_LEN - 5'd1 - rb_msg) +: 8];
 
 	constx ct_tx (
 		.clk(clk),
 		.rst(rst),
-		.iprdb(wdata[7:0]),
-		.wrtxdb(ct_wr),
+		.iprdb(rb_wr ? rb_byte : wdata[7:0]),
+		.wrtxdb(ct_wr || rb_wr),
 		.rdy(ct_txrdy),
 		.tto_tx(tto_tx)
 	);
+
+	always @(posedge clk)
+		if (rst) begin
+			rb <= 1'b0;
+			rb_msg <= RB_LEN;
+		end else if (rb_start) begin
+			/* again if it was already rebooting: the PROM takes the
+			   interrupt in its command loop too */
+			rb <= 1'b1;
+			rb_cnt <= REBOOT_CLKS;
+			rb_msg <= 5'd0;
+		end else begin
+			if (rb) begin
+				rb_cnt <= rb_cnt - 28'd1;
+				if (rb_done)
+					rb <= 1'b0;
+			end
+			if (rb_wr)
+				rb_msg <= rb_msg + 5'd1;
+		end
 
 	wire		ct_rxdone;
 	wire [7:0]	ct_rxdata;
@@ -210,16 +268,17 @@ module cons86 #(
 			8'h11: begin an = 3'd2; a0 = 8'h11; a1 = { 7'd0, cold }; end
 			8'h12: begin an = 3'd3; a0 = 8'h12; a1 = UCODE_VER[7:0];
 			    a2 = UCODE_VER[15:8]; end
-			8'h13: begin an = 3'd4; a0 = 8'h13; a1 = 8'h02;
+			8'h13: begin an = 3'd4; a0 = 8'h13; a1 = 8'h03;
 			    a2 = 8'h05; a3 = 8'h00; end
 			8'h30: begin an = 3'd2; a0 = 8'h30; a1 = 8'h00; end
 			8'h70: lc_flush = 1'b1;
 			default: ;
 			endcase
-		else if (!con && wr_crbt) begin
+		else if (rb_start)
 			lc_flush = 1'b1;
+		else if (rb_done) begin
 			an = 3'd1;
-			a0 = 8'h40;
+			a0 = 8'h40;	/* console reboot successful */
 		end
 	end
 
@@ -236,7 +295,7 @@ module cons86 #(
 			lcq_rp <= lcq_rp + 3'd1;
 			lcq_n <= lcq_n - 4'd1;
 		end
-		/* a flush and the new answer can come in the same clock (CRBT) */
+		/* a flush and the new answer can come in the same clock */
 		if (!rst && an != 3'd0) begin
 			lcq[(lc_flush ? 3'd0 : lcq_wp)] <= a0;
 			lcq[(lc_flush ? 3'd0 : lcq_wp) + 3'd1] <= a1;
@@ -252,9 +311,9 @@ module cons86 #(
 		reboot <= lc_wr && lc_fn == 8'h02;
 		if (boot)
 			cold <= 1'b1;
-		else if ((lc_wr && lc_fn == 8'h04) || (!con && wr_crbt))
+		else if ((lc_wr && lc_fn == 8'h04) || rb_start)
 			cold <= 1'b0;
-		if ((lc_wr && lc_fn == 8'h03) || (!con && wr_crbt))
+		if ((lc_wr && lc_fn == 8'h03) || rb_start)
 			warm <= 1'b0;
 	end
 
@@ -281,7 +340,7 @@ module cons86 #(
 				   ready); for ID F the console has nothing to do */
 				if (tx_id != ID_NONE)
 					tx_rdy <= 1'b0;
-			end else if (!tx_rdy) begin
+			end else if (!tx_rdy && !rb) begin
 				if (cand[3]) begin
 					tx_id <= ID_LC;
 					tx_rdy <= 1'b1;
@@ -308,8 +367,8 @@ module cons86 #(
 
 	/* the terminal's character comes into RXDB (the CPU's), or the
 	   monitor reads it */
-	wire		ct_load = !con && !rx_done && !lc_pop && ct_rxdone &&
-			    !ct_take_d;
+	wire		ct_load = !con && !rb && !rx_done && !lc_pop &&
+			    ct_rxdone && !ct_take_d;
 	assign ct_take = con ? rxdb_rd : ct_load;
 
 	always @(posedge clk) begin

@@ -54,13 +54,14 @@ module intclk(
 	output		intrq,
 
 	output reg [31:0] icr, // ICR
-	output reg [31:0] todr, // TODR
+	output [31:0]	todr,	// TODR
 
 	input		wrnicr,
 	input		wriccs,
 	input		wrtodr,
 	input		todr_ld,	/* the time-of-year at power-up (vax_toy.v) */
 	input [31:0]	todr_in,
+	input		todr_hold,	/* the console reboots (cons86.v) */
 
 	input [31:0]	iprdb,
 
@@ -113,22 +114,40 @@ parameter TODRCNTINIT =	15'h18f1; // 10 ms clock: 6385..16384 = 10000 us
 	 * it alone. At power-up it is 0, as the 8600's TOY clock with its
 	 * battery run down; MiSTer's real-time clock then sets it once
 	 * (todr_ld, vax_toy.v), as the battery would have kept it.
+	 *
+	 * The 8600's TODR is a longword in the console's memory that its
+	 * kernel adds 1 to every 10 ms (Console Software Specification 1.1,
+	 * 10.1.3). While the console reboots (todr_hold) nothing does: the
+	 * CPU finds TODR standing still at what it was. The time of year goes
+	 * on meanwhile (toy, the console's TOY clock), and TODR has it again
+	 * when the console program runs again.
 	 */
-	initial todr = 32'd0;
+	reg [31:0]	toy, todr_held;
+	reg		held;
+	initial begin
+		toy = 32'd0;
+		held = 1'b0;
+	end
 	reg [14:0]	todrcnt;
 	always @(posedge clk) begin
 		if (todr_ld)
-			todr <= todr_in;
+			toy <= todr_in;
 		else if (wrtodr)
-			todr <= iprdb;
+			toy <= iprdb;
 		else if (clkcnt[7]) begin
 			if (todrcnt[14]) begin
 				todrcnt <= TODRCNTINIT;
-				todr <= todr + 1;
+				toy <= toy + 1;
 			end else
 				todrcnt <= todrcnt + 1;
 		end
+		held <= todr_hold;
+		if (wrtodr)
+			todr_held <= iprdb;
+		else if (todr_hold && !held)
+			todr_held <= toy;
 	end
+	assign todr = held ? todr_held : toy;
 
 	/*
 	 * Interval count register (SRM 8.x, interval clock): incremented
