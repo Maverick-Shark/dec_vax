@@ -568,8 +568,13 @@ cycles as they come and fetches the vector when the burst is over (before
 Akio Itoh's fix, found with the DEUNA of his Arty S7 port, it waited for
 the bus without serving them: the device waited for slave sync, the read
 for the bus, until the device gave up or the SBI timed out;
-`tests/mmu/t83_brvdma.s`). A burst longer than the SBI's 102.4 us still
-ends the read in an SBI timeout, as it would on the SBI.
+`tests/mmu/t83_brvdma.s`). Once the read has given way to a burst, no new
+NPR is granted until the vector has been read: a device that gives the bus
+back and asks again at once, as the DEUNA does every 16 cycles, would
+otherwise get it each time and hold the read off past the SBI's 102.4 us
+(4.3BSD panicked with a machine check on BRRVR 5 under bulk network
+output; `tests/mmu/t92_brvdma2.s`). A single burst longer than 102.4 us
+still ends the read in an SBI timeout, as it would on the SBI.
 
 ### Initialization (TD 2.8, 2.9.1, 2.9.2)
 
@@ -902,6 +907,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a select timeout during INIT, UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 36 longwords |
 | `tests/mmu/t59_ubdev.s` | the device side, with the bench's Unibus test device (`sim/cpu_tb/ubdev.v`): its registers by words and bytes; Unibus interrupts (IFS clear, IFS alone polled, DINTR, IFS and BRIE at SCB 14C, a passive release, BR4 with the adapter's request in one interrupt at SCB 10C, BR6 and BR7 at SCB 18C and 1CC); the device as DMA master (DATO, DATI, DATOB and DATIP-DATO through the direct data path; a buffered path written, purged, read with the prefetch; DATIP through a buffer, an invalid map register, the I/O page: no slave sync; a long burst that makes the adapter's read a select timeout; the interrupt at the end of the DMA); INIT clearing the device. 90 longwords |
 | `tests/mmu/t83_brvdma.s` | a BRRVR read (BR5, polled) while the bench's device is master for a DATI burst of 32 words: the vector after the burst, the burst complete (no NXM, the sum of the words, WC 0), no error. Failed (NXM after 8 words) before the fix. 7 longwords |
+| `tests/mmu/t92_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
 | `tests/mmu/t85_dz_regs.s` | the DZ11's registers after a master clear, TCR by words and bytes; CLR reading 1 for its 15 us and clearing the CSR and the line enables but not DTR; 4.3BSD's probe (one transmitter interrupt, vector 304, none more while TRDY stays set; TIE off and on, a second); the scanner going round lines 0, 3, 5, each UART taking a second character, then none ready until the first is out. 24 longwords |
 | `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
 | `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
@@ -916,8 +922,8 @@ DEC's documents give (`tests/mmu/gen/mk_t*.py`). t52 to t54 run with
 generated disks on the CPU bench (`;@ disk0=pattern`, see `sim/hpsdisk.h`)
 and are left out of the board suite, which cannot know what is mounted; t51
 compares DS without MOL and VV for the same reason. t59 needs the bench's
-Unibus test device and is left out of the board suite too, as are t83 and
-t88 (the bench's null modem on the DZ11's line 0). The DZ11's t85-t87
+Unibus test device and is left out of the board suite too, as are t83, t92
+and t88 (the bench's null modem on the DZ11's line 0). The DZ11's t85-t87
 need nothing outside the core: they run on the board.
 `tests/mmu/run.py` now dumps every longword a test checks, so a test cannot
 pass without being compared.
@@ -989,4 +995,4 @@ pass without being compared.
 | `rtl/vcache.v`, `rtl/mmu.v`, `rtl/mister/vax_cache.v` | byte masks: the aligner makes them, the MMU passes them on, the cache writes only those bytes |
 | `rtl/cpu.v` | machine check frame (`mc_frame`), EHSR, MERG, the double error halt, the SBIA interrupt level |
 | `rtl/ucode.def` | `intrq_hw`, `intrq_io` (vector register read), `mcheck` (frame) |
-| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88` | the tests and their expected values |
+| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88`, `t92` | the tests and their expected values |
