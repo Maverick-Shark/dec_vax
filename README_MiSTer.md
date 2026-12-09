@@ -101,9 +101,14 @@ console*. `TXCS<19:16>` enables lines (written with `TXCS<15>` set),
 that around r-vax's serial line, which is the console terminal; the remote
 port has no modem and there is no EMM (both take bytes and drop them), and
 the logical console answers what the CPU asks the console program: the
-microcode version, the memory array configuration (two 16 MB arrays for
-the 32 MB, as the reference simulator answers), the COLD and WARM flags,
+microcode version, the memory array configuration (the 32 MB as two
+16 MB arrays, in slots 1 and 2), the COLD and WARM flags,
 the snapshot files, a reboot (the CPU halts; boot it again from the OSD).
+A write to the 8600's CRBT register reboots the console itself: it prints
+`?Console Reboot Initiated`, serves no line for 2 s while TODR stands still
+(the console program is what advances it), and when it is back it says so
+through the logical console (40), as DEC's EDKAX checks (test 4); VMS does
+it when TODR has not moved for a minute and a half.
 Programs that never touch the mask, like VMB, see the console terminal
 alone, as on the 8600. A mask of 0
 leaves no line: `TXCS<11:8>` reads F, "no lines currently enabled", with the
@@ -184,7 +189,9 @@ OSD reset leaves TODR alone. VMS also keeps, on its system disk, the TODR
 of the last time it set the clock, and when TODR is more than a day behind
 that it asks too (`PLEASE ENTER DATE AND TIME (DD-MMM-YYYY  HH:MM)`): with
 a time from MiSTer that happens only in a new year, as TODR counts from
-1 January here, where a real 8600's ran on through the year's end.
+1 January here, where a real 8600's ran on through the year's end. While
+the console reboots (CRBT, above) TODR stands still, and then has the time
+again, as the 8600's console program takes it from its TOY clock.
 
 ## How the bus and the I/O adapters are built
 
@@ -1601,8 +1608,10 @@ EVKAB (basic instructions), EVKAC (floating point), EVKAD (compatibility
 mode) and EVKAE (privileged architecture, memory management among it). The
 core boots the supervisor from it on an RP07 (*Booting from a disk: VMB*);
 it can also be brought over as a memory image - see *Running the Diagnostic
-Supervisor and EVKAE* below. These are DEC programs; they are not part of
-this repository and not mine to relicense.
+Supervisor and EVKAE* below. The 8600's own diagnostics, EDKAX and EDCLA,
+come on DEC's field service tapes (*Running the 8600 diagnostics*). These
+are DEC programs; they are not part of this repository and not mine to
+relicense.
 
 `tools/vaxdisk.py` lists or extracts the files of such an image - a Files-11
 ODS-2 disk like `VAX_MINIMUM_DIAGS.dsk`, or an RT-11 floppy such as the
@@ -1977,6 +1986,100 @@ test, returns to compatibility mode too and passes with it. The board
 gives the same (the build of 24 November 2026), with EVKAE's `START`
 running all eleven tests.
 
+## Running the 8600 diagnostics
+
+DEC's field service update tapes for the VAX family (VAXPAX, update 32 of
+1988, in two parts: BB-FI20J-YE and BB-T988K-YE) carry, besides the
+Diagnostic Supervisor and the VAX exercisers, the VAX 8600's own
+diagnostics: EDKAX, the VAX 8600/8650 CPU Kernel Exerciser (the 8600's
+internal registers, machine checks, the PAMM, the cache sweep, the logical
+console, the console reboot, the error halts), and EDCLA, the SBI fault
+coverage of the SBI adapters. Two scripts make a disk for the core from
+images of the tapes (`.tap`, each record between two copies of its
+length):
+
+```
+python3 tools/ansitap.py TAPE                   # the files on a tape
+python3 tools/ansitap.py TAPE -x DIR NAME...    # some of them into DIR
+python3 tests/edsaa/mkdiagdisk.py TAPE1 TAPE2   # -> software/diag86.dsk
+```
+
+`ansitap.py` reads the ANSI labels (VOL1, HDR1, HDR2, EOF1) and the
+records of each file, fixed or variable length, without a VAX.
+`mkdiagdisk.py` puts DIAGBOOT, the supervisor (EDSAA), EVKAB to EVKAE,
+EDKAX, EDCLA, the RH780, DW780, RP07, DZ11, DEUNA and memory exercisers,
+with their help files, into `[SYSMAINT]` of a 10 MB Files-11 volume; it
+needs the `ods2` program, which writes Files-11 volumes (`ODS2=path`; the
+script says where it looks by default). The tapes and the disk are DEC
+software: they stay out of the repository.
+
+On the core: *RP07 Unit 0* = `diag86.dsk`, *Boot Device* `DBA0`, *Boot
+Flags* `10 Diagnostics`, *Boot* `vmb.exe` (*Booting from a disk: VMB*).
+At `DS>`, attach the CPU, SBIA 0 and the adapters behind it, select the
+CPU and SBIA 0, and load EDKAX:
+
+```
+DS> ATTACH KA86 HUB KA0 YES YES 0 0
+DS> ATTACH SBIA HUB SI0
+DS> ATTACH RH780 SI0 RH0 8 5
+DS> ATTACH RP07 RH0 DRA0
+DS> ATTACH DW780 SI0 DW0 3 4
+DS> SET LOAD DRA0:[SYSMAINT]
+DS> SELECT KA0
+DS> SELECT SI0
+DS> LOAD EDKAX
+DS> START/TEST:4:4
+```
+
+Run EDKAX one test at a time (`START/TEST:n:n`), not with `START`: many
+of its tests need parts of the 8600 the core does not have, and some of
+those wait for ever. What each test gives in the full-system simulation,
+booted and loaded from the disk:
+
+| Test | | Core |
+|---|---|---|
+| 1 | Internal processor registers | 3 errors, all STXCS and STXDB (the console RL02, not there yet); every other register reads, writes or faults as on the 8600 |
+| 2 | Machine check exception | pass |
+| 3 | Console command string | waits for ever: the console's command strings (the logical console's function 20) need the 8600's console program |
+| 4 | Console reboot | pass: `?Console Reboot Initiated`, TODR still, then `40` from the logical console, 2 s later |
+| 5 | Power supply margin | waits for ever: there is no EMM |
+| 6 | Logical console communications | pass |
+| 7 | PAMM | 3 errors, STXCS and STXDB again (as in test 1); the PAMM itself passes, here with `SET FLAGS QUICK` (no dual address checks) |
+| 8, 9 | COLD and WARM flags | console command strings: wait for ever |
+| 10 | Cache sweep | pass |
+| 11-14 | E-box, I-box, M-box and F-box parity errors | console command strings (the console inserts the faults): wait for ever |
+| 15 | Abort flags | errors, then the CPU halts: it forces parity errors through MDCTL and MDECC, which the core cannot have (no parity) |
+| 16 | SBIA interrupts | errors: it reverses the SBI's parity through SBIA 0's diagnostic register, which the core's SBIA does not model |
+| 17 | Console RL02 exerciser | only in the `RL02` section, and needs STXCS and STXDB |
+| 18 | RL02 to and from the console | `?? Reserved operand` (STXCS) |
+| 19 | Power fail | only in the `POWER_FAIL` section (battery backup) |
+| 20 | Non-kernel halt attempts | pass |
+| 21-26 | Error halts | console command strings: wait for ever |
+
+What it took: the 8600's MDECC, MENA, MCCTL, DFI, ESPA and ESPD registers
+and NICR as write-only (test 1, `docs/MMU.md`); the machine check frame as
+EDKAX reads it, through ESPA and ESPD too, with EVMQSAV the E-box's last
+reference and MDECC, FBXERR and CSES as an 8600 without an F-box has them,
+and the machine check putting back only what the I-box's register log
+holds, so that a BSBB whose push fails leaves SP decremented (test 2,
+`docs/IO.md`); the logical console's memory array configuration with the
+slot mask (test 6); PAMACC writing the PAMM entry its own bits 29:20 name,
+not the one PAMLOC selects (test 7); and the console reboot (test 4): a
+write to CRBT makes the console print `?Console Reboot Initiated`, serve
+no line for 2 seconds while TODR stands still, and say `40` through the
+logical console when it is back (*Which console is this?*). EDKAX checks
+that TODR stops; it is what the 8600's console does, its program being
+what moves TODR on.
+
+What is left needs the 8600's console processor and its program (the
+command strings, the RL02 through STXCS and STXDB), its environmental
+monitoring module, or fault insertion: test 15 forces bad parity into the
+cache, which the core does not keep (parity bits the FPGA's memories do
+not need, there only to be broken on purpose); test 16 reverses the SBI's
+parity with SBIA 0's diagnostic register, and EDCLA, by its help text,
+forces SBI faults on each adapter the same way - those two the core's
+SBIA could be taught.
+
 ## Testing the memory management and the privileged architecture on the core
 
 `software/mmutest.bin` runs the programs of `tests/mmu` on the core itself
@@ -2006,7 +2109,12 @@ read-only page as 4.3BSD maps its text (`t71`-`t79`, what the modify
 operands' write intent broke), and the 8600 console's logical console
 (`t80`, `t81`); the logical console's memory array configuration (`t84`);
 the DZ11 (`t85`-`t87`: its registers and master clear, its scanner, its
-maintenance loop, silo and interrupts, nothing needed outside the core).
+maintenance loop, silo and interrupts, nothing needed outside the core);
+the console reboot, CRBT (`t92`: two seconds on the core, with the
+console's `?Console Reboot Initiated` between the test's dots and its
+`PASS`), what the machine check frame's EVMQSAV holds and which registers
+a machine check puts back (`t93`), and PAMACC writing the PAMM entry it
+names (`t94`).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
 and `t49`, those that need generated disks, `t52`-`t54`, `t59` and `t83`,
 which need the test bench's Unibus device - `t83` is a vector read while
@@ -2040,8 +2148,13 @@ t84_lc_arrays..... PASS
 t85_dz_regs....... PASS
 t86_dz_maint...... PASS
 t87_dz_intr....... PASS
+t92_crbt..........
+?Console Reboot Initiated
+PASS
+t93_evmqsav....... PASS
+t94_pamacc........ PASS
 
-Passed: 78   Failed: 00
+Passed: 81   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.

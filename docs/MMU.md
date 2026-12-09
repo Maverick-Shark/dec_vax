@@ -292,16 +292,26 @@ EVKAE, because the tests and any operating system need them:
 * **The internal processor registers** are the 8600's that hold a value
   (registers above 4F do not exist). MTPR accepts the architectural ones (SISR among them, bits 15:1),
   ICCS, NICR, TODR, RXCS, TXCS, TXDB, PME (bit 0), and of the 8600's own
-  ACCS (no floating point accelerator: ignored, reads as 0), PAMACC
-  (ignored), PAMLOC, CSWP (bits 3:0), MDCTL (bits 14:13, 11:8, 3:0), MERG,
-  CRBT (the console reboots and says so through the logical console,
-  `rtl/cons86.v`) and EHSR (bit 5). The console registers RXCS, RXDB, TXCS
-  and TXDB have the 8600's format: four lines, their ID codes, the transmit
-  enable mask (`rtl/cons86.v`, README_MiSTer.md *Which console is this?*).
-  MFPR reads the same set less the write-only ones (SIRR, TBIA, TBIS,
-  TBCHK, TXDB, CRBT) plus ICR, RXDB and SID. Anything else - the 780's and 750's registers among them - is a
-  reserved operand. The console storage registers STXCS and STXDB are not
-  there yet. MTPR to SIRR with level 0 requests nothing.
+  (VAX Hardware Handbook, Volume 1, table 10-5) ACCS (no floating point
+  accelerator: ignored, reads as 0), PAMACC (writes the PAMM entry its
+  <29:20> names, `docs/IO.md`), PAMLOC, CSWP (bits
+  3:0), MDECC (the check bit inversions, bits 7:1; bits 18:17 read as
+  ones), MENA (the error reporting enables, bits 23:19, 11:8, 7:3 and 0;
+  F80FF9 after initialization, as the console leaves it), MDCTL (bits
+  14:13, 11:8, 3:0), MCCTL (bits 13:8, 1:0), MERG, CRBT (the console
+  reboots: for 2 s nothing serves the console lines and TODR stands still,
+  then the logical console says 40, `rtl/cons86.v`), DFI (accepted; there
+  is no fault insertion), EHSR (bit 5) and ESPA. The console registers
+  RXCS, RXDB, TXCS and TXDB have the 8600's format: four lines, their ID
+  codes, the transmit enable mask (`rtl/cons86.v`, README_MiSTer.md *Which
+  console is this?*). MFPR reads the same set less the write-only ones
+  (NICR, SIRR, TBIA, TBIS, TBCHK, TXDB, CRBT, DFI, ESPA) plus ICR, RXDB, SID
+  and ESPD, the E-box scratch pad word ESPA selects: the machine check
+  frame's longwords (17 to 2D), 0 for the others. Anything else - the 780's
+  and 750's registers among them - is a reserved operand, as DEC's EDKAX
+  (test 1) expects of every register the 8600 does not have and of the
+  wrong direction on those it has. The console storage registers STXCS and
+  STXDB are not there yet. MTPR to SIRR with level 0 requests nothing.
 * **Processor initialization** - the reset at power-up, with the OSD *Reset*
   and with every *Load Program* - sets what the SRM's chapter *System
   Bootstrapping and Console* lists: PSL `041F0000`, ASTLVL 4, SISR 0, MAPEN 0

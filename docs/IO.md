@@ -97,8 +97,13 @@ space, addressed by PA<29:20>.
 | others | reserved; treated as non-existent |
 
 Software reads and writes it with the IPRs PAMLOC (40 hex is PAMACC, 41
-PAMLOC): MTPR PAMLOC selects the megabyte (<29:20>), MTPR PAMACC writes its
-code (<4:0>), MFPR PAMACC reads `{PAMLOC<29:20>, code}`. The console loads
+PAMLOC): MTPR PAMACC writes a code (<4:0>) into the entry of the megabyte
+its own <29:20> names ("contains both the address of the location to be
+loaded and the data to be stored", VAX Hardware Handbook, volume 1, figure
+10-58), MTPR PAMLOC selects the megabyte to read (<29:20>), and MFPR PAMACC
+reads `{PAMLOC<29:20>, code}`. DEC's EDKAX (test 7) writes PAMACC first and
+only then sets PAMLOC to read the entry back; the core first wrote the
+entry PAMLOC selected (`t94`). The console loads
 it when it sizes the system; processor initialization does the same here:
 
 | Physical addresses | Code |
@@ -789,18 +794,27 @@ instruction stream or data:
 
 The error handling microcode rolls the instruction back: the frame's PC is
 the instruction's, and registers an autoincrement or autodecrement changed
-are restored (the processor already does that for translation faults).
+are restored - only those: it "rolls back the RLog and PCs" (Fault
+Isolation Manual 1-5), the I-box's register log, which holds what the
+explicit specifiers changed. What the E-box changed stays: the
+microcode's own register writes and the implied operands' (`cpu.v`,
+`ibox_dirty`). A BSBB whose push fails leaves SP decremented, as DEC's
+EDKAX (test 2) expects: FFFFFFF8 with SP at FFFFFFFC; a `MOVL R0, -(R6)`
+whose write fails has R6 put back (`t93`). (Translation faults put
+everything back: the instruction must start again as it was.)
 
 ### The frame (DEC STD 032 table B-26, EK-8600S-MM-004 appendix K)
 
 The microcode pushes a byte count (58) and 22 longwords, which the
 processor keeps for it behind an internal register (`IPR_MCFRAME`, 7A, not
-reachable with MFPR); then PC and PSL.
+reachable with MFPR); then PC and PSL. The 8600's error handling
+microcode builds the frame in the E-box scratch pad, 17 to 2D, where
+software can read it again through ESPA and ESPD.
 
 | Longword | Contents |
 |---|---|
 | EHM.STS | 4000 0800: EHM entered, micro-trap vector 8 (MBox fatal error); <31>, <28>, <27:19>, <18>, <17> copied from EHSR as the microcode found it. Process abort (<17>) is not set: it is for parity errors the instruction cannot be retried after |
-| EVMQSAV | the virtual address of the operand (0 for an instruction fetch) |
+| EVMQSAV | the virtual address of the E-box's last reference ("during EBox port requests"): the microcode's own and its implied operands' - a BSBB's, JSB's or PUSHL's push, an RSB's or REI's pop, an exception frame. A specifier's read or a result's write, the I-box's, and an instruction fetch leave it as it was (t93) |
 | EBCS | 0020 C000: stack frame revision 1, MBox fatal error, MBox interrupt pending; <20> PME; <02> a write was in progress; <01> an I/O register read failed |
 | EDPSR, IBESR, EBXWD1, EBXWD2 | 0: no E-box or I-box error |
 | CSLINT | 081D 0000 plus the interrupt requests pending: <29> console halt, <27> MBox error, <26> interval timer, <24> console transmit done, <23> console receive; <20>, <19:16> the highest is internal, IPL 1D |
@@ -809,11 +823,12 @@ reachable with MFPR); then PC and PSL.
 | ESASAV, ISASAV, CPC | the instruction's PC |
 | MSTAT1 | <31:30> destination: 10 E-box, 11 I-buffer (fetch); <29:26> cycle: E CP read, D CP write |
 | MSTAT2 | 001F 0008 (non-existent, code 1F), 0018 0004 (CP I/O buffer error) or 0018 4000 (ABus bad data) |
-| MDECC | 0 |
+| MDECC | MDECC as it reads: <18:17> ones, the check bit inversions <7:1> software wrote |
 | MERG | MERG<12:9,5:0> as software wrote them, <8> MAPEN |
 | CSHCTL | 3: both caches on |
 | MEAR | the physical address of the longword (for an I/O error the manual calls it not valid; it is the address all the same) |
-| MEDR, FBXERR, CSES | 0 |
+| MEDR | 0 |
+| FBXERR, CSES | FFFF FFFF: no F-box to read the status of, and no control store the console has corrected (EDKAX expects them so) |
 
 ### EHSR and double errors
 

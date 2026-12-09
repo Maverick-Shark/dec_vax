@@ -42,9 +42,9 @@ r-vax is Anders Magnusson's own implementation of the VAX architecture: its own
 datapath and its own microcode, not a copy of a DEC CPU's logic. The machine
 around it is a **VAX 8600**: the SBI adapter and nexus addresses are the 8600's
 (SBIA at `0x20080000`, Unibus adapter at TR 3, Massbus adapter at TR 8), the
-microcode accepts the 8600's own IPRs (ACCS, PAMACC, PAMLOC, CSWP, MDCTL, MERG,
-CRBT, EHSR) and halts with its halt codes, its machine check frame is the
-8600's size, the interval timer is the 780/8600 one at IPL
+microcode accepts the 8600's own IPRs (ACCS, PAMACC, PAMLOC, CSWP, MDECC, MENA,
+MDCTL, MCCTL, MERG, CRBT, DFI, EHSR, ESPA, ESPD) and halts with its halt codes, its
+machine check frame is the 8600's, the interval timer is the 780/8600 one at IPL
 24, and its author ran EDSAA, the 8600/8650 Diagnostic Supervisor, on it.
 
 So the target is the 8600, and one rule decides everything below: **whatever
@@ -154,9 +154,9 @@ cross-compiler gives the same trace on the core and on the simulator.
 | Area | VAX 8600 | r-vax today |
 |---|---|---|
 | Instructions | All 304 opcodes in hardware, plus PDP-11 compatibility mode. | All 304 opcodes ([docs/FPU.md](docs/FPU.md) for the floating point and octaword ones), and PDP-11 compatibility mode ([docs/CMODE.md](docs/CMODE.md)). |
-| Exceptions and privileged architecture | Every SCB vector with its parameters; four access modes with five stack pointers; CHMx; REI with all its checks; ASTs (ASTLVL); software interrupts; LDPCTX/SVPCTX; privileged-instruction checks; arithmetic traps; trace; 8600 machine-check frame; kernel stack not valid; the 8600's halt codes. | Done: SCB dispatch for the interval timer, console and software interrupts; CHMK, CHME, CHMS, CHMU; BPT, XFC; reserved instruction, reserved operand and reserved addressing mode faults; machine check and the memory management faults; kernel stack not valid; interrupt stack not valid; REI with all its checks; AST delivery; LDPCTX/SVPCTX; MTPR/MFPR privileged and checked; trace; the arithmetic traps (integer overflow, integer and decimal divide by zero, decimal overflow, subscript range); the 8600's halt codes (4, 6, 7, 8, A, B, 11). the floating faults (overflow, divide by zero, underflow; types 8, 9, A); the compatibility mode exceptions (SCB 30, types 0-6). Missing: the 8600 machine-check frame's contents. |
+| Exceptions and privileged architecture | Every SCB vector with its parameters; four access modes with five stack pointers; CHMx; REI with all its checks; ASTs (ASTLVL); software interrupts; LDPCTX/SVPCTX; privileged-instruction checks; arithmetic traps; trace; 8600 machine-check frame; kernel stack not valid; the 8600's halt codes. | Done: SCB dispatch for the interval timer, console and software interrupts; CHMK, CHME, CHMS, CHMU; BPT, XFC; reserved instruction, reserved operand and reserved addressing mode faults; machine check and the memory management faults; kernel stack not valid; interrupt stack not valid; REI with all its checks; AST delivery; LDPCTX/SVPCTX; MTPR/MFPR privileged and checked; trace; the arithmetic traps (integer overflow, integer and decimal divide by zero, decimal overflow, subscript range); the 8600's halt codes (4, 6, 7, 8, A, B, 11). the floating faults (overflow, divide by zero, underflow; types 8, 9, A); the compatibility mode exceptions (SCB 30, types 0-6); the 8600 machine-check frame, with what this machine has to put in it ([docs/IO.md](docs/IO.md), *Machine checks*). |
 | Memory management | P0, P1 and S0 regions, page tables, translation buffer, protection, modify bit, access-violation and translation-not-valid faults, restartable instructions. | Done, in simulation ([docs/MMU.md](docs/MMU.md)). |
-| 8600 registers | SID with type 4; IPRs ACCS, PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT, DFI, EHSR, STXCS, STXDB, ESPA, ESPD; console registers with the 8600's ID codes (console terminal, remote services, environmental monitor, logical console). | SID returns `040704D2`: type 4 (8600), ECO level 7, serial number 1234. ACCS (no accelerator), PAMACC, PAMLOC, CSWP, MDCTL, MERG, CRBT, EHSR and PME are there; MDECC, MENA, MCCTL, DFI, ESPA and ESPD are not yet (reserved operands, as the 780's and 750's registers are). The console registers have the 8600's lines and ID codes, with the logical console's requests (`rtl/cons86.v`); no remote services port, no EMM. Missing: STXCS and STXDB (console storage: the Diagnostic Supervisor's default load device, `CSA0`, gets a reserved operand fault). |
+| 8600 registers | SID with type 4; IPRs ACCS, PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT, DFI, EHSR, STXCS, STXDB, ESPA, ESPD; console registers with the 8600's ID codes (console terminal, remote services, environmental monitor, logical console). | SID returns `040704D2`: type 4 (8600), ECO level 7, serial number 1234. ACCS (no accelerator), PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT (the console reboots), DFI (no fault insertion), EHSR, ESPA, ESPD and PME are there, as DEC's EDKAX expects them (test 1). The console registers have the 8600's lines and ID codes, with the logical console's requests (`rtl/cons86.v`); no remote services port, no EMM. Missing: STXCS and STXDB (console storage: the Diagnostic Supervisor's default load device, `CSA0`, gets a reserved operand fault). |
 | I/O | SBIA with SBI fault and error registers; memory controllers; DW780 Unibus adapter (map registers, interrupt vectors); RH780 Massbus adapter (map registers); disks behind them; interrupts at IPL 20-23; DMA. | Done ([docs/IO.md](docs/IO.md)): the PAMM (the 8600's memory arrays hang off the MBox, not the SBI), SBIA 0 with its registers, errors, interrupts and DMA side, the RH780 at TR 8 with two RP07 disks on SD card images, the DW780 at TR 3 with its map, data paths and interrupts. Missing: Unibus devices. |
 | Boot | The console loads VMB.EXE at `0x200` with R0-R5 describing the boot device. | The OSD's *Boot (VMB.EXE)* entry does the same (M9). |
 
@@ -496,6 +496,19 @@ and passes `mmutest.bin`'s 74 tests there.
 - The DW780 serving a DMA burst while a BRRVR read waits for the bus -
   done (Akio Itoh's fix, found with his DEUNA; `t83`). The logical
   console's memory array configuration (function 13) - done (`t84`).
+- The 8600's own diagnostics, from DEC's field service tapes
+  (`tools/ansitap.py`, `tests/edsaa/mkdiagdisk.py`; README, *Running the
+  8600 diagnostics*) - EDKAX, the CPU kernel exerciser: done in simulation
+  for what the core has - the 8600's registers (MDECC, MENA, MCCTL, DFI,
+  ESPA, ESPD; NICR write-only), the machine check frame as EDKAX reads it
+  (EVMQSAV the E-box's last reference, `t93`), the logical console's slot
+  mask, the console reboot (CRBT: TODR stops, `t92`), a machine check
+  putting back only the I-box's register log, PAMACC writing the entry it
+  names (`t94`). Left: what needs the console's processor and program
+  (command strings, the console RL02), the EMM, or fault insertion: bad
+  cache parity forced through MDCTL (test 15), the SBI's parity reversed
+  by the SBIA's diagnostic register (test 16, and EDCLA) - the last one
+  the SBIA model could learn.
 - A DZ11 on the Unibus - done in simulation, the board next
   (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
