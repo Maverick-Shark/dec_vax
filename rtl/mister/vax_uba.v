@@ -11,10 +11,11 @@
 //  Address space. Registers at 2000 6000 (SBI longword 800 1800): the SBI
 //  longword address <14:11> is the TR, <10:0> the register:
 //
-//    000 CNFGR <31:26> SBI faults (never set here), <23> adapter power down,
-//              <22> adapter power up, <18> Unibus INIT asserted, <17> Unibus
-//              power down, <16> Unibus initialization complete (write 1 to
-//              clear), <7:0> adapter code 28 + adapter number
+//    000 CNFGR <31:26> SBI faults (read only, see below), <23> adapter
+//              power down, <22> adapter power up, <18> Unibus INIT
+//              asserted, <17> Unibus power down, <16> Unibus initialization
+//              complete (write 1 to clear), <7:0> adapter code 28 + adapter
+//              number
 //    001 CR    <30:26> map register disable, <6> interrupt field switch,
 //              <5> BR interrupt enable, <4> Unibus to SBI error interrupt
 //              enable, <3> SBI to Unibus error interrupt enable, <2>
@@ -46,8 +47,9 @@
 //
 //  (TD 2.5.1, 2.9; offsets 080-7FC, FC0-FFC and 1000-1FFC are reserved:
 //  no response.) The registers take reads of any length and return the
-//  longword; writes write the longword; a write to FMER, FUBAR or a BRRVR
-//  gets an error confirmation, so does an extended function (TD 3.4.7.2).
+//  longword; they "can only be written as longwords" (TD 2.9): a write of
+//  a byte or a word gets an error confirmation, so does a write to FMER,
+//  FUBAR or a BRRVR, and an extended function (TD 3.4.7.2).
 //
 //  Unibus space: SBI address <27> and <18> set, <26:19> clear, <17:16> the
 //  adapter number: 2010 0000 - 2013 FFFF for Unibus 0, SBI address <15:0>
@@ -118,10 +120,19 @@
 //  lines. The cycles are four phase handshakes: MSYN with address, control
 //  and data, SSYN (with read data) until MSYN goes away.
 //
-//  Not modelled: SBI parity and faults (an interlock write masked without
-//  the interlock read gets no confirmation instead of the interlock
-//  sequence fault; this SBIA sends no interlock functions anyway), the
-//  adapter's own power supply (AD PDN, AD PUP never set), Unibus parity
+//  SBI faults (TD 2.2.6.5, 2.9.1, 2.10.8, 3.4.11): nothing goes wrong on
+//  this SBI by itself; the SBIA's maintenance register forces the faults
+//  (vax_sbi.v), and the adapter detects them as a nexus does: a cycle with
+//  bad parity (CNFGR<31>), the write data of a write to it that does not
+//  come (<30>: no confirmation, nothing written), read data for its ID
+//  while it has no read out (<29>), an interlock write masked to Unibus
+//  space without the interlock read (<28>: no confirmation), read data it
+//  sends that meets another transmitter (<27> and <26>). The bit is set
+//  unless SBI FAULT is asserted already, the adapter asserts FAULT for a
+//  cycle, and the bits stay while FAULT does (the SBIA's fault latch holds
+//  it) and clear when it goes.
+//
+//  Not modelled: the adapter's own power supply (AD PDN, AD PUP never set), Unibus parity
 //  (PB) except the data path parity error this adapter makes, read data
 //  timeouts and error confirmations from memory (the SBIA never gives
 //  them), DMA to SBI I/O space (nothing on this SBI takes it; a buffered
@@ -158,6 +169,15 @@ module vax_uba #(
 	output reg        nx_rds,        // with nx_ack: read data substitute
 	output reg [31:0] nx_rdat,
 	input             sbi_unjam,
+
+	// SBI faults (vax_sbi.v): what this adapter detects, and FAULT
+	input             sbi_fault,     // the SBI FAULT line
+	input             sbi_pe,        // one clock: a cycle with bad parity
+	input             sbi_wsq,       // the write data of sbi_cmd: tag 111
+	input             sbi_mxt,       // the read data meets another transmitter
+	input             sbi_urd,       // one clock: read data for ID sbi_mid
+	input       [4:0] sbi_mid,
+	output reg        flt,           // one clock: this adapter asserts FAULT
 
 	// SBI: the adapter as master (DMA through the SBIA)
 	output reg        dm_req,
@@ -259,6 +279,8 @@ module vax_uba #(
 	end
 
 	/* -------------------------------------------------------- registers */
+	reg   [5:0] flt_q;                               // CNFGR<31:26> SBI faults
+	reg   [5:0] f_det;                               // (blocking) detected now
 	reg         cf_ubinit, cf_ubpdn, cf_ubic;        // CNFGR<18:16>
 	localparam  cf_adpdn = 1'b0, cf_adpup = 1'b0;    // no power supply here
 	reg   [4:0] cr_mrd;
@@ -278,8 +300,8 @@ module vax_uba #(
 	                  E_UBSTO = 11'h002, E_SSYNTO = 11'h001;
 
 	wire  [7:0] code  = {6'b001010, UBN};
-	wire [31:0] cnfgr = {8'd0, cf_adpdn, cf_adpup, 3'd0, cf_ubinit, cf_ubpdn,
-	                     cf_ubic, 8'd0, code};
+	wire [31:0] cnfgr = {flt_q, 2'd0, cf_adpdn, cf_adpup, 3'd0, cf_ubinit,
+	                     cf_ubpdn, cf_ubic, 8'd0, code};
 	wire [31:0] cr_q  = {1'b0, cr_mrd, 19'd0, cr_ifs, cr_brie, cr_usefie,
 	                     cr_suefie, cr_cnfie, cr_upf, 1'b0};
 	wire [31:0] sr_q  = {4'd0, 4'd0, 13'd0, sr};     // BRRVR full: never seen
@@ -343,6 +365,7 @@ module vax_uba #(
 	reg         adi;                         // adapter init written
 
 	wire        c_err = !(f_rd || f_wr) || (me_u && !um_ok) ||
+	                    (me_r && f_wr && sbi_msk != 4'b1111) ||
 	                    (me_r && a_reg && f_wr &&
 	                     (rn[4:2] == 3'b001 || rn[4:2] == 3'b011));
 	wire        c_loc = me_r && a_reg && (rn[4:2] == 3'b000);
@@ -508,12 +531,15 @@ module vax_uba #(
 		mw_en  <= 1'b0;
 		bw_en  <= 1'b0;
 		me_d   <= me && !taken;
+		flt    <= 1'b0;
 		sr_set = 11'd0;
 		sr_clr = 11'd0;
 		e_dma  = 1'b0;
 		e_bit  = 11'd0;
+		f_det  = 6'd0;
 
 		if (rst) begin
+			flt_q <= 6'd0;
 			cf_ubinit <= 1'b0; cf_ubpdn <= 1'b0; cf_ubic <= 1'b1;
 			cr_mrd <= 5'd0; cr_ifs <= 1'b0; cr_brie <= 1'b0;
 			cr_usefie <= 1'b0; cr_suefie <= 1'b0; cr_cnfie <= 1'b0;
@@ -598,7 +624,15 @@ module vax_uba #(
 					taken  <= 1'b1;
 					nx_err <= 1'b1;
 				end else if (c_flt) begin
-					taken  <= 1'b1;          // no confirmation
+					// interlock sequence fault: no confirmation
+					taken  <= 1'b1;
+					f_det   = f_det | 6'b000100;
+				end else if (c_acc && f_wr && sbi_wsq) begin
+					// the write data never comes (its tag is 111): a
+					// write sequence fault, no confirmation, nothing
+					// written
+					taken  <= 1'b1;
+					f_det   = f_det | 6'b010000;
 				end else if (c_acc) begin
 					taken <= 1'b1;
 					if (c_cw) begin
@@ -1563,6 +1597,28 @@ module vax_uba #(
 					sr_set = sr_set | e_bit;
 			end
 			sr <= (sr & ~sr_clr) | sr_set;
+
+			/* --------------------------------------- SBI faults */
+			// (TD 2.9.1, 2.10.8, 3.4.11) parity is checked on every SBI
+			// cycle; read data for this adapter's ID with no read of
+			// its own out is unexpected; read data it sends that meets
+			// another transmitter is a multiple transmitter fault (it
+			// was transmitting: XMT FLT too). A fault sets its CNFGR
+			// bit, unless FAULT is asserted already, and the adapter
+			// asserts FAULT for a cycle; the bits stay while FAULT does
+			// and clear when it goes
+			if (sbi_pe)
+				f_det = f_det | 6'b100000;
+			if (sbi_urd && sbi_mid == {1'b0, TR} && !(dm_req && !dm_fn[1]))
+				f_det = f_det | 6'b001000;
+			if (nx_ack && sbi_mxt && me && f_rd)
+				f_det = f_det | 6'b000011;
+			if (f_det != 6'd0) begin
+				flt <= 1'b1;
+				if (!sbi_fault)
+					flt_q <= f_det;
+			end else if (!sbi_fault && !flt)
+				flt_q <= 6'd0;
 		end
 	end
 

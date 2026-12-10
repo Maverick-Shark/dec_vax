@@ -75,15 +75,59 @@
 //  EBox reads the level's vector register (2008 0080 + 4 * (IPL - 10)); for
 //  IPL 14-17 that is an interrupt summary read on the SBI, and the vector
 //  is 100 + 40 * (IPL - 14) + 4 * TR of the responding nexus with the
-//  highest priority (the lowest TR); no response gives 0, a passive
-//  release. The other levels have fixed vectors: 50, 58, 5C or 60, 64.
+//  highest priority (the lowest TR). The vector is built from whatever
+//  answers (TD 3.6.5.7, figure 3-16): with no answer the TR field is 0, so
+//  a passive release goes through 100, 140, 180 or 1C0. The other levels
+//  have fixed vectors: 50, 58, 5C (SBI fault) or 60 (adapter error), 64.
 //
-//  Not modelled: the SBI silo (reads as zero), the silo comparator's
-//  conditional lock modes (the unconditional one counts SBI cycles and
-//  locks), parity errors and the maintenance register's fault injection,
-//  loopback mode, SBI fault/alert/fail from nexus, the unjam sequence
-//  (nothing in this model can jam the SBI), the DMA buffers working in
-//  parallel (one command at a time is taken).
+//  SBI faults (TD 1.6, 2.2.5, 3.14.10, 3.14.12; DW780 TD 2.2.6.5, 2.9.1).
+//  Every nexus checks every SBI cycle; one that detects a fault asserts SBI
+//  FAULT for a cycle, and this adapter's fault latch (FS<19>) then holds
+//  the line until software writes 1 to it. While FAULT is asserted every
+//  nexus keeps the fault bits of the faulty cycle (FS<31:26,23:22> here,
+//  CNFGR<31:26> in the DW780 and the RH780); they clear when FAULT goes.
+//  With FS<18> set the latch interrupts at IPL 1C, vector 5C. Nothing in
+//  this model goes wrong by itself: the faults are the ones the
+//  maintenance register forces.
+//
+//    MAINT<31>,<11>  bad P0 (tag, ID, mask) or P1 (data) parity on what the
+//                    adapter transmits: no nexus takes the CPU's command
+//                    (nor this adapter's receiver), every nexus sees an SBI
+//                    parity fault (here FS<31>, <22> or <23>, <26>), and the
+//                    CPU transaction is retried until the SBI timeout. An
+//                    interrupt summary read gets no answer (the TR 0 vector),
+//                    unless the adapter answers it itself (MAINT<01>), with
+//                    bad parity too: retried until the timeout.
+//    MAINT<30>       write data tag 111: the nexus written detects a write
+//                    sequence fault and never acknowledges the data (this
+//                    adapter's receiver too, for SBI memory space): timeout.
+//    MAINT<29>       read data with the maintenance ID (MAINT<27:23>), from
+//                    the write that sets the bit and every SBI cycle while
+//                    it stays set: unexpected read data in that nexus (here,
+//                    FS<29>, if the ID is 10000 and no CPU read is pending).
+//    MAINT<28>       after a CPU read's command/address the adapter sends a
+//                    tag 111 with the maintenance ID: the read data meets it,
+//                    the nexus sending it detects a multiple transmitter
+//                    fault (so does this adapter), and the data never
+//                    arrives: read data timeout. A CPU write's data is
+//                    garbled the same way: a write sequence fault.
+//    MAINT<08>       a CPU read times out (read data timeout) as soon as its
+//                    command/address is acknowledged.
+//
+//  Loopback (DCR<2>): a CPU transaction to SBI memory space goes out with
+//  SBI address bits <26:25> inverted (physical address <28:27>), and this
+//  adapter's receiver takes it as DMA to that other address (TD table
+//  3-19).
+//
+//  Not modelled: the SBI silo (reads as zero; FS<16> follows the fault
+//  latch), the silo comparator's conditional lock modes (the unconditional
+//  one counts SBI cycles and locks), parity errors on the ABus side, DCR<1>
+//  (state machine parity error) and <3> (force quadword data), MAINT<03:02>
+//  (forced TR) and <00> (use the maintenance ID), forced faults on the DMA
+//  read data the adapter returns to a master (sent as it is), the interlock
+//  sequence fault of this adapter's receiver, SBI alert and fail from
+//  nexus, the unjam sequence (nothing in this model can jam the SBI), the
+//  DMA buffers working in parallel (one command at a time is taken).
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -126,6 +170,17 @@ module vax_sbi #(
 	input             nx_err,        // error confirmation
 	input             nx_rds,        // with nx_ack: read data substitute
 	input      [31:0] nx_rdat,
+
+	// SBI faults: the FAULT line, and what the forced faults put on the
+	// SBI for the nexus to detect
+	output            sbi_fault,     // SBI FAULT: the fault latch, or a nexus
+	output reg        sbi_pe,        // one clock: a transmission, bad parity
+	output            sbi_wsq,       // with sbi_cmd (write): data tag 111
+	output            sbi_mxt,       // with sbi_cmd (read): the read data
+	                                 // meets another transmission
+	output reg        sbi_urd,       // one clock: read data for ID sbi_mid
+	output      [4:0] sbi_mid,       // MAINT<27:23>, the maintenance ID
+	input             nx_flt,        // a nexus asserts FAULT (one clock)
 
 	// SBI: a nexus master's transaction (DMA), held until dm_done or dm_nr
 	input             dm_req,
@@ -198,6 +253,9 @@ module vax_sbi #(
 	reg         er_cnf;         // SBIER<08> CPU SBI error confirmation
 	reg  [27:0] toadr;          // TOADR<27:0>
 	reg         fs_ie;          // FS<18> fault interrupt enable
+	reg         fs_latch;       // FS<19> fault latch
+	reg   [7:0] fs_flt;         // FS<31:26>, <23:22>: the faulty cycle
+	reg         fs_slock;       // FS<16> fault silo lock
 	reg  [15:0] sc;             // SC<31:16>: lock, IE, uncond, code, cmd, tag, count
 	reg  [15:0] sc_mtr;         // SC<15:0> maintenance TR (write only)
 	reg  [31:0] mt;             // maintenance register
@@ -206,6 +264,25 @@ module vax_sbi #(
 	reg   [4:0] dbuf_id [0:3];  // DMA ID
 
 	localparam [31:0] MT_RW = 32'hFF80091F;
+
+	// SBI faults, as fs_flt holds them: FS<31:26>, <23:22>
+	localparam [7:0] F_PAR = 8'h80, F_WSQ = 8'h40, F_URD = 8'h20,
+	                 F_MXT = 8'h08, F_XMT = 8'h04, F_P1  = 8'h02,
+	                 F_P0  = 8'h01;
+	wire        pe_f = mt[31] | mt[11];             // parity reversed
+	// what this adapter sees when it transmits with reversed parity
+	wire  [7:0] f_pe = F_PAR | F_XMT | (mt[11] ? F_P1 : 8'h00) |
+	                   (mt[31] ? F_P0 : 8'h00);
+	reg   [7:0] f_own;          // (blocking) faults detected here this clock
+	reg   [7:0] f_own_q;        // ... a clock later, with the nexus'
+	reg   [2:0] f_xmt;          // this adapter sent a forced fault lately
+	reg   [1:0] fs_win;         // the faulty cycle's bits still gather
+	reg         fs_clr;         // (blocking) FS<19> written 1
+	reg         urd_w;          // (blocking) MAINT<29> written 1
+	reg   [4:0] urd_id;         // ... with this maintenance ID
+
+	assign sbi_fault = fs_latch | nx_flt;
+	assign sbi_mid   = mt[27:23];
 
 	// the command and length a transaction loads into ERRSUM<31:26>:
 	// read 0001 or write mask 1101
@@ -253,7 +330,8 @@ module vax_sbi #(
 		5'h0B: reg_q = {27'd0, dbuf_id[3]};
 		5'h0D: reg_q = {19'h0, er_tmo, er_sta, 1'b0, er_cnf, 8'h00};
 		5'h0E: reg_q = {4'h0, rd_toadr};
-		5'h0F: reg_q = {13'h0, fs_ie, 2'b00, 16'h0000};
+		5'h0F: reg_q = {fs_flt[7:2], 2'b00, fs_flt[1:0], 2'b00, fs_latch,
+		                fs_ie, sbi_fault, fs_slock, 16'h0000};
 		5'h10: reg_q = {sc, 16'h0000};
 		5'h11: reg_q = mt & MT_RW;
 		default: reg_q = 32'd0;     // silo, unjam, quadclear
@@ -266,7 +344,7 @@ module vax_sbi #(
 	                    |req5 | (mreq & sc_mtr[5]), |req4 | (mreq & sc_mtr[4])};
 	wire        alert = mreq & sc_mtr[3];
 	wire        comp  = sc[15] & sc[14];            // SC<31> lock and <30> IE
-	wire        flt_e = local_err;                  // (no SBI faults here)
+	wire        flt_e = local_err | (fs_latch & fs_ie);
 
 	assign ipl = !csr[2] ? 5'h00 :
 	             flt_e   ? 5'h1C :
@@ -297,8 +375,7 @@ module vax_sbi #(
 		4'hB: vec_q = 32'h58;                       // SBI alert
 		4'hC: vec_q = local_err ? 32'h60 : 32'h5C;  // adapter error, SBI fault
 		4'hE: vec_q = 32'h64;                       // SBI fail
-		default: vec_q = (isr_tr != 4'd0) ?
-		           {23'd0, 1'b1, lr[1:0], isr_tr, 2'b00} : 32'd0;
+		default: vec_q = {23'd0, 1'b1, lr[1:0], isr_tr, 2'b00};  // TR 0: none
 		endcase
 	end
 
@@ -315,6 +392,12 @@ module vax_sbi #(
 	reg  [31:0] t_wdat;
 	reg   [3:0] t_msk;
 	reg         t_qclr;         // a quadclear: two longwords of zeros
+	reg         t_pe;           // sent with reversed parity: nobody takes it
+	reg         t_wsq;          // its write data garbled (tag 111)
+	reg         t_mxt;          // its read data will meet the maintenance ID
+	reg         t_rto;          // MAINT<08>: read data timeout at once
+	reg         rpend;          // acknowledged, waiting for read data that
+	                            // will not come (SBIER<11:10> = 10)
 
 	wire        tmo_lim = dcr_short ? (tmo == 10'd8) : (tmo == 10'd512);
 	wire        t_mem   = !t_adr[27];       // SBI memory space: the receiver
@@ -323,11 +406,49 @@ module vax_sbi #(
 	reg         cr_ack, cr_bad, cr_busy;
 	reg  [31:0] cr_rdat;
 
-	assign sbi_cmd  = (st == S_SBI) && !t_mem;
+	assign sbi_cmd  = (st == S_SBI) && !t_mem && !t_pe && !rpend;
 	assign sbi_fn   = t_fn;
 	assign sbi_adr  = t_adr;
 	assign sbi_msk  = t_msk;
 	assign sbi_wdat = t_wdat;
+	assign sbi_wsq  = t_wsq;
+	assign sbi_mxt  = t_mxt;
+
+	// loopback (DCR<2>): SBI memory space goes out with SBI address
+	// <26:25> inverted
+	function [27:0] lpbk(input [27:0] a);
+		lpbk = (dcr[1] && !a[27]) ? (a ^ 28'h6000000) : a;
+	endfunction
+
+	// a CPU transaction (SBI address a, a write if w) goes out on the SBI:
+	// what the maintenance register does to it
+	task sbi_go(input w, input [27:0] a);
+		begin
+			t_pe  <= pe_f;
+			t_wsq <= w && (mt[30] || mt[28]);
+			t_mxt <= !w && mt[28];
+			t_rto <= !w && mt[8];
+			rpend <= 1'b0;
+			tmo   <= 10'd0;
+			bsy   <= 1'b0;
+			st    <= S_SBI;
+			if (pe_f) begin
+				// every receiver, this one too, sees the bad parity
+				sbi_pe <= 1'b1;
+				f_own   = f_own | f_pe;
+				f_xmt  <= 3'd7;
+			end else if (w && (mt[30] || mt[28])) begin
+				// the write data's tag is 111; with MAINT<28> its ID is
+				// not the one sent either. This adapter's receiver
+				// expects the data of a memory-space write.
+				f_xmt <= 3'd7;
+				if (mt[28])
+					f_own = f_own | F_MXT | F_XMT;
+				if (!a[27])
+					f_own = f_own | F_WSQ | F_XMT;
+			end
+		end
+	endtask
 
 	assign rdat = (cyc && q_ack) ? q : 32'd0;
 	assign ack  = cyc && q_ack;
@@ -365,7 +486,8 @@ module vax_sbi #(
 	// a clock after it is set and drops dm_req only then: that clock is not
 	// a new command.
 	wire        c_dm   = dm_req && !dm_done;
-	wire        c_cpu  = !c_dm && st == S_SBI && t_mem && !cr_ack;
+	wire        c_cpu  = !c_dm && st == S_SBI && t_mem && !cr_ack &&
+	                     !t_pe && !t_wsq && !rpend;
 	wire  [3:0] c_fn   = c_dm ? dm_fn  : t_fn;
 	wire [27:0] c_adr  = c_dm ? dm_adr : t_adr;
 	wire        c_ilkr = (c_fn == 4'b0100);         // interlock read masked
@@ -390,8 +512,18 @@ module vax_sbi #(
 		sbi_unjam <= 1'b0;
 		dm_busy <= 1'b0;
 		cr_busy <= 1'b0;
+		sbi_pe  <= 1'b0;
+		sbi_urd <= 1'b0;
 		es_set = 15'd0;
 		es_clr = 15'd0;
+		f_own  = 8'd0;
+		fs_clr = 1'b0;
+		urd_w  = 1'b0;
+		urd_id = 5'd0;
+		if (f_xmt != 3'd0)
+			f_xmt <= f_xmt - 3'd1;
+		if (fs_win != 2'd0)
+			fs_win <= fs_win - 2'd1;
 		if (rst) begin
 			// processor initialization: the adapter as the console
 			// leaves it after a boot
@@ -416,6 +548,17 @@ module vax_sbi #(
 			er_cnf    <= 1'b0;
 			toadr     <= 28'd0;
 			fs_ie     <= 1'b0;
+			fs_latch  <= 1'b0;
+			fs_flt    <= 8'd0;
+			fs_slock  <= 1'b0;
+			fs_win    <= 2'd0;
+			f_xmt     <= 3'd0;
+			f_own_q   <= 8'd0;
+			t_pe      <= 1'b0;
+			t_wsq     <= 1'b0;
+			t_mxt     <= 1'b0;
+			t_rto     <= 1'b0;
+			rpend     <= 1'b0;
 			sc        <= 16'd0;
 			sc_mtr    <= 16'd0;
 			mt        <= 32'd0;
@@ -474,13 +617,31 @@ module vax_sbi #(
 					// zeros, on the SBI
 					t_we   <= 1'b1;
 					t_fn   <= wdat[31:28];
-					t_adr  <= wdat[27:0];
+					t_adr  <= lpbk(wdat[27:0]);
 					t_wdat <= 32'd0;
 					t_msk  <= 4'b1111;
 					t_qclr <= 1'b1;
-					tmo    <= 10'd0;
-					bsy    <= 1'b0;
-					st     <= S_SBI;
+					sbi_go(1'b1, lpbk(wdat[27:0]));
+				end else if (in_local && !we && vec_br && pe_f) begin
+					// an interrupt summary read sent with reversed
+					// parity: no nexus takes it and the answer has no
+					// TR bit - unless this adapter answers it itself
+					// (MAINT<01>), with bad parity too: it is sent
+					// again and again until the SBI timeout
+					if (mt[1]) begin
+						t_we   <= 1'b0;
+						t_adr  <= la;
+						t_qclr <= 1'b0;
+						sbi_go(1'b0, la);
+					end else begin
+						sbi_pe <= 1'b1;
+						f_own   = f_own | f_pe;
+						f_xmt  <= 3'd7;
+						q      <= {23'd0, 1'b1, lr[1:0], 6'd0};
+						q_ack  <= 1'b1;
+						q_bad  <= 1'b0;
+						st     <= S_DONE;
+					end
 				end else if (in_local) begin
 					q     <= is_reg ? reg_q : vec_q;
 					q_ack <= 1'b1;
@@ -509,14 +670,24 @@ module vax_sbi #(
 							er_sta <= 2'd0;
 							er_cnf <= 1'b0;
 						end
-						5'h0F: fs_ie <= wdat[18];
+						5'h0F: begin
+							fs_ie <= wdat[18];
+							if (wdat[19])
+								fs_clr = 1'b1;  // the fault latch
+						end
 						5'h10: begin
 							sc[14:0] <= wdat[30:16];
 							if (wdat[19:16] != 4'hF)
 								sc[15] <= 1'b0;
 							sc_mtr   <= wdat[15:0];
 						end
-						5'h11: mt <= wdat & MT_RW;
+						5'h11: begin
+							mt <= wdat & MT_RW;
+							if (wdat[29]) begin
+								urd_w  = 1'b1;
+								urd_id = wdat[27:23];
+							end
+						end
 						5'h12: sbi_unjam <= 1'b1;
 						default: ;  // read-only
 						endcase
@@ -525,43 +696,60 @@ module vax_sbi #(
 					// or a longword, writes carry their mask
 					t_we   <= we;
 					t_fn   <= we ? 4'b0010 : 4'b0001;
-					t_adr  <= la;
+					t_adr  <= lpbk(la);
 					t_wdat <= wdat;
 					t_msk  <= we ? sel : (len_now == 2'b01 ? 4'b0011 :
 					          len_now == 2'b10 ? 4'b1100 : 4'b1111);
 					t_qclr <= 1'b0;
-					tmo    <= 10'd0;
-					bsy    <= 1'b0;
-					st     <= S_SBI;
+					sbi_go(we, lpbk(la));
 				end
 			end
 
 			S_SBI: begin
 				if (nx_busy || cr_busy)
 					bsy <= 1'b1;
-				if (cr_ack) begin
+				if ((cr_ack || (!t_mem && nx_ack && !rpend)) && t_mxt) begin
+					// the read data met the maintenance ID's
+					// transmission (MAINT<28>): a multiple transmitter
+					// fault, and no read data arrives; the timer starts
+					// again for the read data
+					cr_ack <= 1'b0;
+					f_own   = f_own | F_MXT | F_XMT;
+					f_xmt  <= 3'd7;
+					rpend  <= 1'b1;
+					tmo    <= 10'd0;
+				end else if ((cr_ack || (!t_mem && nx_ack && !rpend)) && t_rto) begin
+					// MAINT<08>: the read data timer expires at once
+					cr_ack <= 1'b0;
+					if (!es_lock) begin
+						er_tmo <= 1'b1;
+						er_sta <= 2'b10;
+					end
+					cpu_error;
+				end else if (cr_ack) begin
 					// this adapter's receiver answered
 					cr_ack <= 1'b0;
 					q      <= t_we ? 32'd0 : cr_rdat;
 					q_bad  <= cr_bad && !t_we;
 					q_ack  <= 1'b1;
 					st     <= S_DONE;
-				end else if (!t_mem && nx_ack) begin
+				end else if (!t_mem && nx_ack && !rpend) begin
 					q     <= t_we ? 32'd0 : nx_rdat;
 					q_bad <= nx_rds && !t_we;   // read data substitute
 					q_ack <= 1'b1;
 					st    <= S_DONE;
-				end else if (!t_mem && nx_err) begin
+				end else if (!t_mem && nx_err && !rpend) begin
 					// error confirmation
 					if (!es_lock)
 						er_cnf <= 1'b1;
 					cpu_error;
 				end else if (tick && !dcr[3] && !(t_mem && rs != R_IDLE)) begin
 					if (tmo_lim) begin
-						// SBI timeout
+						// SBI timeout: no acknowledge (no response or
+						// busy), or no read data after it
 						if (!es_lock) begin
 							er_tmo <= 1'b1;
-							er_sta <= {1'b0, bsy | nx_busy};
+							er_sta <= rpend ? 2'b10 : {1'b0, bsy | nx_busy};
 						end
 						cpu_error;
 					end else
@@ -664,6 +852,42 @@ module vax_sbi #(
 			endcase
 
 			es_dma <= (es_dma & ~es_clr) | es_set;
+
+			/* ------------------------------------- SBI faults */
+			// MAINT<29>: read data with the maintenance ID, from the
+			// write that sets it and every SBI cycle while it stays
+			// set; with this adapter's own ID and no CPU read pending
+			// it is unexpected here too
+			if (urd_w || (mt[29] && tick)) begin
+				sbi_urd <= 1'b1;
+				f_xmt   <= 3'd7;
+				if ((urd_w ? urd_id : mt[27:23]) == 5'b10000 &&
+				    !(st == S_SBI && !t_we))
+					f_own = f_own | F_URD | F_XMT;
+			end
+
+			// what this adapter detects is taken a clock late, with the
+			// nexus' detections of the same cycle (they see it a clock
+			// after it is sent). The first fault sets the latch, which
+			// holds SBI FAULT, and records the faulty cycle (FS<26>: this
+			// adapter was transmitting); the bits of that cycle gather for
+			// a few clocks, then stay until the latch is cleared
+			f_own_q <= f_own;
+			if (f_own_q != 8'd0 || nx_flt) begin
+				if (!fs_latch) begin
+					fs_flt <= f_own_q |
+					          ((nx_flt && f_xmt != 3'd0) ? F_XMT : 8'h00);
+					fs_win <= 2'd3;
+				end else if (fs_win != 2'd0)
+					fs_flt <= fs_flt | f_own_q |
+					          ((nx_flt && f_xmt != 3'd0) ? F_XMT : 8'h00);
+				fs_latch <= 1'b1;
+				fs_slock <= 1'b1;
+			end else if (fs_clr) begin
+				fs_latch <= 1'b0;
+				fs_flt   <= 8'd0;
+				fs_slock <= 1'b0;
+			end
 		end
 	end
 

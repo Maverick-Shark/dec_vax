@@ -22,9 +22,11 @@
 //
 //  Registers (TD 3.6):
 //
-//    00 CSR  <31:26> SBI faults (never set), <23> adapter power down,
-//            <22> adapter power up (write 1 to clear), <7:0> adapter
-//            code 20
+//    00 CSR  <31:26> SBI faults: <31> parity, <30> write sequence, <29>
+//            unexpected read data, <27> multiple transmitter, <26>
+//            transmitter during the fault (read only, see below), <23>
+//            adapter power down, <22> adapter power up (write 1 to
+//            clear), <7:0> adapter code 20
 //    04 CR   <3> maintenance mode, <2> interrupt enable, <1> abort data
 //            transfer, <0> initialize (reads 0); a write with <0> set
 //            initializes the adapter and writes <3> as well
@@ -92,10 +94,21 @@
 //  IE clear, status and byte counters clear, no power-up interrupt pending;
 //  VAR 0. The map registers keep what was written (0 after power-up).
 //
-//  Not modelled: SBI parity and faults, maintenance mode's simulated
-//  Massbus signals (DR<27:24>) and the parity inversion bits, reverse
-//  transfers (tape), corrected read data, read data timeouts and error
-//  confirmations from memory (the SBIA never gives them).
+//  SBI faults (TD 2.8.5.5, 3.6.1, 4.2.10): nothing goes wrong on this SBI
+//  by itself; the SBIA's maintenance register forces the faults
+//  (vax_sbi.v), and the adapter detects them as a nexus does: a cycle with
+//  bad parity (CSR<31>), the write data of a write to it that does not come
+//  (<30>: no confirmation, the write is not done), read data for its ID
+//  while it has no read out (<29>), read data it sends that meets another
+//  transmitter (<27> and <26>). The bit is set unless SBI FAULT is
+//  asserted already, the adapter asserts FAULT for a cycle, and the bits
+//  stay while FAULT does (the SBIA's fault latch holds it) and clear when
+//  it goes.
+//
+//  Not modelled: maintenance mode's simulated Massbus signals (DR<27:24>)
+//  and the parity inversion bits, reverse transfers (tape), corrected read
+//  data, read data timeouts and error confirmations from memory (the SBIA
+//  never gives them).
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -121,6 +134,15 @@ module vax_mba #(
 	output reg        nx_err,        // one clock: error confirmation
 	output reg [31:0] nx_rdat,
 	input             sbi_unjam,
+
+	// SBI faults (vax_sbi.v): what this adapter detects, and FAULT
+	input             sbi_fault,     // the SBI FAULT line
+	input             sbi_pe,        // one clock: a cycle with bad parity
+	input             sbi_wsq,       // the write data of sbi_cmd: tag 111
+	input             sbi_mxt,       // the read data meets another transmitter
+	input             sbi_urd,       // one clock: read data for ID sbi_mid
+	input       [4:0] sbi_mid,
+	output reg        flt,           // one clock: this adapter asserts FAULT
 
 	// SBI: the adapter as master (DMA to memory through the SBIA)
 	output reg        dm_req,
@@ -184,6 +206,8 @@ module vax_mba #(
 
 	/* -------------------------------------------------------- registers */
 	reg         csr_pu, csr_pd;
+	reg   [5:0] flt_q;               // CSR<31:26>: PE WS URD 0 MT XMTFLT
+	reg   [5:0] f_det;               // (blocking) faults detected this clock
 	reg         cr_mm, cr_ie, cr_abort;
 	reg         sr_dtbusy, sr_nrconf, sr_pge, sr_ned, sr_dtcomp,
 	            sr_dtabt, sr_dlt, sr_wcku, sr_wckl, sr_mxf, sr_mbexc,
@@ -231,7 +255,7 @@ module vax_mba #(
 	reg  [31:0] int_q;
 	always @* begin
 		case (la[2:0])
-		3'd0: int_q = {8'd0, csr_pd, csr_pu, 14'd0, 8'h20};
+		3'd0: int_q = {flt_q, 2'd0, csr_pd, csr_pu, 14'd0, 8'h20};
 		3'd1: int_q = {28'd0, cr_mm, cr_ie, cr_abort, 1'b0};
 		3'd2: int_q = sr_q;
 		3'd3: int_q = {15'd0, var_r};
@@ -314,12 +338,15 @@ module vax_mba #(
 		map_we  <= 1'b0;
 		me_d    <= me && !taken;
 		mb_wclk <= 1'b0;
+		flt     <= 1'b0;
 		s_push  = 1'b0;
 		s_pop   = 1'b0;
 		s_din   = 8'd0;
+		f_det   = 6'd0;
 
 		if (rst) begin
 			csr_pu <= 1'b0; csr_pd <= 1'b0;
+			flt_q  <= 6'd0;
 			cr_mm <= 1'b0; cr_ie <= 1'b0; cr_abort <= 1'b0;
 			sr_dtbusy <= 1'b0; sr_nrconf <= 1'b0; sr_pge <= 1'b0;
 			sr_ned <= 1'b0; sr_dtcomp <= 1'b0;
@@ -349,6 +376,11 @@ module vax_mba #(
 				if (!f_ok) begin
 					// longword references only (TD 3.6, 4.2.7)
 					nx_err <= 1'b1;
+				end else if (f_wr && sbi_wsq) begin
+					// the write data never comes (its tag is 111): a
+					// write sequence fault, no confirmation (TD 4.2.8,
+					// WD ERR)
+					f_det = f_det | 6'b010000;
 				end else if (a_ext) begin
 					// a drive register: the Massbus control bus
 					mb_ds   <= la[7:5];
@@ -733,6 +765,28 @@ module vax_mba #(
 				cr_abort <= 1'b0;
 				csr_pu   <= 1'b0;
 			end
+
+			/* --------------------------------------- SBI faults */
+			// (TD 2.8.5.5, 3.6.1, 4.2.10) parity is checked on every
+			// SBI cycle; read data for this adapter's ID with no read
+			// of its own out is unexpected; read data it sends that
+			// meets another transmitter is a multiple transmitter fault
+			// (it was transmitting: XMTFLT too). A fault sets its CSR
+			// bit, unless FAULT is asserted already, and the adapter
+			// asserts FAULT for a cycle; the bits stay while FAULT does
+			// and clear when it goes
+			if (sbi_pe)
+				f_det = f_det | 6'b100000;
+			if (sbi_urd && sbi_mid == {1'b0, TR} && !(dm_req && !dm_fn[1]))
+				f_det = f_det | 6'b001000;
+			if (nx_ack && sbi_mxt && me && f_rd)
+				f_det = f_det | 6'b000011;
+			if (f_det != 6'd0) begin
+				flt <= 1'b1;
+				if (!sbi_fault)
+					flt_q <= f_det;
+			end else if (!sbi_fault && !flt)
+				flt_q <= 6'd0;
 		end
 	end
 

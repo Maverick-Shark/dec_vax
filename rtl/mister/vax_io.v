@@ -330,6 +330,9 @@ module vax_io #(
 	wire        dm_done, dm_nr, dm_busy, dm_rds, dm_idle;
 	wire [63:0] dm_rdat;
 	wire        sb_unjam;
+	wire        sb_fault, sb_pe, sb_wsq, sb_mxt, sb_urd;   // SBI faults
+	wire  [4:0] sb_mid;
+	wire        uba_flt, mba_flt;
 	wire        dm_req;
 	wire  [3:0] dm_fn, dm_msk, dm_msk2;
 	wire [27:0] dm_adr;
@@ -363,6 +366,13 @@ module vax_io #(
 		.nx_err   (nx_err),
 		.nx_rds   (nx_rds),
 		.nx_rdat  (nx_rdat),
+		.sbi_fault(sb_fault),
+		.sbi_pe   (sb_pe),
+		.sbi_wsq  (sb_wsq),
+		.sbi_mxt  (sb_mxt),
+		.sbi_urd  (sb_urd),
+		.sbi_mid  (sb_mid),
+		.nx_flt   (uba_flt | mba_flt),
 		.dm_req   (dm_req),
 		.dm_fn    (dm_fn),
 		.dm_adr   (dm_adr),
@@ -439,6 +449,13 @@ module vax_io #(
 		.nx_rds   (uba_rds),
 		.nx_rdat  (uba_rdat),
 		.sbi_unjam(sb_unjam),
+		.sbi_fault(sb_fault),
+		.sbi_pe   (sb_pe),
+		.sbi_wsq  (sb_wsq),
+		.sbi_mxt  (sb_mxt),
+		.sbi_urd  (sb_urd),
+		.sbi_mid  (sb_mid),
+		.flt      (uba_flt),
 		.dm_req   (uba_dm_req),
 		.dm_fn    (uba_dm_fn),
 		.dm_adr   (uba_dm_adr),
@@ -496,6 +513,13 @@ module vax_io #(
 		.nx_err   (mba_err),
 		.nx_rdat  (mba_rdat),
 		.sbi_unjam(sb_unjam),
+		.sbi_fault(sb_fault),
+		.sbi_pe   (sb_pe),
+		.sbi_wsq  (sb_wsq),
+		.sbi_mxt  (sb_mxt),
+		.sbi_urd  (sb_urd),
+		.sbi_mid  (sb_mid),
+		.flt      (mba_flt),
 		.dm_req   (mba_dm_req),
 		.dm_fn    (mba_dm_fn),
 		.dm_adr   (mba_dm_adr),

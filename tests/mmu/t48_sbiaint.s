@@ -8,12 +8,14 @@
 ;
 ;   - the vector registers read by software: 2008 0090-009C (an interrupt
 ;     summary read on the SBI), 00A4, 00AC, 00B0, 00B8 (fixed vectors);
-;     no answer is vector 0;
+;     no answer has no TR bit: the vector of TR 0 (TD 3.6.5.7, figure 3-16:
+;     the vector is built from whatever answered), 140 for IPL 15;
 ;   - an interrupt at IPL 15: SCB 154 (TR 5), taken at IPL 15;
 ;   - the requests are levels: taken again after REI until the handler
 ;     clears the cause;
 ;   - four levels at once: 17, 16, 15, 14 in that order, the lowest TR first;
-;   - a passive release: nobody answers, SCB 00 at the request's IPL;
+;   - a passive release: nobody answers, SCB 140 (TR 0) at the request's
+;     IPL;
 ;   - SBI alert, IPL 1B, SCB 58; the silo comparator's lock, IPL 19, SCB 50;
 ;   - CSR<31> (master interrupt enable) clear: no request reaches the CPU;
 ;   - at IPL 14 the console (internal) goes before the SBIA (external).
@@ -22,16 +24,16 @@
 ; without the condition codes), drops the request and returns.
 ;@ noref
 ;@ rtl=18000:00000154,18004:00000114,18008:000001D4,1800C:00000050,18010:00000058,18014:0000005C
-;@ rtl=18018:00000064,1801C:00000000
+;@ rtl=18018:00000064,1801C:00000140
 ;@ rtl=18020:00000154,18024:04150000,18028:04140000,1802C:000000A2
 ;@ rtl=18030:00000001,18034:00000002,18038:00000003,1803C:00000003,18040:000000A3
 ;@ rtl=18044:000001D0,18048:04170000,1804C:04130000,18050:00000190,18054:04160000,18058:04130000
 ;@ rtl=1805C:00000150,18060:04150000,18064:04130000,18068:00000110,1806C:04140000,18070:04130000
 ;@ rtl=18074:000000A4
-;@ rtl=18078:00000000,1807C:04150000,18080:04140000,18084:000000A5
+;@ rtl=18078:00000140,1807C:04150000,18080:04140000,18084:000000A5
 ;@ rtl=18088:00000058,1808C:041B0000,18090:041A0000,18094:000000A6
 ;@ rtl=18098:00000050,1809C:04190000,180A0:04180000,180A4:E00F0000,180A8:000000A7
-;@ rtl=180AC:000000A8,180B0:00000000,180B4:04150000,180B8:04010000
+;@ rtl=180AC:000000A8,180B0:00000140,180B4:04150000,180B8:04010000
 ;@ rtl=180BC:000000FC,180C0:04140000,180C4:04130000,180C8:00000110,180CC:04140000,180D0:04130000
 ;@ rtl=180D4:000000A9,180D8:000000AA,180DC:00000000
 LOG	= ^x18000
@@ -51,7 +53,7 @@ scbfill:
 	movl	r1, (r0)+
 	cmpl	r0, #^x200
 	blss	scbfill
-	movab	h000+1, @#^x00		; passive release
+	movab	h140+1, @#^x140		; BR5, TR 0: passive release
 	movab	h050+1, @#^x50		; silo compare
 	movab	h058+1, @#^x58		; SBI alert
 	movab	h0FC+1, @#^xFC		; console transmit
@@ -78,7 +80,7 @@ scbfill:
 	movl	@#SBIA+^xB0, (r11)+	; 5C (no adapter error)
 	movl	@#SBIA+^xB8, (r11)+	; 64
 	movl	#^x10, @#MAINT		; no forced ISR data: nobody answers
-	movl	@#SBIA+^x94, (r11)+	; 0
+	movl	@#SBIA+^x94, (r11)+	; 140
 	clrl	@#SC
 
 ; one interrupt
@@ -104,7 +106,7 @@ scbfill:
 ; passive release: REQ5 with nobody to answer the interrupt summary read
 	movl	#^x10, @#MAINT
 	movl	#^x20, @#SC
-	mtpr	#^x14, #IPL		; SCB 00 at IPL 15
+	mtpr	#^x14, #IPL		; SCB 140 at IPL 15
 	movl	#^xA5, (r11)+
 	mtpr	#^x1F, #IPL
 
@@ -127,13 +129,13 @@ w1:	sobgtr	r0, w1			; SCB 50 at IPL 19 meanwhile
 ; master interrupt enable off: nothing reaches the CPU, even at IPL 1 (the
 ; lowest on the interrupt stack). On again: the request is taken, but the
 ; CSR write is now in the write data latch, which answers the summary read
-; with no TR: a passive release
+; with no TR: a passive release, SCB 140
 	movl	#^x60000000, @#CSR
 	movl	#^x12, @#MAINT
 	movl	#^x20, @#SC
 	mtpr	#1, #IPL
 	movl	#^xA8, (r11)+
-	movl	#^xE0000000, @#CSR	; SCB 00 at IPL 15
+	movl	#^xE0000000, @#CSR	; SCB 140 at IPL 15
 	mtpr	#^x1F, #IPL
 
 ; IPL 14: the console's transmit interrupt (internal) before BR4 (external)
@@ -152,7 +154,7 @@ w1:	sobgtr	r0, w1			; SCB 50 at IPL 19 meanwhile
 h154:	movl	#^x154, (r11)+
 	brw	hlog_clr
 	.align	4
-h000:	clrl	(r11)+
+h140:	movl	#^x140, (r11)+
 	brw	hlog_clr
 	.align	4
 h058:	movl	#^x58, (r11)+
