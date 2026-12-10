@@ -33,14 +33,13 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 
 | Document | Used for |
 |---|---|
-| *VAX 8600/8650 SBIA Technical Description*, EK-DB86X-TD-002 (1986), chapter 3 | The SBIA's registers bit by bit (3.14), CPU transactions to SBI nexus and to its own registers, timeouts and error confirmation (3.2-3.5), interrupt summary read and vector generation (3.6), quadclear (3.7), DMA: the receiver, transaction buffer selection, DMA writes and reads, DONE and ERROR from the MBox (3.10-3.12), the DMA command/address and ID registers (3.14.5, 3.14.6) |
+| *VAX 8600/8650 SBIA Technical Description*, EK-DB86X-TD-002 (1986), chapters 1-3 | The SBIA's registers bit by bit (3.14), CPU transactions to SBI nexus and to its own registers, timeouts and error confirmation (3.2-3.5), interrupt summary read and vector generation (3.6, figure 3-16), quadclear (3.7), DMA: the receiver, transaction buffer selection, DMA writes and reads, DONE and ERROR from the MBox (3.10-3.12), the DMA command/address and ID registers (3.14.5, 3.14.6); error detection and the SBI protocol checks (1.6, 2.2.5), the fault/status and maintenance registers and loopback (3.14.4, 3.14.10, 3.14.12, tables 3-19, 3-25, 3-27) |
 | same, appendix A | ABus commands and length/status codes (ERRSUM<31:26>), the console's control of the adapters |
 | *VAX 8600/8650 System Fault Isolation Manual*, EK-8600S-MM-004 | M-03 (non-existent memory, and DMA references the PAMM does not give to an array), M-04 (CP I/O buffer error): what the MBox and the error handling microcode do and what the frame shows; appendix K, every longword of the machine check frame and EHSR, MSTAT2 (ABus bad data); appendix A, the EHM flow (double errors) |
 | *DEC STD 032*, EL-00032-00 (1990), appendix B | The 8600's physical address space (figure B-20), SCB (table B-23), machine check frame layout (table B-26), halt codes (table B-24), IPRs (table B-25) |
-| *VAX Architecture Reference Manual*, EY-3459E-DP (1987), table 5.4 | SCB 00: passive release, at the IPL of the request |
-| *RH780 Technical Description*, EK-RH780-TD-001 (1979) | 2.8.6: the SBI interrupt protocol as a nexus sees it (requests are levels, cleared by software); chapter 2: the Massbus signals; chapter 3: the MBA's registers bit by bit, interrupt conditions, how transfers end, drive register addresses; chapter 4: address and function validation, MBA BUSY and the confirmations, the data paths (silo, byte masks, VAR, byte counters), the control path (DEM, TRA, NED), the end of a transfer |
+| *RH780 Technical Description*, EK-RH780-TD-001 (1979) | 2.8.6: the SBI interrupt protocol as a nexus sees it (requests are levels, cleared by software); chapter 2: the Massbus signals; chapter 3: the MBA's registers bit by bit, interrupt conditions, how transfers end, drive register addresses; chapter 4: address and function validation, MBA BUSY and the confirmations, the data paths (silo, byte masks, VAR, byte counters), the control path (DEM, TRA, NED), the end of a transfer; SBI faults: 2.8.5.5, 3.6.1 (CSR<31:26>), 4.2.9.1, 4.2.10 |
 | *VAX Maintenance Handbook, VAX-11/780*, EK-VAXV2-HB-002 (1983) | MBA and UBA register summaries; the backpanel jumpers: TR 8 and BR5 for the first RH780, TR 3 and BR4 for the first DW780 |
-| *DW780 Unibus Adapter Technical Description*, EK-DW780-TD-001 (1978) | Chapter 2: the Unibus and its cycles (2.3), the adapter's address space and references to the Unibus (2.5, table 2-7), the map and the data paths (2.6, table 2-9), interrupts (2.7), initialization and the power fail sequences (2.8), the registers bit by bit (2.9); chapter 3: the microsequencer's DMA routines (3.3), the function decoder and the in-progress flags (3.4.7, tables 3-11 to 3-13, figure 3-35), the timeouts (3.5); appendix A, longword access mode |
+| *DW780 Unibus Adapter Technical Description*, EK-DW780-TD-001 (1978) | Chapter 2: the Unibus and its cycles (2.3), the adapter's address space and references to the Unibus (2.5, table 2-7), the map and the data paths (2.6, table 2-9), interrupts (2.7), initialization and the power fail sequences (2.8), the registers bit by bit (2.9); chapter 3: the microsequencer's DMA routines (3.3), the function decoder and the in-progress flags (3.4.7, tables 3-11 to 3-13, figure 3-35), the timeouts (3.5); appendix A, longword access mode; SBI faults: 2.2.6.5, 2.9.1 (CNFGR<31:26>), 2.10.8, 3.4.11 |
 | *VAX Hardware Handbook*, Volume 1 (1986) | The 8600's Unibus subsystem: the DW780 on SBIA 0 |
 | *RP04/RP05/RP06 Device Control Logic Maintenance Manual*, EK-RP056-MM-01 (1975) | The Massbus drive registers bit by bit (2.4.1.3), the commands and what DRY, PIP and ATA do for each (2.3, table 2-1), the sector format and the header words (2.4.4, 3.6, 3.9), seeks, implied and mid-transfer seeks (3.4), error classes (3.12) |
 | *RP07 Service Manual*, ER-ORP07-SV (1980), *RP07 User Guide*, ER-ORP07-UG (1980) and *RP07 Pathfinder*, ER-ORP07-TM (1981) | The RP07: 630 cylinders, 32 tracks, 50 sectors of 512 bytes, 3633 rpm, seek times (table 1-2); serial number, interleave and dual port options (2.5.2); its drive registers as the microdiagnostics test them |
@@ -164,18 +163,18 @@ address is a CPU transaction on the SBI (nexus registers at 2000 0000 +
 | 2008 0000 | CNF | <29:20> memory separator (megabytes reachable by DMA, read/write; the console sets 32), <7:4> adapter type 0001, <3:0> revision 0 |
 | 2008 0004 | CSR | <31> master interrupt enable, <30> SBI cycles out (CPU access to the SBI), <29> SBI cycles in (DMA); <27:24> CPU TR select reads 0 |
 | 2008 0008 | ERRSUM | <31:26> command and length of the last CPU transaction (read 0001, write mask 1101; even word 01, odd word 10, longword 11), <23> CPU buffer error lock, <20> address error, <19> error on command/address, <16> multiple CPU error; writing 1 to <23> clears <23,22:19,16>. <14:0>, the DMA transaction buffers' errors (C <14:12>, B <10:8>, A <6:4>, I <3:0>; the low bit of each group is "MBox detected error", I<3> the interlock timeout), written 1 to clear |
-| 2008 000C | DCR | <19:16> force DMA buffer C, B, A, I busy (the receiver skips those buffers, and answers busy when none is left); <4> disable the SBI timeout, <0> short timeout (8 SBI cycles, reads as 0); <3> force quad data, <2> loopback, <1> force state parity error kept and read back, without effect; <8> clear silo address, <7>, <6> read as 0 |
+| 2008 000C | DCR | <19:16> force DMA buffer C, B, A, I busy (the receiver skips those buffers, and answers busy when none is left); <4> disable the SBI timeout, <2> loopback (see *SBI faults*), <0> short timeout (8 SBI cycles, reads as 0); <3> force quad data and <1> force state parity error kept and read back, without effect; <8> clear silo address, <7>, <6> read as 0 |
 | 2008 0010 - 002C | DMA I/A/B/C command/address and ID | the command/address (<31:28> function, <27:0> SBI longword address) and the master's ID of the last command each buffer took; frozen while that buffer has an error in ERRSUM |
 | 2008 0030 | SILO | reads 0 (no SBI cycles are recorded) |
-| 2008 0034 | SBIER | <12> CP timeout, <11:10> its status (00 no response, 01 busy), <08> CPU SBI error confirmation; writing 1 to <12> clears all three. The 11/780 bits (CRD, RDS, IB...) do not exist on the 8600 |
+| 2008 0034 | SBIER | <12> CP timeout, <11:10> its status (00 no response, 01 busy, 10 no read data after the acknowledge), <08> CPU SBI error confirmation; writing 1 to <12> clears all three. The 11/780 bits (CRD, RDS, IB...) do not exist on the 8600 |
 | 2008 0038 | TOADR | <27:0> SBI longword address of the last CPU transaction |
-| 2008 003C | FS | <18> fault interrupt enable; <19> fault latch (write 1 to clear) never sets: nothing makes SBI faults |
+| 2008 003C | FS | <31> parity fault, <30> write sequence, <29> unexpected read data, <27> multiple transmitter, <26> the SBIA was transmitting, <23> P1 (data) and <22> P0 (tag, ID, mask) parity error: the faulty cycle's, kept while SBI FAULT is asserted, cleared when it goes; <19> fault latch (write 1 to clear), <18> fault interrupt enable, <17> the SBI FAULT line, <16> fault silo lock (with the latch). See *SBI faults* |
 | 2008 0040 | SC | <31> lock, <30> lock interrupt enable, <29> lock unconditional, <28:16> mode, command, tag, count; <15:0> maintenance TR, write only. The unconditional lock counts SBI cycles and locks at count F; the conditional modes never match |
-| 2008 0044 | MAINT | <31:23>, <11>, <8>, <4:0> kept and read back; <04> (force SBI interrupt request) and <01> (force ISR data) work, see Interrupts |
+| 2008 0044 | MAINT | <31:23>, <11>, <8>, <4:0> kept and read back. <31>, <30>, <29>, <28>, <11> and <8> force faults (see *SBI faults*), <27:23> is the maintenance ID they use; <04> (force SBI interrupt request) and <01> (force ISR data) work, see Interrupts; <03:02> (forced TR) and <00> (use the maintenance ID) have no effect |
 | 2008 0048 | UNJAM | a write starts the unjam sequence (nothing to unjam here); reads 0 |
 | 2008 004C | QCLR | quadclear: the longword written (function 1011 and a quadword address) goes on the SBI with two longwords of zeros; reads 0 |
 | 2008 0090 - 009C | vectors, IPL 14-17 | interrupt summary read |
-| 2008 00A4, 00AC, 00B0, 00B8 | vectors, IPL 19, 1B, 1C, 1E | 50, 58, 5C or 60, 64 |
+| 2008 00A4, 00AC, 00B0, 00B8 | vectors, IPL 19, 1B, 1C, 1E | 50, 58, 5C (SBI fault) or 60 (adapter error), 64 |
 
 ERRSUM<31:26> and TOADR follow every CPU transaction, the one that reads
 them included, until ERRSUM<23> locks them: reading ERRSUM with no error
@@ -287,7 +286,7 @@ once, reads when the drive's data is there.
 
 | Offset | Register | What the core implements |
 |---|---|---|
-| 00 | CSR | <23> adapter power down, <22> power up (write 1 to clear; never set: processor initialization is not a power-up), <7:0> adapter code 20; the SBI fault bits <31:26> never set |
+| 00 | CSR | <23> adapter power down, <22> power up (write 1 to clear; never set: processor initialization is not a power-up), <7:0> adapter code 20; <31:26> the SBI fault bits (read only, see *SBI faults*) |
 | 04 | CR | <3> maintenance mode (not while a transfer runs: program error), <2> interrupt enable, <1> abort data transfer, <0> INIT (reads 0: clears CSR status, CR<2:1>, SR, BCR and DR, aborts a transfer, Massbus INIT to every drive). Every bit is read/write (TD figure 3-2), so a write with INIT also writes <3>: the 8600 Diagnostic Supervisor checks the adapter with CR = C (maintenance mode, IE) and leaves maintenance mode with CR = 1 |
 | 08 | SR | <31> DT busy, <30> no response confirmation, <19> program error, <18> non-existent drive, <16> attention, <13> DT complete, <12> DT aborted, <11> data late, <10>/<09> write check upper/lower byte, <08> missed transfer, <07> Massbus exception, <04> invalid map, <02> read data substitute, <01> interface sequence timeout; written 1 to clear (<31> read only), but for <16>: it is the Massbus ATTN line itself, the drives' ATA bits, and goes when they are cleared (table 3-6 gives it no other way to clear; NetBSD's interrupt routine, like 4.3BSD's, writes SR back before it clears AS, and a bit that stayed set would interrupt again with no transfer queued). CRD, MCPE, map and data parity, error confirmation and read data timeout never happen here |
 | 0C | VAR | <16:9> map pointer, <8:0> byte offset |
@@ -469,7 +468,7 @@ extended function, which the adapter does not take (TD table 3-11).
 
 | Offset | Register | What the core implements |
 |---|---|---|
-| 000 | CNFGR | <18> Unibus INIT asserted, <17> Unibus power down, <16> Unibus initialization complete (write 1 to clear), <7:0> adapter code 28; the SBI fault bits <31:26> and adapter power down/up <23:22> are never set |
+| 000 | CNFGR | <18> Unibus INIT asserted, <17> Unibus power down, <16> Unibus initialization complete (write 1 to clear), <7:0> adapter code 28; <31:26> the SBI fault bits (read only, see *SBI faults*); adapter power down/up <23:22> are never set |
 | 004 | CR | <30:26> map register disable (UA<17:13> below it is not the adapter's), <6> interrupt field switch (IFS), <5> BR interrupt enable (BRIE), <4> Unibus to SBI error interrupt enable, <3> SBI to Unibus error interrupt enable, <2> configuration interrupt enable, <1> Unibus power fail, <0> adapter init (reads 0) |
 | 008 | SR | <10> RDTO, <9> RDS, <8> CRD, <7> CXTER, <6> CXTMO, <5> DPPE, <4> IVMR, <3> MRPF (the DMA error field), <2> lost error bit, <1> Unibus select timeout, <0> Unibus slave sync timeout (the SBI to Unibus field); write 1 to clear. <27:24>, BRRVR full, read 0: every BRRVR's read data gets its ACK |
 | 00C | DCR | <31> spare, <30> disable interrupts (DINTR), <29> defeat map parity, <28> defeat data path parity, <27> microsequencer OK (read only), <23:0> CNFGR<23:0> (read only) |
@@ -864,9 +863,10 @@ IPR RETURN), when CSR<31> is set:
 | 19 | silo comparator lock with SC<30> | 50 |
 | 17-14 | SBI REQ7-REQ4 | 100 + 40 * (IPL - 14) + 4 * TR |
 
-Nothing drives SBI fail, faults or alert in this model; DEC STD 032 gives
-the adapter error IPL 1D, the SBIA's description (its vector register sits
-at 2008 00B0 with the fault's) 1C, which the core follows.
+Nothing drives SBI fail or alert in this model (but MAINT, below), and SBI
+faults only come from the maintenance register (*SBI faults*); DEC STD 032
+gives the adapter error IPL 1D, the SBIA's description (its vector register
+sits at 2008 00B0 with the fault's) 1C, which the core follows.
 
 The REQ lines are levels: a nexus keeps its request until software clears
 its cause (RH780 TD 2.8.6.1), and the interrupt is taken again after REI if
@@ -874,15 +874,64 @@ it has not. To take an interrupt the EBox microcode reads the level's
 vector register with a physical reference, 2008 0080 + 4 * (IPL - 10). For
 IPL 14-17 that is an interrupt summary read on the SBI: every nexus
 requesting at that level answers with its TR bit, the adapter takes the
-lowest TR and returns the vector; with no answer it returns 0, and the
-interrupt goes through SCB 00, passive release, at the request's IPL. At
-IPL 14 the console's interrupts (internal) go first. Software can read the
-vector registers too, with the same result.
+lowest TR and returns the vector. The vector is built from whatever
+answered (TD 3.6.5.7, figure 3-16), so with no answer - a passive release -
+its TR field is 0 and the interrupt goes through SCB 100, 140, 180 or 1C0
+at the request's IPL; DEC's EDKAX (test 16) forces requests nobody answers
+and expects them there. At IPL 14 the console's interrupts (internal) go
+first. Software can read the vector registers too, with the same result.
 
 For testing without devices, MAINT<04> lets the maintenance TR bits in
 SC<7:4> drive REQ4-REQ7 and SC<3> SBI alert, and MAINT<01> makes the
 adapter answer interrupt summary reads with its write data latch, the last
 longword the CPU wrote to it.
+
+## SBI faults
+
+Every nexus checks every SBI cycle (SBIA TD 1.6, 2.2.5; DW780 TD 2.2.6.5,
+2.10.8; RH780 TD 2.8.5.5). One that detects a fault asserts SBI FAULT for a
+cycle; SBIA 0's fault latch (FS<19>) then keeps the line asserted until
+software writes 1 to it. While FAULT is asserted every nexus keeps the
+fault bits of the faulty cycle - FS<31:26,23:22> in the SBIA, CNFGR<31:26>
+in the DW780, CSR<31:26> in the RH780 - and sets no new ones; they clear
+when FAULT goes. The latch interrupts at IPL 1C, vector 5C, with FS<18>.
+
+| Bit | DW780 CNFGR | RH780 CSR | SBIA FS |
+|---|---|---|---|
+| 31 | parity fault | parity error | parity fault (<23> P1, <22> P0) |
+| 30 | write sequence | write data sequence | write sequence (its receiver's) |
+| 29 | unexpected read data | unexpected read data | unexpected read data (ID 10000) |
+| 28 | interlock sequence | 0 | (not modelled) |
+| 27 | multiple transmitter | multiple transmitter | multiple transmitter |
+| 26 | transmitter during the fault | transmitter during the fault | the SBIA was transmitting |
+
+Nothing goes wrong on this SBI by itself: the faults come from SBIA 0's
+maintenance register (TD table 3-27), as DEC's diagnostics force them
+(EDKAX test 16, EDCLA):
+
+| MAINT | What the SBIA sends | Who detects what | The CPU's transaction |
+|---|---|---|---|
+| <31>, <11> | bad P0 (tag, ID, mask) or P1 (data) parity on everything it transmits | every nexus, the SBIA too: parity fault (FS<22> or <23>, <26>) | taken by no one (nor by the SBIA's receiver): SBI timeout, no response |
+| <30> | write data with tag 111 | the nexus written (the SBIA's receiver for SBI memory space): write sequence; nothing is written | timeout, no response |
+| <29> | read data (tag 000) with the maintenance ID <27:23>, from the write that sets the bit and every SBI cycle while it stays set | the nexus with that ID (the SBIA for ID 10000, with no CPU read pending): unexpected read data | - |
+| <28> | after a read's command/address, tag 111 with the maintenance ID | the nexus sending the read data, and the SBIA: multiple transmitter (and transmitter during the fault) | the read data never arrives: timeout, SBIER<11:10> = 10; a write's data is garbled the same way (write sequence in the nexus written) |
+| <8> | - | - | a read times out as soon as its command/address is acknowledged (SBIER<11:10> = 10) |
+
+An interrupt summary read sent with reversed parity is taken by no nexus,
+and its answer has no TR bit (the TR 0 vector); if the SBIA answers it
+itself (MAINT<01>), that answer has bad parity too and the read is sent
+again until the SBI timeout. Forced faults leave the DMA read data the SBIA
+returns to a master alone.
+
+Loopback (DCR<2>, TD table 3-19): a CPU transaction to SBI memory space goes
+out with SBI address bits <26:25> - physical address bits <28:27> -
+inverted, and the SBIA's own receiver takes it as DMA to that other
+address: a megabyte the PAMM gives to the SBIA reaches memory through the
+adapter's DMA side.
+
+The DW780's registers "can only be written as longwords" (DW780 TD 2.9): a
+byte or word write gets an error confirmation, a machine check, as EDCLA
+(test 2) expects; reads of any length work.
 
 ## Processor initialization
 
@@ -897,7 +946,8 @@ command), no memory interlock, EHSR and MERG 0.
 | Test | What |
 |---|---|
 | `tests/mmu/t47_sbia.s` | PAMM reads, a remap and its undoing; the SBIA registers after initialization and what each keeps; address errors (nonexistent register, multiple error, write to a vector register, SBI cycles out off), SBI timeouts (read, write, SBI memory space, short timeout), an error confirmation (a longword in Unibus space), the nexus that are there; non-existent memory (read, write, instruction fetch, an unaligned read whose second half is missing, autoincrement put back); EHSR in EHM.STS. 16 machine checks, 385 longwords, expected values from the DEC documents (`tests/mmu/gen/mk_t47.py`) |
-| `tests/mmu/t48_sbiaint.s` | the vector registers; interrupts at IPL 14-17 with the lowest TR first and the highest level first, requests that stay until cleared, passive release, SBI alert, silo comparator lock, master interrupt enable, the console before the SBIA at IPL 14 |
+| `tests/mmu/t48_sbiaint.s` | the vector registers; interrupts at IPL 14-17 with the lowest TR first and the highest level first, requests that stay until cleared, passive release (SCB 140, TR 0), SBI alert, silo comparator lock, master interrupt enable, the console before the SBIA at IPL 14 |
+| `tests/mmu/t96_sbiflt.s` | SBI faults forced by MAINT, as EDKAX and EDCLA force them: P0 and P1 reversed (parity fault in the DW780, the RH780 and the SBIA, SBI timeout), write sequence (the DW780 writes nothing), unexpected read data (IDs 3, 8, 10000), multiple transmitter (read data timeout), forced read data timeout; FS, the nexus' bits and the interrupt at SCB 5C, all clearing with the fault latch; byte and word writes to the DW780's CNFGR (error confirmation); an interrupt summary read with reversed parity (TR 0 vector; timeout when the SBIA answers it itself); loopback through DCR<2>. 112 longwords |
 | `tests/mmu/t49_mchk2.s` | a second machine check with EHSR<05> set: halt 5 at the failing instruction, registers put back |
 | `tests/mmu/t51_mba.s` | the RH780's registers after initialization and what each keeps, the map registers and SMR, the drive register space of an RP07 with no image (DT, DS, CS1, SN, DA, DC, OF; ILR, ATA and SR<16>, drive clear), a drive that is not there (NED), references the adapter does not take (error confirmation for a word and a byte, no response for three addresses: machine checks), its interrupt at SCB 160 on IPL 15, INIT and UNJAM; maintenance mode left with INIT (CR = 1), as the Diagnostic Supervisor leaves it. 96 longwords |
 | `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; no image (UNS); unload |
@@ -917,6 +967,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t93_evmqsav.s` | machine checks on non-existent memory by the E-box's references (a BSBB's, PUSHL's and JSB's push, an RSB's pop) and by the I-box's (a MOVL's `-(R6)` write, a TSTL's read): EVMQSAV (the failing address, or for the I-box's the last REI's pop), IVASAV, and what is put back (SP left decremented after a failing push, R6 restored). 20 longwords |
 | `tests/mmu/t94_pamacc.s` | a PAMACC write goes to the entry its own <29:20> names, wherever PAMLOC points; PAMLOC selects the entry PAMACC reads; the remapped megabyte reaches its array, and goes back to non-existent. 4 longwords |
 | `tests/mmu/t95_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
+| DEC's EDKAX test 16 (SBIA interrupts) and EDCLA (eight tests on the DW780 and the RH780), in the full-system simulation, loaded from the RP07 diagnostics disk | pass, 0 errors (README, *Running the 8600 diagnostics*) |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by
@@ -950,7 +1001,8 @@ pass without being compared.
 | RH780 | starting a transfer clears SR's status bits; no missed transfer or data late | SR bits only cleared by software or INIT (SR<16> follows ATTN, as in the simulator); MXF, DLT; byte-exact transfers through the silo |
 | RP07 | header commands move data only; a command to a drive with ERR set is ILF; times counted in instructions | four header words per sector; the command ignored (RH780 TD 3.3); the RP07's times |
 | DW780's own interrupts | BR5 (IPL 15, SCB 14C) | BR4 (IPL 14, SCB 10C): the first DW780's jumpers |
-| DW780 registers | longwords only (others an error confirmation) | any read length (TD 3.4.7.2) |
+| DW780 registers | longwords only (others an error confirmation) | reads of any length (TD 3.4.7.2), writes of longwords only (TD 2.9) |
+| SBI faults, MAINT, FS | kept and read back, no effect | forced faults detected by every nexus, the fault latch and its interrupt (*SBI faults*) |
 | BRRVR | the adapter's request cleared by reading it; a vector only with IFS and BRIE | the adapter's request a level until its cause is cleared; IFS alone polls (TD 2.9.8) |
 | CPU references below the I/O page | non-existent (no Unibus memory) | wraparound through the adapter's map (TD 1.9.2) |
 | buffered data paths | DMA straight to memory, the DPR only follows the address | quadword buffers, prefetch, purge (TD 3.3), longword access mode |
@@ -965,11 +1017,10 @@ pass without being compared.
   modem control. Nothing carries the DEUNA's frames out of the FPGA, and
   its microcode's own network services (the maintenance protocol) are
   not there (see *The DEUNA*).
-- The DW780's SBI parity and faults, its own power supply (AD PDN, AD PUP),
-  Unibus parity but for the data path parity error it makes, CRD, RDTO and
-  CXTER (nothing on this SBI returns them), DMA to SBI I/O space (no nexus
-  here takes it), BRRVR full (every read data gets its ACK), interlock
-  sequence faults (the SBIA sends no interlock functions).
+- The DW780's own power supply (AD PDN, AD PUP), Unibus parity but for the
+  data path parity error it makes, CRD, RDTO and CXTER (nothing on this SBI
+  returns them), DMA to SBI I/O space (no nexus here takes it), BRRVR full
+  (every read data gets its ACK).
 - The RH780's maintenance mode beyond its register bits (the simulated
   Massbus signals DR<27:24>), parity inversion, reverse transfers (tape).
 - RP07 errors that need a real platter: data checks and ECC, header compare
@@ -977,9 +1028,12 @@ pass without being compared.
 - MERG<12> (inhibit DMA) is kept and read back but does not hold DMA off.
 - The DMA buffers working in parallel: the receiver takes one command at a
   time, which only a diagnostic timing the SBI could tell.
-- The silo itself, conditional silo comparisons, parity error injection,
-  loopback, SBI faults: diagnostics' business, with nothing in this model
-  that could produce them.
+- The SBI silo itself and the conditional silo comparisons; the SBIA's
+  ABus-side parity errors and their forcing (DCR<1>, force quadword data
+  DCR<3>), forced TR (MAINT<03:02>), the maintenance ID in CPU transactions
+  (MAINT<00>), forced faults on DMA read data, the interlock sequence fault
+  of the SBIA's receiver: diagnostics' business (EDKAX and EDCLA do not
+  use them).
 - SBIA 1 (I/O adapter 1, 2200 0000).
 
 ## Files

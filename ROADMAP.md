@@ -507,11 +507,14 @@ and passes `mmutest.bin`'s 74 tests there.
   (EVMQSAV the E-box's last reference, `t93`), the logical console's slot
   mask, the console reboot (CRBT: TODR stops, `t92`), a machine check
   putting back only the I-box's register log, PAMACC writing the entry it
-  names (`t94`). Left: what needs the console's processor and program
-  (command strings, the console RL02), the EMM, or fault insertion: bad
-  cache parity forced through MDCTL (test 15), the SBI's parity reversed
-  by the SBIA's diagnostic register (test 16, and EDCLA) - the last one
-  the SBIA model could learn.
+  names (`t94`); SBI faults (test 16, and EDCLA on the DW780 and the
+  RH780: all pass): SBIA 0's maintenance register forces parity, write
+  sequence, unexpected read data and multiple transmitter faults, every
+  nexus detects them as on a real SBI, the SBIA's fault latch holds SBI
+  FAULT and interrupts through SCB 5C (`t96`); a passive release gives the
+  TR 0 vector; loopback. Left: what needs the console's processor and
+  program (command strings, the console RL02), the EMM, or bad cache
+  parity forced through MDCTL (test 15).
 - A DZ11 on the Unibus - done in simulation, the board next
   (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,

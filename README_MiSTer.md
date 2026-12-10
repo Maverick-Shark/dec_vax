@@ -2049,7 +2049,7 @@ booted and loaded from the disk:
 | 10 | Cache sweep | pass |
 | 11-14 | E-box, I-box, M-box and F-box parity errors | console command strings (the console inserts the faults): wait for ever |
 | 15 | Abort flags | errors, then the CPU halts: it forces parity errors through MDCTL and MDECC, which the core cannot have (no parity) |
-| 16 | SBIA interrupts | errors: it reverses the SBI's parity through SBIA 0's diagnostic register, which the core's SBIA does not model |
+| 16 | SBIA interrupts | pass: the SBI's parity reversed through SBIA 0's maintenance register (an SBI timeout, then the SBI fault interrupt), the silo comparator's interrupt, and SBI requests forced through the maintenance register that no nexus answers |
 | 17 | Console RL02 exerciser | only in the `RL02` section, and needs STXCS and STXDB |
 | 18 | RL02 to and from the console | `?? Reserved operand` (STXCS) |
 | 19 | Power fail | only in the `POWER_FAIL` section (battery backup) |
@@ -2071,14 +2071,35 @@ logical console when it is back (*Which console is this?*). EDKAX checks
 that TODR stops; it is what the 8600's console does, its program being
 what moves TODR on.
 
-What is left needs the 8600's console processor and its program (the
-command strings, the RL02 through STXCS and STXDB), its environmental
-monitoring module, or fault insertion: test 15 forces bad parity into the
-cache, which the core does not keep (parity bits the FPGA's memories do
-not need, there only to be broken on purpose); test 16 reverses the SBI's
-parity with SBIA 0's diagnostic register, and EDCLA, by its help text,
-forces SBI faults on each adapter the same way - those two the core's
-SBIA could be taught.
+Test 16 and EDCLA needed SBI faults (`docs/IO.md`, *SBI faults*): SBIA
+0's maintenance register reverses the parity of what the adapter sends,
+garbles write data, sends read data nobody asked for or collides with a
+nexus' read data, and every nexus - the DW780, the RH780, the SBIA itself -
+detects what it would on a real SBI, sets its fault bit and asserts SBI
+FAULT; the SBIA's fault latch holds the line and interrupts through SCB
+5C, and the bits all clear when software clears the latch. Also: an
+interrupt summary read nobody answers gives the TR 0 vector (100, 140, 180
+or 1C0, built from whatever answered), not 0, and the DW780's registers
+take only longword writes. EDCLA wants every SBI adapter attached and
+selected, as its help says (the supervisor gives it only the adapters,
+here the DW780 and the RH780):
+
+```
+DS> SELECT ALL
+DS> LOAD EDCLA
+DS> START
+```
+
+All eight tests pass on both (the configuration register's write and read
+accesses, and P0, P1, write sequence, unexpected read data and multiple
+transmitter faults forced through SBIA 0, each with its interrupt and the
+nexus' fault bit, gone when the fault is cleared).
+
+What is left of EDKAX needs the 8600's console processor and its program
+(the command strings, the RL02 through STXCS and STXDB), its
+environmental monitoring module, or cache fault insertion: test 15 forces
+bad parity into the cache, which the core does not keep (parity bits the
+FPGA's memories do not need, there only to be broken on purpose).
 
 ## Testing the memory management and the privileged architecture on the core
 
@@ -2113,8 +2134,10 @@ maintenance loop, silo and interrupts, nothing needed outside the core);
 the console reboot, CRBT (`t92`: two seconds on the core, with the
 console's `?Console Reboot Initiated` between the test's dots and its
 `PASS`), what the machine check frame's EVMQSAV holds and which registers
-a machine check puts back (`t93`), and PAMACC writing the PAMM entry it
-names (`t94`).
+a machine check puts back (`t93`), PAMACC writing the PAMM entry it
+names (`t94`), and SBI faults forced through SBIA 0's maintenance register
+as DEC's EDKAX and EDCLA force them, with the SBIA's, the DW780's and the
+RH780's fault bits, the fault interrupt and loopback (`t96`).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
 and `t49`, those that need generated disks, `t52`-`t54`, `t59`, `t83` and
 `t95`, which need the test bench's Unibus device - `t83` is a vector read
@@ -2155,8 +2178,9 @@ t92_crbt..........
 PASS
 t93_evmqsav....... PASS
 t94_pamacc........ PASS
+t96_sbiflt........ PASS
 
-Passed: 81   Failed: 00
+Passed: 82   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
