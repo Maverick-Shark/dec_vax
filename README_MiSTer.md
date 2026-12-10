@@ -1687,6 +1687,10 @@ DS> SET LOAD DRA0:[SYSMAINT]
 DS> SELECT KA0
 ```
 
+(That is all the VAX exercisers need. The 8600's own diagnostics, EDKAX
+and EDCLA, need SBIA 0 attached and the adapters behind it: *Running the
+8600 diagnostics*.)
+
 Then `LOAD EVKAE` (or `LOAD EVKAB`, `LOAD EVKAC`, `LOAD EVKAD`) brings an
 exerciser from the disk, replacing the one loaded before, and `START` runs
 it, as below. A program loaded on the core is byte for byte what the
@@ -2030,6 +2034,38 @@ DS> SELECT SI0
 DS> LOAD EDKAX
 DS> START/TEST:4:4
 ```
+
+Attach SBIA 0, and the adapters behind it, however the supervisor was
+started. Booted through VMB, as here, it knows SBIA 0 already, the
+adapter it was booted through (`SHOW DEVICE` lists `_SI0` before any
+`ATTACH`); started from `edsaa_ds.bin`, as the 8600's console starts it
+with `EDSAA.COM`, it knows only the console, `_CSA0`. The
+attaches of *Running the Diagnostic Supervisor and EVKAE* (`ATTACH RH780
+ABUS RH0 8 5`) hang the adapters from the hub, not from an SBIA: enough to
+load programs from DRA0, not for these diagnostics. With them, and the
+supervisor from `edsaa_ds.bin`, `SELECT SI0` answers `No such device SI0:`,
+EDKAX's test 16 ends with `0 errors detected` having tested nothing (it
+loops over the SBIAs selected; its `Testing:` line says `_KA0` alone where
+it must say `_KA0 _SI0`), and EDCLA stops at once:
+
+```
+ *** DEVICES ARE NOT CORRECTLY ATTACHED ***   NEXUS ADAPTER MUST BE ATTACHED TO SI0 OR SI1
+.. Aborted program at pass 0, Initialization section, PC 00001B63.
+```
+
+`SHOW DEVICE` tells what hangs from what; after the commands above:
+
+```
+DS> SHOW DEVICE
+_CSA0   console HUB     00000000
+_KA0    KA86    HUB     00000000  G-floating instructions=Yes H-floating instructions=Yes WCS last address=00000000(X) Accelerator type=0.
+_SI0    SBIA    HUB     60080000
+_RH0    RH780   _SI0    60010000  TR=8. BR=5.
+_DRA0   RP07    _RH0    60010400
+_DW0    DW780   _SI0    60006000  TR=3. BR=4.
+```
+
+A supervisor attached the other way has to be started again.
 
 Run EDKAX one test at a time (`START/TEST:n:n`), not with `START`: many
 of its tests need parts of the 8600 the core does not have, and some of
