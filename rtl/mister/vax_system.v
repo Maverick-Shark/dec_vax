@@ -371,6 +371,7 @@ module vax_system #(
 		.stat_hit   (),
 		.stat_miss  (),
 		.cpu_halted (cpu_halted),
+		.cpu_reboot (),          // the CPU halts (code 11): boot from the OSD
 
 		.sd_a       (sd_a),
 		.sd_ba      (sd_ba),

@@ -101,6 +101,7 @@ module tb_cpu #(
 		.TODR_LD_I  (1'b0),
 		.TODR_I     (32'd0),
 		.cpu_halted (halted),
+		.cpu_reboot (),
 		.cpu_mcheck (mcheck),
 		.IO_ERR_I   (io_err),
 		.IO_MSTAT2_I(io_mstat2),
@@ -195,6 +196,14 @@ module tb_cpu #(
 	assign ub_ssyn = dz_ssyn | ud_ssyn | de_ssyn;
 	assign ub_rd   = dz_ssyn ? dz_rd : de_ssyn ? de_rd : ud_rd;
 	assign ub_br   = dz_br | ud_br | de_br;
+	/* the grant chain as vax_core.v's: a device below the DZ11 takes BR5's
+	   grant only in its first clock, if no device above it asks then */
+	reg   [3:0] ub_bg_q;
+	initial ub_bg_q = 4'd0;
+	always @(posedge clk)
+		ub_bg_q <= ub_bg;
+	wire  [3:0] de_bg = ub_bg & ~ub_bg_q & ~dz_br;
+	wire  [3:0] ud_bg = ub_bg & ~ub_bg_q & ~dz_br & ~de_br;
 	assign ub_intr = dz_intr | ud_intr | de_intr;
 	assign ub_vec  = dz_intr ? dz_vec : de_intr ? de_vec : ud_vec;
 
@@ -317,7 +326,7 @@ module tb_cpu #(
 		.ub_ssyn  (de_ssyn),
 		.ub_rd    (de_rd),
 		.ub_br    (de_br),
-		.ub_bg    (ub_bg & ~dz_br),
+		.ub_bg    (de_bg),               // as vax_core.v: the DZ11 first
 		.ub_intr  (de_intr),
 		.ub_vec   (de_vec),
 		.ub_init  (ub_init),
@@ -381,7 +390,7 @@ module tb_cpu #(
 		.dv_ssyn (dv_ssyn && npr_own == 2'd2),
 		.dv_rd   (dv_rd),
 		.ub_br   (ud_br),
-		.ub_bg   (ub_bg & ~dz_br & ~de_br),
+		.ub_bg   (ud_bg),
 		.ub_intr (ud_intr),
 		.ub_vec  (ud_vec),
 		.ub_init (ub_init)

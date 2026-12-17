@@ -67,6 +67,8 @@ module vax_core #(
 	output            stat_hit,
 	output            stat_miss,
 	output            cpu_halted,
+	output            cpu_reboot,    // CPU reboot request: one clock, the
+	                                 // CPU halts (code 11) right after
 
 	// SDRAM (split data bus)
 	output     [12:0] sd_a,
@@ -170,6 +172,7 @@ module vax_core #(
 		.TODR_LD_I  (todr_ld),
 		.TODR_I     (todr_val),
 		.cpu_halted (cpu_halted),
+		.cpu_reboot (cpu_reboot),
 		.cpu_mcheck (mcheck),
 
 		.IO_ERR_I   (io_err),
@@ -279,6 +282,20 @@ module vax_core #(
 	assign ub_br   = dz_br | de_br;
 	assign ub_intr = dz_intr | de_intr;
 	assign ub_vec  = dz_intr ? dz_vec : de_vec;
+	/*
+	 * BR5 is the DZ11's and the DEUNA's: the grant goes to the DZ11 if it
+	 * asks, to the DEUNA only in the grant's first clock and only if the
+	 * DZ11 is not asking then, as a grant passes down a Unibus chain. The
+	 * DZ11 drops BR5 the clock after it has taken the grant, and the
+	 * adapter drops the grant a clock later: the DEUNA must not take that
+	 * clock as a grant of its own (its vector would never be read, its
+	 * interrupt lost). Found by Akio Itoh with his NIC on the same chain.
+	 */
+	reg   [3:0] ub_bg_q;
+	initial ub_bg_q = 4'd0;
+	always @(posedge clk)
+		ub_bg_q <= ub_bg;
+	wire  [3:0] de_bg = ub_bg & ~ub_bg_q & ~dz_br;
 	/* the DEUNA as DMA master */
 	wire [17:0] dv_a;
 	wire  [1:0] dv_c;
@@ -386,7 +403,7 @@ module vax_core #(
 		.ub_ssyn  (de_ssyn),
 		.ub_rd    (de_rd),
 		.ub_br    (de_br),
-		.ub_bg    (ub_bg & ~dz_br),
+		.ub_bg    (de_bg),               // the DZ11 first
 		.ub_intr  (de_intr),
 		.ub_vec   (de_vec),
 		.ub_init  (ub_init),

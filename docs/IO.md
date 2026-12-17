@@ -602,7 +602,13 @@ driven by the master of the moment (the adapter, or a device doing DMA);
 the bus is free, held for as long as the device keeps its request; `ub_br`,
 `ub_bg`, `ub_intr` and `ub_vec` are the interrupt lines; `ub_init` is INIT.
 Each cycle is the four phase handshake: MSYN with address, control and
-data, SSYN (with the read data) until MSYN goes away. PB reaches only the
+data, SSYN (with the read data) until MSYN goes away. The grant lines go
+down a chain, the DZ11 first: a device after it sees a grant only in the
+grant's first clock, and only if the DZ11 is not asking then; the DZ11
+drops its request the clock after it takes the grant, and the adapter
+drops the grant a clock later, a clock the DEUNA would otherwise take as a
+grant of its own and lose its interrupt (found by Akio Itoh with a NIC on
+the same chain). PB reaches only the
 adapter's own master cycles (a wraparound read through a buffer with a
 data path parity error), which return it to the SBI as read data
 substitute. The microsequencer steps at 5 MHz, its timeouts counted in

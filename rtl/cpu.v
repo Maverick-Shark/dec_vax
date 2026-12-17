@@ -175,6 +175,8 @@ module cpu #(
 	input		TODR_LD_I,	/* TODR <- TODR_I: the time of year at */
 	input [31:0]	TODR_I,		/* power-up (rtl/mister/vax_toy.v) */
 	output		cpu_halted,
+	output		cpu_reboot,	/* the logical console's CPU reboot
+					   request (cons86.v), one clock */
 	output		cpu_mcheck,
 
 	/*
@@ -812,6 +814,7 @@ initial fpd_active = 1'b0;
 	 */
 	reg halt_pend;
 	wire con_reboot;
+	assign cpu_reboot = con_reboot;
 	initial halt_pend = 1'b0;
 	always @(posedge clk)
 		if (rst || halted)
