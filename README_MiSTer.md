@@ -679,7 +679,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Console RL02 (CSA1) | Mount the console pack's image on the console's RL02, which the CPU reaches through STXCS and STXDB: VMS's `CSA1:`, the Diagnostic Supervisor's `CSA0:` (see *The console RL02*) |
 | Console RL02 Write Protect | The RL02's WRITE PROT button: *On*, the console refuses writes to the pack (EDKAX's test 17 asks for it) |
 | Boot (VMB.EXE) | Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
-| Boot Device | The RP07 *Boot* starts from: DBA0 (unit 0, default) or DBA1 |
+| Boot Device | What *Boot* starts from: DBA0 (RP07 unit 0, default), DBA1, or CSA1, the console RL02, as the 8600 console's `BOOT CS1` (*The console RL02*) |
 | Boot Flags | R5 for VMB: `0` VMS (default), `10` the Diagnostic Supervisor, `1` conversational (VMS's `SYSBOOT>`), `8` the disk's boot block |
 | VMB Memory Test | *On* (default): VMB tests the memory first, as on an 8600. *Off* sets R5<7> and skips it |
 | Load Address | `0x00001000` (default), `0x00000000`, `0x00000200`, `0x00010000` |
@@ -752,11 +752,38 @@ python3 tools/mkconspack.py conspack.dsk TAPE1 TAPE2            # with the diagn
 python3 tools/mkconspack.py --nodiag conspack.dsk TAPE1 TAPE2   # the console pack alone
 ```
 
-It is DEC software, and stays out of the repository like the tapes. What
-the pack is used for here: the Diagnostic Supervisor loads from it
-(`SET LOAD CSA0:`, *Running the 8600 diagnostics*), and EDKAX tests it
-(tests 17 and 18). Nothing else reads it yet: the OSD's *Boot* loads
-`vmb.exe` from the SD card, as before.
+It is DEC software, and stays out of the repository like the tapes. The
+Diagnostic Supervisor loads from it (`SET LOAD CSA0:`, *Running the 8600
+diagnostics*), and EDKAX tests it (tests 17 and 18). VMS reaches it as
+`CSA1:` once SYSGEN has connected the console (DEC's driver, CVDRIVER):
+
+```
+$ RUN SYS$SYSTEM:SYSGEN
+SYSGEN> CONNECT CONSOLE
+SYSGEN> EXIT
+$ MOUNT/FOREIGN CSA1:
+$ EXCHANGE DIRECTORY CSA1:
+```
+
+**Booting from the console RL02.** *Boot Device* CSA1 starts VMB as the
+8600 console's `BOOT CS1` does, with the console block storage device,
+type 40, in R0. That boots a standalone system from a pack put in the
+console drive in place of the console pack, such as the standalone BACKUP
+kit VMS builds there, and VMB says so first:
+
+```
+Please remove the volume "RT11A" from the console device.
+
+Insert the first standalone system volume and enter "YES" when ready:
+```
+
+Mount the kit's image with *Console RL02 (CSA1)*, type `YES`, and VMB goes
+on from it (`Resuming load operation on volume ...`). To make the kit,
+under VMS, on an empty pack: `tools/mkconspack.py --blank kit.dsk` makes
+one (all zeros but the bad sector files), mount it on the console RL02,
+then `$ @SYS$UPDATE:STABACKIT CSA1:` (STABACKIT connects the console
+itself, and knows the 8600's RL02). The VMB from the SD card is still the
+one that boots, as the console would load it from its own pack.
 
 ### Booting from a disk: VMB
 
@@ -769,7 +796,8 @@ Massbus disk (*VAX 8600 Systems Operations Guide*, EK-V8600-OG, chapter 3):
 R0 = 0, the device type; R1 = 8, the RH780's TR (SBIA 0 in <7:4>); R2 and
 R3 = the drive's unit (*Boot Device*); R4 = 0; R5 = the boot flags (*Boot
 Flags*, plus R5<7> when *VMB Memory Test* is off); SP = 200; then the PC
-and `G`:
+and `G` (with *Boot Device* CSA1, R0 = 40 and R1-R4 = 0, as `CS1BOO.COM`
+deposits them):
 
 ```
 >0R00000000 00000000
@@ -2517,8 +2545,9 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
 - **The 8600 console's other lines.** No remote services port (modem), no
   environmental monitoring module, no console command strings (the logical
   console's request 20, which diagnostics such as EDKAX use). The console
-  RL02 is there (*The console RL02*); VMS's use of it, and booting from
-  it, have not been tried.
+  RL02 is there (*The console RL02*); booting from it reaches SYSBOOT in
+  simulation, with a test volume; VMS's use of it, and a standalone kit
+  built by VMS, are still to be tried on the board.
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
   DZ11's lines 1-7 have nothing at the other end, line 0 no modem
   control. Nothing carries the DEUNA's frames out of the FPGA yet (its

@@ -846,7 +846,20 @@ from the VAXPAX update tapes as DEC's own procedure (RL02.COM, EXCHANGE
 under VMS) does: the RT-11 volume with 31 directory segments, the files
 the lists CONLIST and MACLIST name, in their order, copied as blocks or as
 RT-11 text by the procedure's rules, and the bad sector files. It leaves
-out the RT-11 bootstrap, which only the console's T-11 would read.
+out the RT-11 bootstrap, which only the console's T-11 would read, and
+with `--blank` makes an empty pack (zeros and the bad sector files).
+
+VMB boots from the console block storage device, type 40 (the OSD's *Boot
+Device* CSA1, the console's `BOOT CS1`): it reads the label of the pack in
+the drive (block 1, at 1D8, where both RT-11's home block and Files-11's
+keep the volume name), asks for the first standalone system volume in its
+place, and after `YES` loads `[SYS0.SYSEXE]SYSBOOT.EXE` from it through
+STXCS and STXDB, a Files-11 volume such as the standalone BACKUP kit VMS's
+STABACKIT builds on `CSA1:`. VMS's own driver for the drive (CVDRIVER)
+uses the same answers as VMB, the Supervisor and EDKAX: a block word by
+word on interrupts, and after each block two device status requests, the
+CS, then the drive's status word, which must read heads out, brushes
+home and lock on, with no error bits.
 
 ## Machine checks
 

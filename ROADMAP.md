@@ -532,8 +532,10 @@ and passes `mmutest.bin`'s 74 tests there.
   After DEC's *VAX 8600/8650 Console Software Specification*
   (EY-4818E-DX-0001). Later.
 - Console RL02 (`CSA1:`) through STXCS/STXDB - done for the Diagnostic
-  Supervisor and EDKAX (`rtl/mister/vax_stx.v`, OSD *Console RL02*); VMS's
-  console driver and VMB's boot from it (device type 40) not tried yet.
+  Supervisor and EDKAX (`rtl/mister/vax_stx.v`, OSD *Console RL02*);
+  *Boot Device* CSA1 boots from it as `BOOT CS1` does (VMB asks for the
+  standalone volume and loads SYSBOOT from it, in simulation); VMS's
+  console driver (CVDRIVER: EXCHANGE, STABACKIT CSA1:) on the board next.
 - 64 or 128 MB with larger SDRAM modules.
 - Ethernet: a DEUNA on the Unibus - its Unibus side done (on the board:
   4.3BSD's `de0`, VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`,
