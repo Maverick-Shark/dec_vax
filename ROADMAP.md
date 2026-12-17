@@ -156,7 +156,7 @@ cross-compiler gives the same trace on the core and on the simulator.
 | Instructions | All 304 opcodes in hardware, plus PDP-11 compatibility mode. | All 304 opcodes ([docs/FPU.md](docs/FPU.md) for the floating point and octaword ones), and PDP-11 compatibility mode ([docs/CMODE.md](docs/CMODE.md)). |
 | Exceptions and privileged architecture | Every SCB vector with its parameters; four access modes with five stack pointers; CHMx; REI with all its checks; ASTs (ASTLVL); software interrupts; LDPCTX/SVPCTX; privileged-instruction checks; arithmetic traps; trace; 8600 machine-check frame; kernel stack not valid; the 8600's halt codes. | Done: SCB dispatch for the interval timer, console and software interrupts; CHMK, CHME, CHMS, CHMU; BPT, XFC; reserved instruction, reserved operand and reserved addressing mode faults; machine check and the memory management faults; kernel stack not valid; interrupt stack not valid; REI with all its checks; AST delivery; LDPCTX/SVPCTX; MTPR/MFPR privileged and checked; trace; the arithmetic traps (integer overflow, integer and decimal divide by zero, decimal overflow, subscript range); the 8600's halt codes (4, 6, 7, 8, A, B, 11). the floating faults (overflow, divide by zero, underflow; types 8, 9, A); the compatibility mode exceptions (SCB 30, types 0-6); the 8600 machine-check frame, with what this machine has to put in it ([docs/IO.md](docs/IO.md), *Machine checks*). |
 | Memory management | P0, P1 and S0 regions, page tables, translation buffer, protection, modify bit, access-violation and translation-not-valid faults, restartable instructions. | Done, in simulation ([docs/MMU.md](docs/MMU.md)). |
-| 8600 registers | SID with type 4; IPRs ACCS, PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT, DFI, EHSR, STXCS, STXDB, ESPA, ESPD; console registers with the 8600's ID codes (console terminal, remote services, environmental monitor, logical console). | SID returns `040704D2`: type 4 (8600), ECO level 7, serial number 1234. ACCS (no accelerator), PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT (the console reboots), DFI (no fault insertion), EHSR, ESPA, ESPD and PME are there, as DEC's EDKAX expects them (test 1). The console registers have the 8600's lines and ID codes, with the logical console's requests (`rtl/cons86.v`); no remote services port, no EMM. Missing: STXCS and STXDB (console storage: the Diagnostic Supervisor's default load device, `CSA0`, gets a reserved operand fault). |
+| 8600 registers | SID with type 4; IPRs ACCS, PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT, DFI, EHSR, STXCS, STXDB, ESPA, ESPD; console registers with the 8600's ID codes (console terminal, remote services, environmental monitor, logical console). | SID returns `040704D2`: type 4 (8600), ECO level 7, serial number 1234. ACCS (no accelerator), PAMACC, PAMLOC, CSWP, MDECC, MENA, MDCTL, MCCTL, MERG, CRBT (the console reboots), DFI (no fault insertion), EHSR, ESPA, ESPD and PME are there, as DEC's EDKAX expects them (test 1). The console registers have the 8600's lines and ID codes, with the logical console's requests (`rtl/cons86.v`); no remote services port, no EMM. STXCS and STXDB, the console block storage, answer as the console program does, from the console pack's image (`rtl/mister/vax_stx.v`; the Diagnostic Supervisor loads from `CSA0`, EDKAX tests 17 and 18). |
 | I/O | SBIA with SBI fault and error registers; memory controllers; DW780 Unibus adapter (map registers, interrupt vectors); RH780 Massbus adapter (map registers); disks behind them; interrupts at IPL 20-23; DMA. | Done ([docs/IO.md](docs/IO.md)): the PAMM (the 8600's memory arrays hang off the MBox, not the SBI), SBIA 0 with its registers, errors, interrupts and DMA side, the RH780 at TR 8 with two RP07 disks on SD card images, the DW780 at TR 3 with its map, data paths and interrupts. Missing: Unibus devices. |
 | Boot | The console loads VMB.EXE at `0x200` with R0-R5 describing the boot device. | The OSD's *Boot (VMB.EXE)* entry does the same (M9). |
 
@@ -209,7 +209,8 @@ The full description, with the DEC documents each rule comes from, is in
   the overflow of ICR, as the SRM says (EVKAB's initialization depends on
   it).
 - Left for later: the 8600 machine-check frame's contents (with the I/O
-  adapters, M8) and STXCS/STXDB (with the console, M11).
+  adapters, M8) and STXCS/STXDB (with the console, M11; done since: the
+  console RL02).
 
 **Done when:** EVKAA still passes, EVKAE passes but for compatibility mode,
 and new instruction and exception tests give the same results as the
@@ -512,9 +513,12 @@ and passes `mmutest.bin`'s 74 tests there.
   sequence, unexpected read data and multiple transmitter faults, every
   nexus detects them as on a real SBI, the SBIA's fault latch holds SBI
   FAULT and interrupts through SCB 5C (`t96`); a passive release gives the
-  TR 0 vector; loopback. Left: what needs the console's processor and
-  program (command strings, the console RL02), the EMM, or bad cache
-  parity forced through MDCTL (test 15).
+  TR 0 vector; loopback. The console RL02 (tests 17 and 18, and the IPR
+  checks of tests 1 and 7): STXCS and STXDB answered as the console
+  program answers them, from the console pack's image (`t97`), and DEC's
+  CNSL/DIAG pack built from the update tapes (`tools/mkconspack.py`).
+  Left: what needs the console's processor and program (command strings),
+  the EMM, or bad cache parity forced through MDCTL (test 15).
 - A DZ11 on the Unibus - done in simulation, the board next
   (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
@@ -527,7 +531,9 @@ and passes `mmutest.bin`'s 74 tests there.
   and the boot command files (DEFBOO.COM, DB0BOO.COM...) that BOOT runs.
   After DEC's *VAX 8600/8650 Console Software Specification*
   (EY-4818E-DX-0001). Later.
-- Console RL02 (`CSA1:`) through STXCS/STXDB, for VMS too.
+- Console RL02 (`CSA1:`) through STXCS/STXDB - done for the Diagnostic
+  Supervisor and EDKAX (`rtl/mister/vax_stx.v`, OSD *Console RL02*); VMS's
+  console driver and VMB's boot from it (device type 40) not tried yet.
 - 64 or 128 MB with larger SDRAM modules.
 - Ethernet: a DEUNA on the Unibus - its Unibus side done (on the board:
   4.3BSD's `de0`, VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`,

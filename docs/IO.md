@@ -794,6 +794,60 @@ system ID (every ten minutes), remote boot and down-line load (UG 4.10);
 the collision test (ECT: it always passes); OFLO and FRAM (a frame port
 carries only whole, good frames).
 
+## The console block storage (STXCS, STXDB)
+
+On a VAX 8600 the CPU reaches the console's RL02 through two internal
+processor registers, STXCS (4C) and STXDB (4D), which the console program
+on the T-11 serves: it takes each request, moves the block between the
+RL02 and its own memory and hands the CPU one word at a time. VMS calls the
+drive CSA1:, the Diagnostic Supervisor CSA0:, VMB boots from it as device
+type 40. The core has no T-11: `rtl/mister/vax_stx.v` answers as the
+console program does, with the console pack's image (the OSD's "Console
+RL02 (CSA1)", block device 2) in place of the RL02.
+
+Sources: *VAX Hardware Handbook*, Volume 1 (1986), "Console Block
+Storage", figures 10-73 and 10-74 (the registers, their fields, the
+status codes and functions); EK-8600S-MM-004 appendix K, CSLINT<25>
+CONSOLE RL02 (the console interrupts the E-box for each word). How DEC's
+own programs use the protocol, and what each answer must be: VMB's console
+block storage driver, the Diagnostic Supervisor's CSA driver and EDKAX's
+tests 17 and 18.
+
+| Register | Bits |
+|---|---|
+| STXCS | <31:24> STAT, read only: 1 complete, 2 continue, 3 aborted, 4 device status in STXDB, 80 protocol error, 81 hardware error; <23:8> DISK ADDR, write only: the block (0-20479); <7> RDY, read only; <6> INT ENB, write only; <3:0> DISK FUNC, write only: 0 no operation, 2 reset and return device status, 3 abort, 4 read device status, 5 write block, 6 read block. The write-only fields read as 0 |
+| STXDB | <15:0> the data word, both ways; <31:16> 0 |
+
+A request is a write of STXCS while RDY is set: RDY clears, and sets again
+with the answer in STAT (after about 0.6 us for a word; a block read or
+written first waits for the HPS).
+
+| Function | Answers |
+|---|---|
+| read block | the block's next word in STXDB with 2, for each of 256 requests; the 257th ends the transfer with 1 |
+| write block | a request takes STXDB as the next word if the CPU wrote it since the request before, and answers 2 until the 256th word: then the block is written and the answer is 1. VMB and EDKAX request first and write the word after the answer (256 answers of 2, which EDKAX test 17 counts), the Supervisor writes the word first (255): both work |
+| reset and return device status, read device status | the first request 4, the next 1 (EDKAX test 18 checks both, and resets the console until it reads 1); here the RL controller's CS with the 4 (controller and drive ready), the drive's GET STATUS word with the 1 (an RL02, heads out, brushes home, lock on, write locked if the image is read only). Reset ends a transfer; read device status during one is a protocol error |
+| abort | ends the transfer, 3 |
+| no operation | no answer: RDY stays set |
+| 1, 7-F; a read during a write or the reverse | protocol error, 80; the transfer ends |
+| a block beyond the pack, no pack, a write with the drive write locked (a read-only image, or the drive's WRITE PROT button, the OSD's *Console RL02 Write Protect*), a pack changed during the transfer | hardware error, 81 (EDKAX test 18 reads block FFFF and expects it; test 17 asks the operator to press WRITE PROT and writes until a write fails, then to release it) |
+
+With INT ENB set, RDY setting interrupts at IPL 14 through SCB F0, after
+the console terminal's transmit (FC) and receive (F8) interrupts; the
+interrupt is cleared when it is taken or INT ENB is written 0, and shows
+in the machine check frame's CSLINT<25>.
+
+The pack is 20480 blocks of 512 bytes (512 cylinders, 2 heads, 40 sectors
+of 256 bytes), in order, the low byte of each word first; its last track
+holds the bad sector files (DEC STD 144), the manufacturer's in blocks
+20460-20469 and the software one in 20470-20479, which EDKAX's test 17
+reads to skip bad blocks. `tools/mkconspack.py` builds DEC's CNSL/DIAG pack (BC-FI18J-DE)
+from the VAXPAX update tapes as DEC's own procedure (RL02.COM, EXCHANGE
+under VMS) does: the RT-11 volume with 31 directory segments, the files
+the lists CONLIST and MACLIST name, in their order, copied as blocks or as
+RT-11 text by the procedure's rules, and the bad sector files. It leaves
+out the RT-11 bootstrap, which only the console's T-11 would read.
+
 ## Machine checks
 
 Two kinds of reference end in a machine check (SCB 04), reads and writes,
@@ -973,6 +1027,8 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t93_evmqsav.s` | machine checks on non-existent memory by the E-box's references (a BSBB's, PUSHL's and JSB's push, an RSB's pop) and by the I-box's (a MOVL's `-(R6)` write, a TSTL's read): EVMQSAV (the failing address, or for the I-box's the last REI's pop), IVASAV, and what is put back (SP left decremented after a failing push, R6 restored). 20 longwords |
 | `tests/mmu/t94_pamacc.s` | a PAMACC write goes to the entry its own <29:20> names, wherever PAMLOC points; PAMLOC selects the entry PAMACC reads; the remapped megabyte reaches its array, and goes back to non-existent. 4 longwords |
 | `tests/mmu/t95_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
+| `tests/mmu/t97_stx.s` | the console block storage with a generated pack on the bench (`;@ disk2=pattern`): STXCS at power-up; device status (4 with CS, then 1 with the drive's status); a block read (256 answers of 2 with the right words, then 1); a block written as VMB does (256 answers of 2) and as the Supervisor does (255), each read back; abort (3); device status during a write (80), reset (4, then 1); a block beyond the pack (81), function 1 (80); the interrupt through SCB F0 at IPL 14, none without INT ENB. 28 longwords; not on the board, which would write to the pack |
+| `tests/mmu/t98_stxwl.s` | the pack write locked (`;@ disk2=pattern:ro`): the drive's status with WL, a write refused (81) at its first request in either order, reads as before. 9 longwords |
 | DEC's EDKAX test 16 (SBIA interrupts) and EDCLA (eight tests on the DW780 and the RH780), in the full-system simulation, loaded from the RP07 diagnostics disk | pass, 0 errors (README, *Running the 8600 diagnostics*) |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
@@ -1014,6 +1070,9 @@ pass without being compared.
 | buffered data paths | DMA straight to memory, the DPR only follows the address | quadword buffers, prefetch, purge (TD 3.3), longword access mode |
 | Unibus timing | a reference completes at once; a missing device is a slave sync timeout at once, never a select timeout | the adapter arbitrates for the bus: select timeout after 51.2 us, slave sync timeout after 12.8 us, busy confirmations while a transfer is in progress |
 | a second Unibus timeout while SR<1:0> is locked | sets LEB | sets nothing: LEB belongs to the DMA error field (TD 2.9.3) |
+| console block storage: the error codes | 80 and 81 decimal (50, 51) | 80 and 81 hexadecimal (Handbook; EDKAX test 18) |
+| console block storage: device status | always 4, the CS and the drive's word in turn | 4, then 1 (EDKAX test 18) |
+| console block storage: the word before a write request | not taken (only words written during a write) | taken (the Supervisor's order) |
 | DZ11 | CLR at once (reads 0), no maintenance mode, a line found at once, the receive and transmit requests set again by LPR and TCR writes and RBUF reads while their condition holds | the 15 us master clear, maintenance mode, the scanner's 1.9 us, one request for each time a condition becomes true (DC003) |
 
 ## Not done yet

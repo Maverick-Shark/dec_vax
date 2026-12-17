@@ -72,6 +72,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
 | Ethernet | `rtl/mister/vax_deuna.v` | DEUNA on the Unibus (774510), on with the OSD; its frames do not leave the FPGA yet |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
+| Console RL02 | `rtl/mister/vax_stx.v` | STXCS and STXDB, the console block storage, from the console pack's image on the SD card |
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
 | Power-on test | `rtl/mister/vax_selftest.v`, `vax_msg.v` | Memory test and banner |
@@ -675,6 +676,8 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 |---|---|
 | Load Program | Loads a `.BIN`/`.EXE` image into RAM at *Load Address*. The CPU is held in reset while loading, and that reset initializes it (see below), whatever was running |
 | RP07 Unit 0, RP07 Unit 1 | Mount a disk image (`.dsk`, `.img`) on the RP07 at Massbus unit 0 or 1 (see *Disks*) |
+| Console RL02 (CSA1) | Mount the console pack's image on the console's RL02, which the CPU reaches through STXCS and STXDB: VMS's `CSA1:`, the Diagnostic Supervisor's `CSA0:` (see *The console RL02*) |
+| Console RL02 Write Protect | The RL02's WRITE PROT button: *On*, the console refuses writes to the pack (EDKAX's test 17 asks for it) |
 | Boot (VMB.EXE) | Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
 | Boot Device | The RP07 *Boot* starts from: DBA0 (unit 0, default) or DBA1 |
 | Boot Flags | R5 for VMB: `0` VMS (default), `10` the Diagnostic Supervisor, `1` conversational (VMS's `SYSBOOT>`), `8` the disk's boot block |
@@ -721,6 +724,39 @@ with *RP07 Unit 0* / *RP07 Unit 1* in the OSD:
 * Software waits for the RP07 as for a real one: 3633 rpm, 330 us a sector,
   5 to 46 ms a seek. If the SD card is slower than the platter, a sector
   waits for its data.
+
+### The console RL02
+
+A VAX 8600's console has an RL02 of its own, the console pack: an RT-11
+volume with the console program, the console command procedures
+(`DEFBOO.COM` and the others), `VMB.EXE`, the microcode files, and on the
+diagnostic pack the Diagnostic Supervisor's programs. The CPU reads and
+writes it through two registers, STXCS and STXDB, which the console
+program serves a word at a time; VMS calls the drive `CSA1:`, the
+Diagnostic Supervisor `CSA0:`, VMB boots from it as device type 40. The
+core has no console processor: it answers STXCS and STXDB as the console
+program does, from the image mounted with *Console RL02 (CSA1)*
+(`docs/IO.md`, *The console block storage*). The image is the RL02's
+20480 blocks of 512 bytes in order (10 MB); its last track holds the bad
+sector files. An image on a read-only file is write-locked, and so is any
+image while *Console RL02 Write Protect* is *On*, the drive's WRITE PROT
+button.
+
+DEC's diagnostic console pack (CNSL/DIAG RL02, BC-FI18J-DE V9.0) can be
+built from the two parts of the VAXPAX field service update tape of 1988
+(*Running the 8600 diagnostics*) as DEC's own procedure builds it under
+VMS with EXCHANGE, the same files in the same order:
+
+```
+python3 tools/mkconspack.py conspack.dsk TAPE1 TAPE2            # with the diagnostics
+python3 tools/mkconspack.py --nodiag conspack.dsk TAPE1 TAPE2   # the console pack alone
+```
+
+It is DEC software, and stays out of the repository like the tapes. What
+the pack is used for here: the Diagnostic Supervisor loads from it
+(`SET LOAD CSA0:`, *Running the 8600 diagnostics*), and EDKAX tests it
+(tests 17 and 18). Nothing else reads it yet: the OSD's *Boot* loads
+`vmb.exe` from the SD card, as before.
 
 ### Booting from a disk: VMB
 
@@ -1808,10 +1844,11 @@ what the reference simulator prints: the banner, `SHOW DEVICE`,
 `ATTACH`, `SET LOAD DRA0:[SYSMAINT]` and `SELECT` commands above,
 `DIRECTORY`, `LOAD EVKAE` and `START/TEST:1:2` with 0 errors. Without
 `SET LOAD` the supervisor loads from `CSA0`, the console's RL02, through
-STXCS and STXDB, which the core does not have yet: `DIRECTORY` and `LOAD`
-then end in `?? Reserved operand Fault/abort through SCB vector: 18(X)` and
-`DS>` again (the reference simulator, with no pack in that RL02, says
-`%SYSTEM-F-CTRLERR, fatal controller error`). Like the other images,
+STXCS and STXDB: with a console pack mounted (*The console RL02*) it reads
+its programs from there; with none, the console answers each request with
+a hardware error, which the supervisor reports as
+`%SYSTEM-F-CTRLERR, fatal controller error` (so does the reference
+simulator with no pack in that RL02). Like the other images,
 `edsaa_ds.bin` is DEC software in another form and stays out of the
 repository.
 
@@ -2067,6 +2104,22 @@ _DW0    DW780   _SI0    60006000  TR=3. BR=4.
 
 A supervisor attached the other way has to be started again.
 
+With the console pack mounted (*The console RL02*), `SET LOAD CSA0:` in
+place of `SET LOAD DRA0:[SYSMAINT]` loads EDKAX and the other programs
+from the pack, as on an 8600: `LOAD EDKAX` reads the pack's RT-11
+directory and the program through STXCS and STXDB. Test 17 needs its
+own section and writes over the pack, so run it on a copy:
+
+```
+DS> START/SECTION:RL02/TEST:17:17
+Is the RL02 scratch? ([no] aborts the test) [(No), Yes] YES
+ARE YOU SURE? ([no] aborts the test) [(No), Yes] YES
+Enable the write protect button on the console RL02 drive.
+Disable the write protect button on the console RL02 drive.
+Head 0 Sectors are being Written
+...
+```
+
 Run EDKAX one test at a time (`START/TEST:n:n`), not with `START`: many
 of its tests need parts of the 8600 the core does not have, and some of
 those wait for ever. What each test gives in the full-system simulation,
@@ -2074,20 +2127,20 @@ booted and loaded from the disk:
 
 | Test | | Core |
 |---|---|---|
-| 1 | Internal processor registers | 3 errors, all STXCS and STXDB (the console RL02, not there yet); every other register reads, writes or faults as on the 8600 |
+| 1 | Internal processor registers | pass: every register reads, writes or faults as on the 8600 (STXCS and STXDB too, since the console RL02) |
 | 2 | Machine check exception | pass |
 | 3 | Console command string | waits for ever: the console's command strings (the logical console's function 20) need the 8600's console program |
 | 4 | Console reboot | pass: `?Console Reboot Initiated`, TODR still, then `40` from the logical console, 2 s later |
 | 5 | Power supply margin | waits for ever: there is no EMM |
 | 6 | Logical console communications | pass |
-| 7 | PAMM | 3 errors, STXCS and STXDB again (as in test 1); the PAMM itself passes, here with `SET FLAGS QUICK` (no dual address checks) |
+| 7 | PAMM | pass, here with `SET FLAGS QUICK` (no dual address checks) |
 | 8, 9 | COLD and WARM flags | console command strings: wait for ever |
 | 10 | Cache sweep | pass |
 | 11-14 | E-box, I-box, M-box and F-box parity errors | console command strings (the console inserts the faults): wait for ever |
 | 15 | Abort flags | errors, then the CPU halts: it forces parity errors through MDCTL and MDECC, which the core cannot have (no parity) |
 | 16 | SBIA interrupts | pass: the SBI's parity reversed through SBIA 0's maintenance register (an SBI timeout, then the SBI fault interrupt), the silo comparator's interrupt, and SBI requests forced through the maintenance register that no nexus answers |
-| 17 | Console RL02 exerciser | only in the `RL02` section, and needs STXCS and STXDB |
-| 18 | RL02 to and from the console | `?? Reserved operand` (STXCS) |
+| 17 | Console RL02 exerciser | pass, only in the `RL02` section and only with a copy of the pack (it writes over it): it asks for the drive's WRITE PROT button (the OSD's *Console RL02 Write Protect*: *On* when it says `Enable`, *Off* when it says `Disable`), then writes and reads back sectors and tracks on both heads |
+| 18 | RL02 to and from the console | pass: device status and reset (4, then 1), a block beyond the pack (81), aborts (3) and a status request in the middle of a transfer (80), block reads |
 | 19 | Power fail | only in the `POWER_FAIL` section (battery backup) |
 | 20 | Non-kernel halt attempts | pass |
 | 21-26 | Error halts | console command strings: wait for ever |
@@ -2132,8 +2185,8 @@ transmitter faults forced through SBIA 0, each with its interrupt and the
 nexus' fault bit, gone when the fault is cleared).
 
 What is left of EDKAX needs the 8600's console processor and its program
-(the command strings, the RL02 through STXCS and STXDB), its
-environmental monitoring module, or cache fault insertion: test 15 forces
+(the command strings), its environmental monitoring module, or cache
+fault insertion: test 15 forces
 bad parity into the cache, which the core does not keep (parity bits the
 FPGA's memories do not need, there only to be broken on purpose).
 
@@ -2463,8 +2516,9 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   milliseconds for a MOVTC of 65535 bytes.
 - **The 8600 console's other lines.** No remote services port (modem), no
   environmental monitoring module, no console command strings (the logical
-  console's request 20, which diagnostics such as EDKAX use); no console
-  storage (STXCS, STXDB).
+  console's request 20, which diagnostics such as EDKAX use). The console
+  RL02 is there (*The console RL02*); VMS's use of it, and booting from
+  it, have not been tried.
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
   DZ11's lines 1-7 have nothing at the other end, line 0 no modem
   control. Nothing carries the DEUNA's frames out of the FPGA yet (its
