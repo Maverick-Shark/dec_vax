@@ -41,9 +41,9 @@ def main():
                 print('%-24s SKIP (loads at %X)' % (name, load))
                 continue
             env = dict(os.environ)
-            for k in ('DISK0', 'DISK1'):
+            for k in ('DISK0', 'DISK1', 'DISK2'):
                 env.pop(k, None)
-            for k in ('disk0', 'disk1'):
+            for k in ('disk0', 'disk1', 'disk2'):
                 if k in d:
                     env[k.upper()] = d[k]
             env.update(NOTEST='1', HALT='1', NOHPSRST='1',

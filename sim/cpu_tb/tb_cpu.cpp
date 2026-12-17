@@ -24,10 +24,11 @@
 // MMU's translation buffer off (the OSD's fault finding option): every
 // reference walks the page tables, and only what TBCHK reports may change.
 //
-// Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, served
-// as the HPS serves them on the board (see ../hpsdisk.h: an image file or a
-// generated disk); no DISKn, no image mounted on that unit. SDLAT and
-// SDTRACE: see there.
+// Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, DISK2
+// the console pack's (the console's RL02, vax_stx.v), served as the HPS
+// serves them on the board (see ../hpsdisk.h: an image file or a generated
+// disk); no DISKn, no image mounted on that unit. SDLAT and SDTRACE: see
+// there.
 
 #include <cstdio>
 #include <cstdlib>
@@ -113,9 +114,9 @@ int main(int argc, char **argv) {
 	bool utrace = getenv("UTRACE") != 0;
 	bool strace = getenv("STRACE") != 0;	// every state change
 
-	hps.init(HpsPorts{{&tb->sd_lba0, &tb->sd_lba1}, &tb->sd_rd, &tb->sd_wr,
+	hps.init(HpsPorts{{&tb->sd_lba0, &tb->sd_lba1, &tb->sd_lba2}, &tb->sd_rd, &tb->sd_wr,
 	                  &tb->sd_ack, &tb->sd_buff_addr, &tb->sd_buff_dout,
-	                  &tb->sd_buff_wr, {&tb->sd_buff_din0, &tb->sd_buff_din1},
+	                  &tb->sd_buff_wr, {&tb->sd_buff_din0, &tb->sd_buff_din1, &tb->sd_buff_din2},
 	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
 	tb->tb_off = getenv("TBOFF") ? 1 : 0;       // taken at reset
 	tb->clk = 0; tb->rst = 1;
@@ -124,7 +125,7 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 10; i++) tick();
 
 	// the images, mounted one after the other as the HPS does
-	for (int u = 0; u < 2; u++)
+	for (int u = 0; u < HpsDisk::NU; u++)
 		for (int k = 0; k < 3; k++) { hps.mount_step(u, k); tick(); }
 	// then processor initialization, as a program load on the board does:
 	// the drives' attention from the mount is cleared

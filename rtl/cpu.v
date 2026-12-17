@@ -190,7 +190,18 @@ module cpu #(
 	input [31:0]	IO_MSTAT2_I,
 	input [31:0]	IO_MEAR_I,
 	input [4:0]	IO_IPL_I,
-	input [4:0]	PAMM_I
+	input [4:0]	PAMM_I,
+
+	/*
+	 * The console block storage (rtl/mister/vax_stx.v): STXCS and STXDB
+	 * as MFPR reads them (MTPR writes them through IPR_WE_O), and its
+	 * interrupt request, IPL 14 and SCB F0, acknowledged by the microcode
+	 * as it takes the interrupt (STX_IACK_O, one microcode step).
+	 */
+	input [31:0]	STX_CS_I,
+	input [31:0]	STX_DB_I,
+	input		STX_INT_I,
+	output		STX_IACK_O
 );
 
 	/*
@@ -467,6 +478,8 @@ module cpu #(
 		`IPR_MCCTL: ipr_val = { 18'b0, mcctl };
 		`IPR_EHSR: ipr_val = ehsr;
 		`IPR_ESPD: ipr_val = esp_dat;
+		`IPR_STXCS: ipr_val = STX_CS_I;
+		`IPR_STXDB: ipr_val = STX_DB_I;
 		`IPR_MERG: ipr_val = { 19'b0, merg[9:6], ipr_mapen, 2'b0, merg[5:0] };
 		`IPR_ACCS: ipr_val = 32'b0;
 		`IPR_ASTLVL: ipr_val = { 29'b0, ipr_astlvl };
@@ -1565,12 +1578,13 @@ initial debug = 0;
 	wire		intrq18, intrq14;
 	wire		tx_intreq, rx_intreq;
 
-	assign intrq14 = tx_intreq | rx_intreq;
+	assign intrq14 = tx_intreq | rx_intreq | STX_INT_I;
 
 	/*
 	 * Hardware requests, IPL 10-1F: the highest level SBIA 0 requests
 	 * (ABUS IPR RETURN: 14-17 the SBI REQ lines, 19, 1B, 1C, 1E its own),
-	 * 18 the interval clock, 14 the console as well.
+	 * 18 the interval clock, 14 the console as well (its terminal's
+	 * transmit and receive, and its RL02: vax_stx.v).
 	 */
 	always @(posedge clk)
 		hwint <= (IO_IPL_I[4] ? (16'd1 << IO_IPL_I[3:0]) : 16'd0) |
@@ -1609,10 +1623,11 @@ initial debug = 0;
 		5'd2:	mc_frame = { 8'h00, 3'b001, ipr_pme, 4'h0, 2'b11, 11'h000,
 			    mc_we, mc_iobuf & ~mc_we, 1'b0 };
 		/* CSLINT: the interrupt requests pending - console halt, M-box
-		   error, interval timer, console transmit done and receive -,
-		   the highest an internal one at IPL 1D */
-		5'd4:	mc_frame = { 2'b00, halt_pend, 1'b0, 1'b1, intrq18, 1'b0,
-			    tx_intreq, rx_intreq, 2'b00, 1'b1, 4'hD, 16'h0000 };
+		   error, interval timer, console RL02, console transmit done
+		   and receive -, the highest an internal one at IPL 1D */
+		5'd4:	mc_frame = { 2'b00, halt_pend, 1'b0, 1'b1, intrq18,
+			    STX_INT_I, tx_intreq, rx_intreq, 2'b00, 1'b1, 4'hD,
+			    16'h0000 };
 		5'd9:	mc_frame = mc_viba;	/* VIBASAV */
 		/* ESASAV, ISASAV, CPC: the instruction */
 		5'd10, 5'd11, 5'd12:	mc_frame = mc_pc;
@@ -1707,6 +1722,11 @@ initial debug = 0;
 	 * takes the register (left operand ipr_val), or by the monitor.
 	 */
 	reg tx_intack, rx_intack;
+	/* the console RL02's interrupt taken (PSL<13> written, the microcode's
+	   intrq_14_2): vax_stx.v clears its request */
+	reg stx_intack;
+	initial stx_intack = 1'b0;
+	assign STX_IACK_O = stx_intack;
 	wire con_rxdb_rd = halted ?
 	    ipr_greg_read && CON_ADR_I[6:0] == `IPR_RXDB :
 	    state == `PREEXEC && s_left == 4'b1010 && ipr_regaddr == `IPR_RXDB;
@@ -1910,11 +1930,12 @@ initial debug = 0;
 		4'b1100: op_left = rmem_dat;
 		4'b1101: op_left =
 		    { 11'b0, intlvl, tx_intreq, rx_intreq,
-		      intrq, |cur_mod, 6'b0, argp_isreg[1], argp_isreg[0],
-		      Ntmp, Ztmp, Vtmp, Ctmp };
+		      intrq, |cur_mod, STX_INT_I, 5'b0, argp_isreg[1],
+		      argp_isreg[0], Ntmp, Ztmp, Vtmp, Ctmp };
 		/* <20:16>: the highest interrupt level requested,
 		   <15:14>: console transmit and receive requests,
 		   <13>: interrupt pending, <12>: not in kernel mode,
+		   <11>: the console RL02's request (vax_stx.v),
 		   <5:4>: argp1, argp0 are registers (an address can
 		   have bits 31:30 set too) */
 		4'b1110: op_left = alu_upper_res;
@@ -2539,10 +2560,10 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 			case (s_dest)
 			0: ;
 			1: { psl_cm, psl_tp, psl_fpd, psl_is, cur_mod, prv_mod,
-			     psl_ipl, tx_intack, rx_intack, psw } <=
+			     psl_ipl, tx_intack, rx_intack, stx_intack, psw } <=
 			    { alu_res[31], alu_res[30], alu_res[27], alu_res[26],
 			      alu_res[25:24], alu_res[23:22], alu_res[20:16],
-			      alu_res[15:14], alu_res[7:0] };
+			      alu_res[15:13], alu_res[7:0] };
 			2: argd[0] <= alu_res;
 			3: argd[1] <= alu_res;
 			4: arg[0] <= alu_res;

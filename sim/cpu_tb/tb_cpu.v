@@ -37,15 +37,17 @@ module tb_cpu #(
 	// the disk images, played by the C++ driver as the HPS would
 	output [31:0] sd_lba0,
 	output [31:0] sd_lba1,
-	output  [1:0] sd_rd,
-	output  [1:0] sd_wr,
-	input   [1:0] sd_ack,
+	output [31:0] sd_lba2,          // the console pack (vax_stx.v)
+	output  [2:0] sd_rd,
+	output  [2:0] sd_wr,
+	input   [2:0] sd_ack,
 	input   [8:0] sd_buff_addr,
 	input   [7:0] sd_buff_dout,
 	input         sd_buff_wr,
 	output  [7:0] sd_buff_din0,
 	output  [7:0] sd_buff_din1,
-	input   [1:0] img_mounted,
+	output  [7:0] sd_buff_din2,
+	input   [2:0] img_mounted,
 	input         img_readonly,
 	input  [63:0] img_size
 );
@@ -107,7 +109,38 @@ module tb_cpu #(
 		.IO_MSTAT2_I(io_mstat2),
 		.IO_MEAR_I  (io_mear),
 		.IO_IPL_I   (io_ipl),
-		.PAMM_I     (pamm_rd)
+		.PAMM_I     (pamm_rd),
+		.STX_CS_I   (stx_cs),
+		.STX_DB_I   (stx_db),
+		.STX_INT_I  (stx_int),
+		.STX_IACK_O (stx_iack)
+	);
+
+	/* the console block storage and the console pack (block device 2) */
+	wire [31:0] stx_cs, stx_db;
+	wire        stx_int, stx_iack;
+	vax_stx stx (
+		.clk          (clk),
+		.rst          (rst),
+		.ipr_we       (ipr_we),
+		.ipr_adr      (ipr_adr),
+		.ipr_dat      (ipr_dat),
+		.stxcs        (stx_cs),
+		.stxdb        (stx_db),
+		.intreq       (stx_int),
+		.intack       (stx_iack),
+		.sd_lba       (sd_lba2),
+		.sd_rd        (sd_rd[2]),
+		.sd_wr        (sd_wr[2]),
+		.sd_ack       (sd_ack[2]),
+		.sd_buff_addr (sd_buff_addr),
+		.sd_buff_dout (sd_buff_dout),
+		.sd_buff_wr   (sd_buff_wr),
+		.sd_buff_din  (sd_buff_din2),
+		.img_mounted  (img_mounted[2]),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.active       ()
 	);
 
 	wire        va_write, va_stb, va_ack;
@@ -254,15 +287,15 @@ module tb_cpu #(
 		.io_ipl   (io_ipl),
 		.sd_lba0  (sd_lba0),
 		.sd_lba1  (sd_lba1),
-		.sd_rd    (sd_rd),
-		.sd_wr    (sd_wr),
-		.sd_ack   (sd_ack),
+		.sd_rd    (sd_rd[1:0]),
+		.sd_wr    (sd_wr[1:0]),
+		.sd_ack   (sd_ack[1:0]),
 		.sd_buff_addr(sd_buff_addr),
 		.sd_buff_dout(sd_buff_dout),
 		.sd_buff_wr  (sd_buff_wr),
 		.sd_buff_din0(sd_buff_din0),
 		.sd_buff_din1(sd_buff_din1),
-		.img_mounted (img_mounted),
+		.img_mounted (img_mounted[1:0]),
 		.img_readonly(img_readonly),
 		.img_size    (img_size),
 		.disk_active (),

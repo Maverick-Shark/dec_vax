@@ -86,6 +86,7 @@ localparam CONF_STR = {
 	"F1,BINEXE,Load Program;",
 	"S0,DSKIMG,RP07 Unit 0;",
 	"S1,DSKIMG,RP07 Unit 1;",
+	"S2,DSKIMG,Console RL02 (CSA1);",
 	"F2,EXE,Boot (VMB.EXE);",
 	"O[19],Boot Device,DBA0,DBA1;",
 	"O[21:20],Boot Flags,0 VMS,10 Diagnostics,1 Conversational,8 Boot block;",
@@ -129,18 +130,20 @@ wire   [7:0] ioctl_dout;
 wire         ioctl_wait;
 wire  [15:0] sdram_sz;
 
-// the RP07s' disk images: block devices 0 and 1, 512-byte blocks
-wire  [31:0] dk_lba0, dk_lba1;
+// the disk images, 512-byte blocks: block devices 0 and 1 the RP07s', 2 the
+// console pack (the console's RL02)
+wire  [31:0] dk_lba0, dk_lba1, dk_lba2;
 wire   [1:0] dk_rd, dk_wr, dk_ack;
+wire         dk_rd2, dk_wr2, dk_ack2;
 wire  [13:0] dk_buff_addr;
-wire   [7:0] dk_buff_dout, dk_buff_din0, dk_buff_din1;
+wire   [7:0] dk_buff_dout, dk_buff_din0, dk_buff_din1, dk_buff_din2;
 wire         dk_buff_wr;
-wire   [1:0] img_mounted;
+wire   [2:0] img_mounted;
 wire         img_readonly;
 wire  [63:0] img_size;
 wire  [64:0] rtc;           // the time of day, sent once when the core loads
 
-hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -165,14 +168,14 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.img_mounted(img_mounted),
 	.img_readonly(img_readonly),
 	.img_size(img_size),
-	.sd_lba('{dk_lba0, dk_lba1}),
-	.sd_blk_cnt('{6'd0, 6'd0}),
-	.sd_rd(dk_rd),
-	.sd_wr(dk_wr),
-	.sd_ack(dk_ack),
+	.sd_lba('{dk_lba0, dk_lba1, dk_lba2}),
+	.sd_blk_cnt('{6'd0, 6'd0, 6'd0}),
+	.sd_rd({dk_rd2, dk_rd}),
+	.sd_wr({dk_wr2, dk_wr}),
+	.sd_ack({dk_ack2, dk_ack}),
 	.sd_buff_addr(dk_buff_addr),
 	.sd_buff_dout(dk_buff_dout),
-	.sd_buff_din('{dk_buff_din0, dk_buff_din1}),
+	.sd_buff_din('{dk_buff_din0, dk_buff_din1, dk_buff_din2}),
 	.sd_buff_wr(dk_buff_wr),
 
 	.sdram_sz(sdram_sz),
@@ -323,10 +326,16 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.dk_buff_wr     (dk_buff_wr),
 	.dk_buff_din0   (dk_buff_din0),
 	.dk_buff_din1   (dk_buff_din1),
-	.img_mounted    (img_mounted),
+	.img_mounted    (img_mounted[1:0]),
 	.img_readonly   (img_readonly),
 	.img_size       (img_size),
 	.disk_active    (disk_act),
+	.dk_lba2        (dk_lba2),
+	.dk_rd2         (dk_rd2),
+	.dk_wr2         (dk_wr2),
+	.dk_ack2        (dk_ack2),
+	.dk_buff_din2   (dk_buff_din2),
+	.img_mounted2   (img_mounted[2]),
 
 	.deuna          (status[25]),
 	.eth_fb_ad      (12'd0),

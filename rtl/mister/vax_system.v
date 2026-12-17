@@ -106,6 +106,15 @@ module vax_system #(
 	input      [63:0] img_size,
 	output            disk_active,
 
+	// the console pack: hps_io block device 2, the console's RL02
+	// (vax_stx.v)
+	output     [31:0] dk_lba2,
+	output            dk_rd2,
+	output            dk_wr2,
+	input             dk_ack2,
+	output      [7:0] dk_buff_din2,
+	input             img_mounted2,
+
 	// the DEUNA's frame port (vax_deuna.v)
 	input      [11:0] eth_fb_ad,
 	input       [7:0] eth_fb_wd,
@@ -399,6 +408,12 @@ module vax_system #(
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
 		.disk_active  (disk_active),
+		.dk_lba2      (dk_lba2),
+		.dk_rd2       (dk_rd2),
+		.dk_wr2       (dk_wr2),
+		.dk_ack2      (dk_ack2),
+		.dk_buff_din2 (dk_buff_din2),
+		.img_mounted2 (img_mounted2),
 		// the DZ11's line 0 on the MiSTer UART, a local line: carrier on
 		.dz_txd       (dz_txd),
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),

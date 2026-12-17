@@ -78,6 +78,9 @@
 `define	IPR_CRBT	7'h48
 `define	IPR_DFI		7'h49
 `define	IPR_EHSR	7'h4a
+/* the console block storage: the console RL02 (rtl/mister/vax_stx.v) */
+`define	IPR_STXCS	7'h4c
+`define	IPR_STXDB	7'h4d
 `define	IPR_ESPA	7'h4e
 `define	IPR_ESPD	7'h4f
 

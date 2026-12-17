@@ -99,6 +99,15 @@ module vax_core #(
 	input      [63:0] img_size,
 	output            disk_active,
 
+	// the console pack: hps_io block device 2, the console's RL02
+	// (vax_stx.v); the other block device signals are the RP07s'
+	output     [31:0] dk_lba2,
+	output            dk_rd2,
+	output            dk_wr2,
+	input             dk_ack2,
+	output      [7:0] dk_buff_din2,
+	input             img_mounted2,
+
 	// the DZ11's line 0
 	output            dz_txd,
 	input             dz_rxd,
@@ -137,6 +146,8 @@ module vax_core #(
 	wire        ipr_we;
 	wire  [6:0] ipr_adr;
 	wire [31:0] ipr_dat;
+	wire [31:0] stx_cs, stx_db;
+	wire        stx_int, stx_iack, stx_active, io_disk_active;
 
 	cpu cpu (
 		.clk        (clk),
@@ -179,8 +190,43 @@ module vax_core #(
 		.IO_MSTAT2_I(io_mstat2),
 		.IO_MEAR_I  (io_mear),
 		.IO_IPL_I   (io_ipl),
-		.PAMM_I     (pamm_rd)
+		.PAMM_I     (pamm_rd),
+
+		.STX_CS_I   (stx_cs),
+		.STX_DB_I   (stx_db),
+		.STX_INT_I  (stx_int),
+		.STX_IACK_O (stx_iack)
 	);
+
+	/*
+	 * The console block storage: STXCS and STXDB, and the console's RL02,
+	 * the console pack's image (block device 2), served as the console
+	 * program serves them.
+	 */
+	vax_stx stx (
+		.clk          (clk),
+		.rst          (rst_cpu),
+		.ipr_we       (ipr_we),
+		.ipr_adr      (ipr_adr),
+		.ipr_dat      (ipr_dat),
+		.stxcs        (stx_cs),
+		.stxdb        (stx_db),
+		.intreq       (stx_int),
+		.intack       (stx_iack),
+		.sd_lba       (dk_lba2),
+		.sd_rd        (dk_rd2),
+		.sd_wr        (dk_wr2),
+		.sd_ack       (dk_ack2),
+		.sd_buff_addr (dk_buff_addr),
+		.sd_buff_dout (dk_buff_dout),
+		.sd_buff_wr   (dk_buff_wr),
+		.sd_buff_din  (dk_buff_din2),
+		.img_mounted  (img_mounted2),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.active       (stx_active)
+	);
+	assign disk_active = io_disk_active | stx_active;
 
 	/* alignment unit: splits unaligned/partial accesses into longwords */
 	wire        va_write, va_stb, va_ack;
@@ -346,7 +392,7 @@ module vax_core #(
 		.img_mounted  (img_mounted),
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
-		.disk_active  (disk_active),
+		.disk_active  (io_disk_active),
 		// the Unibus: the DZ11 and the DEUNA
 		.ub_a     (ub_a),
 		.ub_c     (ub_c),

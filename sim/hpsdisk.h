@@ -1,12 +1,14 @@
 // hpsdisk.h - the HPS's side of hps_io's block device interface, for the
 // Verilator benches (tb.cpp, cpu_tb/tb_cpu.cpp): the RP07 units' disk
-// images, served one 512-byte block at a time the way MiSTer's Main does.
+// images and the console pack (the console's RL02, block device 2), served
+// one 512-byte block at a time the way MiSTer's Main does.
 //
-// Images (environment DISK0, DISK1):
+// Images (environment DISK0, DISK1 the RP07s', DISK2 the console pack's):
 //
 //   file.img[:ro]           an image file, written back on writes (unless
 //                           :ro, which also tells the core it is read only)
-//   pattern[:sectors][:ro]  a generated disk (default: a full RP07): byte
+//   pattern[:sectors][:ro]  a generated disk (default: a full RP07; the
+//                           console pack: a full RL02, 20480): byte
 //                           2k of the sector at LBA L is k, byte 2k+1 is
 //                           L ^ L>>8 ^ L>>16 (low bytes); writes are kept in
 //                           memory
@@ -24,10 +26,10 @@
 #include <vector>
 
 struct HpsPorts {
-	uint32_t *lba[2];
+	uint32_t *lba[3];
 	uint8_t  *rd, *wr, *ack;
 	uint16_t *buff_addr;
-	uint8_t  *buff_dout, *buff_wr, *din[2];
+	uint8_t  *buff_dout, *buff_wr, *din[3];
 	uint8_t  *mounted, *readonly;
 	uint64_t *size;
 };
@@ -40,22 +42,26 @@ public:
 		FILE *f = nullptr;
 		std::map<uint32_t, std::vector<uint8_t>> written;
 	};
-	Disk disk[2];
+	static const int NU = 3;
+	Disk disk[NU];
+	static const char *envname(int u) {
+		return u == 0 ? "DISK0" : u == 1 ? "DISK1" : "DISK2";
+	}
 
 	void init(const HpsPorts &p) {
 		P = p;
 		if (getenv("SDLAT")) lat = strtoull(getenv("SDLAT"), 0, 0);
 		trace = getenv("SDTRACE") != 0;
 		*P.ack = 0; *P.buff_wr = 0; *P.mounted = 0;
-		for (int u = 0; u < 2; u++)
-			if (const char *spec = getenv(u ? "DISK1" : "DISK0"))
+		for (int u = 0; u < NU; u++)
+			if (const char *spec = getenv(envname(u)))
 				open(u, spec);
 	}
 
-	bool any() const { return disk[0].mounted || disk[1].mounted; }
+	bool any() const { return disk[0].mounted || disk[1].mounted || disk[2].mounted; }
 
 	// no block request in flight (for a checkpoint)
-	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 3) && !*P.ack; }
+	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 7) && !*P.ack; }
 
 	// the img_mounted pulse for unit u: call with step = 0, 1, 2 on
 	// three consecutive clocks
@@ -77,7 +83,7 @@ public:
 	void step(uint64_t cycles) {
 		switch (st) {
 		case 0:                                 // idle: a request?
-			for (int u = 0; u < 2; u++)
+			for (int u = 0; u < NU; u++)
 				if ((*P.rd | *P.wr) & (1 << u)) {
 					unit = u;
 					blk = *P.lba[u];
@@ -149,7 +155,7 @@ private:
 		}
 		if (s.compare(0, 7, "pattern") == 0) {
 			d.pattern = true;
-			d.size = 1008000ULL * 512;
+			d.size = (u == 2 ? 20480ULL : 1008000ULL) * 512;
 			if (s.size() > 8 && s[7] == ':')
 				d.size = strtoull(s.c_str() + 8, 0, 0) * 512;
 		} else {

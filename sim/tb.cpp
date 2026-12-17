@@ -60,6 +60,8 @@
 //   DISK0/DISK1 the images of RP07 units 0 and 1 (an image file or a
 //               generated disk, see hpsdisk.h; SDLAT, SDTRACE too), mounted
 //               after the SDRAM is ready, before the HPS's reset
+//   DISK2       the console pack's image (the console's RL02, vax_stx.v),
+//               mounted the same way
 //   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
 //               ethpeer.h: a host 10.0.2.2 that answers ARP and ping;
 //               ETHLOG=1 prints the frames; DETRACE=1 its register
@@ -520,10 +522,10 @@ static bool wait_done(uint64_t budget, const char *pat, size_t from = std::strin
 
 // Checkpoints (a model built with --savable, make -C sim save): the whole
 // model, the bench's counters and console log, and a copy of each mounted
-// image file next to the checkpoint (file.d0, file.d1), taken when the HPS
-// side has no block request in flight. RESTORE=file starts from one
-// instead of powering up, with the images DISK0/DISK1 name (the copies, or
-// the images as they were then) and goes on with SESSION.
+// image file next to the checkpoint (file.d0, file.d1, file.d2), taken when
+// the HPS side has no block request in flight. RESTORE=file starts from one
+// instead of powering up, with the images DISK0/DISK1/DISK2 name (the
+// copies, or the images as they were then) and goes on with SESSION.
 #ifdef SAVABLE
 #include "verilated_save.h"
 static void save_state(const char *fn) {
@@ -534,13 +536,13 @@ static void save_state(const char *fn) {
 	os << cycles << nhit << nmiss << nrun << ninst << (uint32_t)halted_d
 	   << (uint32_t)state_d << (uint32_t)ps2_toggle << tto_log << uart_log;
 	os.close();
-	for (int u = 0; u < 2; u++) {
-		const char *spec = getenv(u ? "DISK1" : "DISK0");
+	for (int u = 0; u < HpsDisk::NU; u++) {
+		const char *spec = getenv(HpsDisk::envname(u));
 		if (!spec || !hps.disk[u].f) continue;
 		std::string src(spec);
 		if (src.size() > 3 && src.compare(src.size() - 3, 3, ":ro") == 0)
 			src.resize(src.size() - 3);
-		std::string dst = std::string(fn) + (u ? ".d1" : ".d0");
+		std::string dst = std::string(fn) + ".d" + std::to_string(u);
 		fflush(hps.disk[u].f);
 		std::string cmd = "cp --sparse=always '" + src + "' '" + dst + "'";
 		if (system(cmd.c_str()) != 0) printf("\n(could not copy %s)\n", src.c_str());
@@ -768,9 +770,9 @@ int main(int argc, char **argv) {
 	tb->rdphase_sel = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
 	tb->diag = getenv("DIAG") ? atoi(getenv("DIAG")) & 3 : 0;
 	tb->sdram_sz = 0;                       // the HPS reports it later
-	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1}, &tb->dk_rd, &tb->dk_wr,
+	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2}, &tb->dk_rd, &tb->dk_wr,
 	                  &tb->dk_ack, &tb->dk_buff_addr, &tb->dk_buff_dout,
-	                  &tb->dk_buff_wr, {&tb->dk_buff_din0, &tb->dk_buff_din1},
+	                  &tb->dk_buff_wr, {&tb->dk_buff_din0, &tb->dk_buff_din1, &tb->dk_buff_din2},
 	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
 	run(20);
 #ifdef SAVABLE
@@ -821,7 +823,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	// the disk images the user has mounted
-	for (int u = 0; u < 2; u++)
+	for (int u = 0; u < HpsDisk::NU; u++)
 		for (int k = 0; k < 3; k++) { hps.mount_step(u, k); tick(); }
 	if (!getenv("NOHPSRST")) {
 		// MiSTer Main: UIO_SET_MEMSZ, then status[0] = 1 a few microseconds
