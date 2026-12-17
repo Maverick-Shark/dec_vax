@@ -24,9 +24,10 @@ import struct
 import sys
 
 
-def tape_files(path):
+def tape_files(path, hdr1=False):
     """[(name, hdr2, [blocks]), ...]: the files between their HDR and EOF
-    labels, each block one tape record."""
+    labels, each block one tape record; with hdr1, (name, hdr1, hdr2,
+    [blocks])."""
     data = open(path, 'rb').read()
     pos, out, cur = 0, [], None
     while pos + 4 <= len(data):
@@ -41,7 +42,7 @@ def tape_files(path):
         pos += ln + (ln & 1) + 4
         if ln == 80 and rec[:3] in (b'VOL', b'HDR', b'EOF', b'UHL', b'UTL'):
             if rec[:4] == b'HDR1':
-                cur = [rec[4:21].decode('ascii', 'replace').strip(), None, []]
+                cur = [rec[4:21].decode('ascii', 'replace').strip(), None, [], rec]
             elif rec[:4] == b'HDR2' and cur:
                 cur[1] = rec
             elif rec[:4] == b'EOF1' and cur:
@@ -49,7 +50,8 @@ def tape_files(path):
                 if count.strip().isdigit() and int(count) != len(cur[2]):
                     raise SystemExit('%s: EOF1 counts %d blocks, the tape has %d'
                                      % (cur[0], int(count), len(cur[2])))
-                out.append(tuple(cur))
+                out.append((cur[0], cur[3], cur[1], cur[2]) if hdr1 else
+                           tuple(cur[:3]))
                 cur = None
             continue
         if cur is not None:
@@ -65,7 +67,9 @@ def records(hdr2, blocks):
     reclen = int(hdr2[10:15]) if hdr2 and hdr2[10:15].strip().isdigit() else 0
     for b in blocks:
         if fmt == 'F' and reclen:
-            for i in range(0, len(b), reclen):
+            # whole records: a block shorter than 18 bytes, the shortest a
+            # tape block may be, is padded to 18 with '^'
+            for i in range(0, len(b) - reclen + 1, reclen):
                 yield b[i:i + reclen]
         elif fmt == 'D':
             i = 0
