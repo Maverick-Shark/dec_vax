@@ -22,7 +22,7 @@ module tb_top #(
 	input   [1:0] load_base,
 	input         start_200,
 	input         autostart,
-	input         boot_unit,
+	input   [1:0] boot_dev,         // OSD Boot Device: DBA0, DBA1, CSA1
 	input  [31:0] boot_r5,
 	input   [1:0] color,
 	input         kbd_es,
@@ -99,7 +99,7 @@ module tb_top #(
 		.ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
 		.ioctl_wait(ioctl_wait),
 		.load_base(load_base), .start_200(start_200), .autostart(autostart),
-		.boot_unit(boot_unit), .boot_r5(boot_r5),
+		.boot_dev(boot_dev), .boot_r5(boot_r5),
 		.color(color), .kbd_es(kbd_es), .term_7bit(term_7bit), .uart_console(1'b1),
 		.uart_dz(uart_dz), .deuna(deuna),
 		.ctrlp_halt(1'b1), .halt_osd(1'b0),

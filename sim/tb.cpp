@@ -16,7 +16,9 @@
 //   START200    start address 0x200            NOAUTO    no autostart
 //   BOOT        the program is loaded as the OSD's Boot entry loads VMB.EXE
 //               (at 200) and started as the 8600 console starts it (R0-R5,
-//               SP; BOOTUNIT=n the RP07 unit, BOOTR5=x the boot flags, hex)
+//               SP; BOOTUNIT=n the RP07 unit, or BOOTDEV=n the OSD's Boot
+//               Device: 0 DBA0, 1 DBA1, 2 CSA1, the console RL02;
+//               BOOTR5=x the boot flags, hex)
 //   NOHPSRST    do not imitate the HPS holding the core in reset after it
 //               sends the SDRAM size (MiSTer Main does: size, then status[0]
 //               for the whole time it loads the saved settings)
@@ -764,7 +766,8 @@ int main(int argc, char **argv) {
 	tb->term_7bit = getenv("TERM7") ? 1 : 0;	// the OSD's Terminal: 7 bits
 	tb->ps2_key = 0; tb->ioctl_download = 0; tb->ioctl_wr = 0;
 	tb->start_200 = getenv("START200") ? 1 : 0;
-	tb->boot_unit = getenv("BOOTUNIT") ? atoi(getenv("BOOTUNIT")) & 1 : 0;
+	tb->boot_dev = getenv("BOOTDEV") ? atoi(getenv("BOOTDEV")) & 3 :
+	               getenv("BOOTUNIT") ? atoi(getenv("BOOTUNIT")) & 1 : 0;
 	tb->boot_r5 = getenv("BOOTR5") ? strtoul(getenv("BOOTR5"), 0, 16) : 0;
 	tb->selftest_en = getenv("NOTEST") ? 0 : 1;
 	prof_on = getenv("PROFILE") ? 1 : 0;

@@ -56,7 +56,8 @@ module vax_system #(
 	input       [1:0] load_base,    // 0: 0x1000, 1: 0x0, 2: 0x200, 3: 0x10000
 	input             start_200,    // start at 0x200 instead of the load address
 	input             autostart,
-	input             boot_unit,    // OSD Boot: RP07 unit (DBA0, DBA1)
+	input       [1:0] boot_dev,     // OSD Boot: 0 DBA0, 1 DBA1 (the RP07
+	                                // units), 2 CSA1 (the console RL02)
 	input      [31:0] boot_r5,      // OSD Boot: VMB's boot flags (R5)
 	input       [1:0] color,
 	input             kbd_es,
@@ -618,14 +619,18 @@ module vax_system #(
 	wire [31:0] start_addr = start_200 ? 32'h00000200 : {7'd0, base};
 
 	// the deposits: a boot types all eight, a program load only the last
+	wire boot_cs = (boot_dev == 2'd2);
 	reg  [3:0] dep_reg;
 	reg [31:0] dep_val;
 	always @* begin
 		case (as_dep)
-		3'd0: begin dep_reg = 4'h0; dep_val = 32'd0; end
-		3'd1: begin dep_reg = 4'h1; dep_val = 32'd8; end
-		3'd2: begin dep_reg = 4'h2; dep_val = {31'd0, boot_unit}; end
-		3'd3: begin dep_reg = 4'h3; dep_val = {31'd0, boot_unit}; end
+		// R0 the device type, R1 the adapter's TR, R2 and R3 the unit:
+		// a Massbus disk on TR 8 (DB0BOO.COM), or the console block
+		// storage device, type 40, the rest 0 (CS1BOO.COM)
+		3'd0: begin dep_reg = 4'h0; dep_val = boot_cs ? 32'h40 : 32'd0; end
+		3'd1: begin dep_reg = 4'h1; dep_val = boot_cs ? 32'd0 : 32'd8; end
+		3'd2: begin dep_reg = 4'h2; dep_val = boot_cs ? 32'd0 : {31'd0, boot_dev[0]}; end
+		3'd3: begin dep_reg = 4'h3; dep_val = boot_cs ? 32'd0 : {31'd0, boot_dev[0]}; end
 		3'd4: begin dep_reg = 4'h4; dep_val = 32'd0; end
 		3'd5: begin dep_reg = 4'h5; dep_val = boot_r5; end
 		3'd6: begin dep_reg = 4'hE; dep_val = 32'h00000200; end
