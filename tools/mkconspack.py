@@ -5,6 +5,11 @@ field service update tapes as DEC's own procedure builds it under VMS, but
 without a VAX.
 
     python3 tools/mkconspack.py [--nodiag] [--serial N] OUT TAPE...
+    python3 tools/mkconspack.py --blank [--serial N] OUT
+
+--blank: an empty RL02 pack instead, all zeros but its bad sector files: a
+new pack for VMS to initialize (STABACKIT CSA1: builds a standalone BACKUP
+kit on it, which boots with the OSD's Boot Device CSA1), or a scratch pack.
 
 TAPE: the update tapes (SIMH .tap images of the ANSI-labelled volumes), in
 order; a file on a later tape replaces one of the same name on an earlier
@@ -209,19 +214,38 @@ def bad_sector_file(serial):
     return t
 
 
+def write_bad_sector_files(img, serial):
+    """Every sector of the last track: the manufacturer's file in the first
+    20, the software one in the last 20."""
+    bsf = bad_sector_file(serial)
+    for sec in range(40):
+        p = RT_BLKS * 512 + sec * 256
+        img[p:p + 256] = bsf
+
+
 def main():
     a = sys.argv[1:]
     nodiag = '--nodiag' in a
     if nodiag:
         a.remove('--nodiag')
+    blank = '--blank' in a
+    if blank:
+        a.remove('--blank')
     serial = 1
     if '--serial' in a:
         i = a.index('--serial')
         serial = int(a[i + 1], 0)
         del a[i:i + 2]
-    if len(a) < 2:
+    if len(a) < (1 if blank else 2):
         raise SystemExit(__doc__)
     out, tapes = a[0], a[1:]
+    if blank:
+        img = bytearray(NBLK * 512)
+        write_bad_sector_files(img, serial)
+        with open(out, 'wb') as f:
+            f.write(img)
+        print('%s: an empty RL02 pack, %d blocks' % (out, NBLK))
+        return
     files = tape_dir(tapes)
     lists = (['CONLIST_NODIAG.LIS_8600', 'MACLIST_NODIAG.LIS_8600'] if nodiag
              else ['CONLIST.LIS_8600', 'MACLIST.LIS_8600'])
@@ -242,10 +266,7 @@ def main():
             blk += n
     for k, s in enumerate(directory(entries, blk, RT_BLKS - blk)):
         img[(6 + 2 * k) * 512:(8 + 2 * k) * 512] = s
-    bsf = bad_sector_file(serial)
-    for sec in range(40):
-        p = RT_BLKS * 512 + sec * 256
-        img[p:p + 256] = bsf
+    write_bad_sector_files(img, serial)
     with open(out, 'wb') as f:
         f.write(img)
     print('%s: %d files, %d of %d blocks used, %d free'
