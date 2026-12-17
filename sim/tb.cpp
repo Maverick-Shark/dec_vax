@@ -47,7 +47,9 @@
 //               "!Dfile@a:n" writes n longwords of memory from a (hex) into
 //               a file, "!Bn" sets the OSD Load Address (0 = 1000, 1 = 0, 2 = 200,
 //               3 = 10000), "!S0" / "!S1" the Start Address (load address
-//               or 200) for the loads after it; "#text" types text on the
+//               or 200) for the loads after it, "!P1" / "!P0" press and
+//               release the console RL02's WRITE PROT button (OSD; CSWPROT
+//               at power-up); "#text" types text on the
 //               MiSTer UART (UARTBAUD; '~' = CR, '^X' = Ctrl+X) and
 //               "%text" waits for text from it, as "@text" does on the
 //               console
@@ -641,6 +643,12 @@ static void run_session() {
 				umark = at + strlen(tok + 1);
 			continue;
 		}
+		if (tok[0] == '!' && tok[1] == 'P') {   // !P1, !P0: the console
+			tb->cs_wprot = atoi(tok + 2);   // RL02's WRITE PROT button
+			printf("\n[%llu] --- console RL02 write protect %s\n",
+			       (unsigned long long)cycles, tb->cs_wprot ? "on" : "off");
+			continue;
+		}
 		if (tok[0] == '!' && tok[1] == 'B') {   // !Bn: OSD Load Address n
 			tb->load_base = atoi(tok + 2);
 			continue;
@@ -764,6 +772,7 @@ int main(int argc, char **argv) {
 	tb->selftest_go = 0; tb->uart_rxd = 1;
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
 	tb->deuna = getenv("DEUNA") ? 1 : 0;	// the OSD's DEUNA: on
+	tb->cs_wprot = getenv("CSWPROT") ? 1 : 0;	// the console RL02's WRITE PROT
 	eth.init();
 	if (const char *ub = getenv("UARTBAUD")) uart_cpb = 50000000 / atoi(ub);
 	if (const char *up = getenv("UARTPAR")) uart_par = up[0];

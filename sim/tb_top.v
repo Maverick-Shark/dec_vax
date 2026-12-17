@@ -65,6 +65,7 @@ module tb_top #(
 	output  [7:0] dk_buff_din1,
 	output  [7:0] dk_buff_din2,
 	input   [2:0] img_mounted,
+	input         cs_wprot,         // the console RL02's WRITE PROT button
 	input         img_readonly,
 	input  [63:0] img_size,
 	output        disk_active,
@@ -119,7 +120,7 @@ module tb_top #(
 		.img_size(img_size), .disk_active(disk_active),
 		.dk_lba2(dk_lba2), .dk_rd2(dk_rd[2]), .dk_wr2(dk_wr[2]),
 		.dk_ack2(dk_ack[2]), .dk_buff_din2(dk_buff_din2),
-		.img_mounted2(img_mounted[2]),
+		.img_mounted2(img_mounted[2]), .cs_wprot(cs_wprot),
 		.eth_fb_ad(eth_fb_ad), .eth_fb_wd(eth_fb_wd), .eth_fb_we(eth_fb_we),
 		.eth_fb_rd(eth_fb_rd), .eth_tx_req(eth_tx_req), .eth_tx_len(eth_tx_len),
 		.eth_tx_ack(eth_tx_ack), .eth_tx_fail(eth_tx_fail),

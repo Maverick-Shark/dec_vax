@@ -61,10 +61,13 @@
 //  abort         ends the transfer: STAT 3.
 //  no operation  no answer: RDY stays set, STAT as it was.
 //
-//  A block beyond the pack, no pack, a write on a read-only image, or a
+//  A block beyond the pack, no pack, a write with the drive write locked
+//  (a read-only image, or the drive's WRITE PROT button: the OSD), or a
 //  pack changed during the transfer is a hardware error (81); a read
 //  request during a write, or the reverse, is a protocol error (80). Both
-//  end the transfer.
+//  end the transfer. EDKAX test 17 asks the operator to press WRITE PROT
+//  and writes until a write fails, then to release it and writes until
+//  one works.
 //
 //  The pack: 20480 blocks of 512 bytes (512 cylinders, 2 heads, 40 sectors
 //  of 256 bytes), in order, the low byte of a word first; the last track,
@@ -101,6 +104,7 @@ module vax_stx #(
 	input             img_mounted,   // one clock: a new image (or none)
 	input             img_readonly,
 	input      [63:0] img_size,
+	input             wprot,         // the drive's WRITE PROT button
 	output            active
 );
 	localparam [6:0]  IPR_STXCS = 7'h4C, IPR_STXDB = 7'h4D;
@@ -225,7 +229,8 @@ module vax_stx #(
 
 	// the RL controller's CS and the drive's status (GET STATUS)
 	wire [15:0] rl_cs = { 8'd0, 1'b1, 6'd0, mol };
-	wire [15:0] rl_mp = mol ? { 2'b00, wrl, 5'b00000, 8'o235 } : 16'o240;
+	wire [15:0] rl_mp = mol ? { 2'b00, wrl | wprot, 5'b00000, 8'o235 } :
+	                    16'o240;
 
 	task answer(input [7:0] code, input q);
 		begin
@@ -298,7 +303,7 @@ module vax_stx #(
 						x_err <= 1'b0;
 						answer(x_err ? ST_HERR : ST_PROT, 1'b0);
 					end else if (xfer == X_NONE) begin
-						if (!mol || wrl || da >= nblk)
+						if (!mol || wrl || wprot || da >= nblk)
 							answer(ST_HERR, 1'b0);
 						else begin
 							xfer  <= X_WRITE;
@@ -314,7 +319,11 @@ module vax_stx #(
 						w_din <= db;
 						w_we  <= 1'b1;
 						x_cnt <= x_cnt + 9'd1;
-						if (x_cnt == 9'd255) begin
+						if (x_cnt == 9'd255 && (wrl || wprot)) begin
+							// write locked meanwhile: not written
+							xfer <= X_NONE;
+							answer(ST_HERR, 1'b0);
+						end else if (x_cnt == 9'd255) begin
 							// the 256th word: write the block
 							rdy    <= 1'b0;
 							stat   <= 8'd0;

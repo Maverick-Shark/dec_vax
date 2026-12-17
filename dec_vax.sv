@@ -77,6 +77,7 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 //  24      the MiSTer UART: 0 = the console's copy, 1 = the DZ11's line 0
 //  25      the DEUNA on the Unibus: 0 = off, 1 = on (its frames go nowhere
 //          yet: nothing carries them out of the FPGA)
+//  26      the console RL02's WRITE PROT button: 0 = off, 1 = on
 //  122:121 aspect ratio
 
 `include "build_id.v"
@@ -87,6 +88,7 @@ localparam CONF_STR = {
 	"S0,DSKIMG,RP07 Unit 0;",
 	"S1,DSKIMG,RP07 Unit 1;",
 	"S2,DSKIMG,Console RL02 (CSA1);",
+	"O[26],Console RL02 Write Protect,Off,On;",
 	"F2,EXE,Boot (VMB.EXE);",
 	"O[19],Boot Device,DBA0,DBA1;",
 	"O[21:20],Boot Flags,0 VMS,10 Diagnostics,1 Conversational,8 Boot block;",
@@ -336,6 +338,7 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.dk_ack2        (dk_ack2),
 	.dk_buff_din2   (dk_buff_din2),
 	.img_mounted2   (img_mounted[2]),
+	.cs_wprot       (status[26]),
 
 	.deuna          (status[25]),
 	.eth_fb_ad      (12'd0),

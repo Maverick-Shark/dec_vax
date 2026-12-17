@@ -107,6 +107,7 @@ module vax_core #(
 	input             dk_ack2,
 	output      [7:0] dk_buff_din2,
 	input             img_mounted2,
+	input             cs_wprot,      // its WRITE PROT button (OSD)
 
 	// the DZ11's line 0
 	output            dz_txd,
@@ -224,6 +225,7 @@ module vax_core #(
 		.img_mounted  (img_mounted2),
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
+		.wprot        (cs_wprot),
 		.active       (stx_active)
 	);
 	assign disk_active = io_disk_active | stx_active;

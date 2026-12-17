@@ -140,6 +140,7 @@ module tb_cpu #(
 		.img_mounted  (img_mounted[2]),
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
+		.wprot        (1'b0),
 		.active       ()
 	);
 

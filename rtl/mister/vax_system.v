@@ -114,6 +114,7 @@ module vax_system #(
 	input             dk_ack2,
 	output      [7:0] dk_buff_din2,
 	input             img_mounted2,
+	input             cs_wprot,      // its WRITE PROT button (OSD)
 
 	// the DEUNA's frame port (vax_deuna.v)
 	input      [11:0] eth_fb_ad,
@@ -414,6 +415,7 @@ module vax_system #(
 		.dk_ack2      (dk_ack2),
 		.dk_buff_din2 (dk_buff_din2),
 		.img_mounted2 (img_mounted2),
+		.cs_wprot     (cs_wprot),
 		// the DZ11's line 0 on the MiSTer UART, a local line: carrier on
 		.dz_txd       (dz_txd),
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),
