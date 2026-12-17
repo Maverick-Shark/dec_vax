@@ -34,9 +34,11 @@ What the procedure (RL02.COM on the tapes) does, and this tool after it:
     (rtl/mister/vax_stx.v).
 
 The RT-11 volume is the RL02's 20460 blocks before its last track, which
-holds the bad sector file (DEC STD 144): the first 10 sectors of the track
-each hold the pack's serial number (--serial, default 1) and an empty list
-(all ones). A file's date is its tape label's creation date.
+holds the bad sector files (DEC STD 144): the manufacturer's in the
+track's first 20 sectors, the software one in the last 20 (blocks
+20460-20469 and 20470-20479, as DEC's EDKAX reads them in test 17), every
+sector the pack's serial number (--serial, default 1), two words of 0 and
+an empty list (all ones). A file's date is its tape label's creation date.
 
 DEC's files never go into the repository; the image is for your own use
 with the DEC software you have.
@@ -241,7 +243,7 @@ def main():
     for k, s in enumerate(directory(entries, blk, RT_BLKS - blk)):
         img[(6 + 2 * k) * 512:(8 + 2 * k) * 512] = s
     bsf = bad_sector_file(serial)
-    for sec in range(10):
+    for sec in range(40):
         p = RT_BLKS * 512 + sec * 256
         img[p:p + 256] = bsf
     with open(out, 'wb') as f:
