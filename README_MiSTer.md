@@ -35,9 +35,12 @@ November all 74 tests of `mmutest.bin`.
 The 8600's **I/O side** is there too: the physical address memory map,
 SBIA 0 with its interrupts and DMA, the 8600's machine checks, an **RH780
 Massbus adapter with two RP07 disks** whose contents are disk images on the
-SD card, mounted from the OSD, and a **DW780 Unibus adapter**, with no
-devices on its Unibus yet ([docs/IO.md](docs/IO.md)). The OSD boots a
-disk as the 8600's console does, through DEC's VMB (*Booting from a disk:
+SD card, mounted from the OSD, and a **DW780 Unibus adapter** with a DZ11
+and a DEUNA on its Unibus ([docs/IO.md](docs/IO.md)); DEC's repair
+diagnostics for the adapters and the devices pass on them, but where they
+need what a disk image or the DEUNA's processor does not hold (*Running
+the I/O diagnostics*). The OSD boots a disk as the 8600's console does,
+through DEC's VMB (*Booting from a disk:
 VMB*): **NetBSD 11.0** (*Booting NetBSD*) and **OpenVMS VAX 7.3**, the last
 VMS for the 8600 (*Booting OpenVMS*), boot from an RP07 on the board.
 So do **4.3BSD**, booted with its own /boot as the 8600's console booted
@@ -2217,6 +2220,100 @@ What is left of EDKAX needs the 8600's console processor and its program
 fault insertion: test 15 forces
 bad parity into the cache, which the core does not keep (parity bits the
 FPGA's memories do not need, there only to be broken on purpose).
+
+## Running the I/O diagnostics
+
+The same tapes carry DEC's repair diagnostics for the adapters and the
+devices behind them, and `mkdiagdisk.py` puts them on `diag86.dsk`:
+EVCAA (the RH780), EVCBA (the DW780), EVRHA (the RP07's front end), EVDAA
+(the DZ11) and EVDWA (the DEUNA), with their help files. Boot the
+supervisor and attach the adapters as for EDKAX (*Running the 8600
+diagnostics*), turn memory management off (EVCAA's and EVCBA's help files
+ask for it: they are level 3 programs, run stand-alone with memory
+management off), then select the adapter or the drive and load its
+program:
+
+```
+DS> SET MM OFF
+DS> SELECT RH0          DS> SELECT DW0          DS> SELECT DRA1
+DS> LOAD EVCAA          DS> LOAD EVCBA          DS> LOAD EVRHA
+DS> START               DS> START               DS> START
+```
+
+EVRHA can test either RP07 (`ATTACH RP07 RH0 DRA1` for unit 1, with an
+image on *RP07 Unit 1*: a copy, so that the supervisor's own disk is left
+alone); it writes only on the maintenance cylinder, past the end of the
+image, which the core does not keep. The DZ11 and the DEUNA (the OSD's
+*DEUNA* on) are attached after their program is loaded, the supervisor
+learning from it what to ask; the DZ11's questions come one by one:
+
+```
+DS> LOAD EVDAA
+DS> ATTACH DZ11
+Device Link? DW0
+Device Name? TTA
+CSR? 760100
+VECTOR? 300
+BR? 5
+MODULE TYPE? EIA
+DS> SELECT TTA
+DS> START
+
+DS> LOAD EVDWA
+DS> ATTACH UNA11 DW0 XEA0 774510 120 5
+DS> SELECT XEA0
+DS> START/TEST:1:9
+DS> START/TEST:14:14
+```
+
+`SET FLAGS TRACE` before `START` names each test as it begins. What they
+give in the full-system simulation, booted and loaded from the disk:
+
+| Program | Tests | Core |
+|---|---|---|
+| EVCAA, RH780 | 1-17, 19, 20 | pass, 0 errors; it says it could not test the interrupt of a drive that is not there (maintenance mode outlives INIT, as the RH780 TD says) and that there is no MBE on the Massbus |
+| | 18 | manual intervention (the RH780 under test powered down and up): section MANUAL, which `START` does not run |
+| EVCBA, DW780 | 1-11, 13-54 | pass, 0 errors |
+| | 12 | for the board: each of the 496 map registers written, then an adapter init that must clear it, 40 ms each - 20 s of VAX time |
+| EVRHA, RP07 | 1-27, 29, 31, 32 | pass, 0 errors |
+| | 28, 30 | errors: they read the track descriptors and format a track of the maintenance cylinder (commands 75, 63 and 65 with OF<15>, the command modifier), and the image holds data only - no track descriptors, no headers |
+| | 33-35 | sections MICRO, ERROR LOG and MANUAL, which `START` does not run: not tried here (the microdiagnostics would each report no fault, the error log nothing) |
+| EVDAA, DZ11 | 1-9, 11-19 | pass, 0 errors |
+| | 10 | baud rate timing: minutes of VAX time, for the board |
+| EVDWA, DEUNA | 1-9, 14 | pass |
+| | 10-13, 15-19 | errors: they load and run their own code in the DEUNA's processor (the ROM dumped and its CRC checked, the writable control store, the micromonitor and its partitions 3-7 testing the link memory, the DMA engine and the address RAM); the core's DEUNA is the port its User's Guide describes, which refuses the internal memory functions (a function error), and the tests wait for a done bit that does not come - 12 s each time |
+
+What it took, all after DEC's manuals, with the diagnostics telling where
+the core had them wrong (`docs/IO.md` has the details):
+
+- The RH780 (EVCAA): maintenance mode as the TD describes it (DR's
+  simulated Massbus signals: OCC, SCLK, EBL, EXC, ATTN, RUN, the data
+  lines), the data path's silo depths and reverse transfers, an abort that
+  flushes, MBEXC on the adapter's own aborts, a 1 ms missed transfer
+  timeout (the 8600's maintenance mode transfers take 300 us between
+  steps), MCPE's interrupt, INIT clearing the drive control latches but not
+  maintenance mode, and DT GO clearing the last transfer's status but not
+  NRCONF.
+- The DW780 (EVCBA): a Unibus reference while the Unibus is in INIT gets an
+  error confirmation; the initialization routine's 307 us; register
+  routines (and CNFGR and DCR reads) after the adapter's own Unibus cycle
+  when its slave is the adapter's own DMA side; a processor's byte or word
+  modify of a Unibus register is a DATIP and a DATO, as the VAX
+  architecture requires - the SBIA sends the CPU's read modify as an
+  interlock read masked and the write that follows as an interlock write
+  masked, and a DATIP that fails leaves the adapter's read interlock for the
+  write; a buffered data path mapped to the adapter's own registers writes
+  them (DCR), or gets an error confirmation (CXTER); a purge that fails
+  still empties the buffer.
+- The RP07 (EVRHA): DA and OF keep every bit written; a drive clear makes
+  the volume valid; the microdiagnostics through MR and command 35, with
+  the communication wrapback that hands any error code back through ER2;
+  diagnostic mode reaching the three maintenance cylinders; writing a
+  register while an error is there sets ATA again; unload is an illegal
+  function on the RP07, as EVRHA's table of its commands has it.
+
+On the board, run the programs with plain `START` (EVDWA by the tests
+above): EVCBA's test 12 and EVDAA's test 10 take seconds there.
 
 ## Testing the memory management and the privileged architecture on the core
 

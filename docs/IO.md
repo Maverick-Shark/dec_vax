@@ -44,7 +44,8 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 | *RP04/RP05/RP06 Device Control Logic Maintenance Manual*, EK-RP056-MM-01 (1975) | The Massbus drive registers bit by bit (2.4.1.3), the commands and what DRY, PIP and ATA do for each (2.3, table 2-1), the sector format and the header words (2.4.4, 3.6, 3.9), seeks, implied and mid-transfer seeks (3.4), error classes (3.12) |
 | *RP07 Service Manual*, ER-ORP07-SV (1980), *RP07 User Guide*, ER-ORP07-UG (1980) and *RP07 Pathfinder*, ER-ORP07-TM (1981) | The RP07: 630 cylinders, 32 tracks, 50 sectors of 512 bytes, 3633 rpm, seek times (table 1-2); serial number, interleave and dual port options (2.5.2); its drive registers as the microdiagnostics test them |
 | *DZ11 User's Guide*, EK-DZ110-UG-002 (1979), and *DZ11 Asynchronous Multiplexer Technical Manual*, EK-DZ110-TM-002 (1978) | The DZ11's registers bit by bit, what CLR and INIT clear, the master clear's 15 us, the silo (64 characters, the alarm at 16, RDONE for each character at its output, overrun), the line parameters and speeds, the transmitter scanner (TRDY, TLINE, a new line 1.9 us after at the soonest), maintenance mode, the interrupts (BR5, vectors 300 and 304), the byte and word rules for each register |
-| DEC's TOPS-20 RP07 support (`rp07.mac`) | What the RP07 changes in the Massbus registers: drive type 042, DA's sector field <6:0> and track field <13:8>, the look-ahead sector count <12:6>, no offset magnitude in OF |
+| DEC's TOPS-20 RP07 support (`rp07.mac`) | What the RP07 changes in the Massbus registers: drive type 042, DA's sector field <6:0> and track field <13:8>, the look-ahead sector count <12:6>, no offset magnitude in OF; MR's diagnostic mode <15>, routine number <14:8> and parameter <7:0>; ER2's error code <7:0> |
+| DEC's RP07 basic device diagnostic for the KL10, DFRPN (its help file, AH-T102C-DD) | Diagnostic mode cleared by INIT and drive clear (test 12); the three maintenance cylinders past the last, reached in diagnostic mode (3.23); the communication wrapback that every error code goes through (test 29) |
 
 ## Where it sits
 
@@ -202,6 +203,20 @@ A read whose data comes back marked bad (below: a CPU reference to SBI
 memory space that the MBox aborts) completes on the SBI but reaches the
 MBox as ABus bad data: a machine check with MSTAT2<14>.
 
+The CPU's read of a modify operand (read with write intent) is the ABus's
+read modify (EK-DB86X-TD-002 table A-1): to nexus space the adapter sends
+it as an interlock read masked, and the operand's write that follows, to
+the same longword, as an interlock write masked (the write mask unlock;
+table 3-3); to SBI memory space a read modify is a read masked. ERRSUM's
+command field records them (0100, 1110). So a processor's byte or word
+modify of a Unibus register - BISW2, BICB2, INCW, ADAWI on a device CSR -
+is a DATIP followed by a DATO or DATOB on the Unibus, as the VAX
+architecture requires (EY-3459E-DP chapter 7: "processors must ensure that
+all instructions making byte- or word-sized modifying references ... use
+the DATIP - DATO(B) functions" for Unibus addresses). Nexus that do not
+implement the interlock take the interlocked functions as plain reads and
+writes.
+
 ## DMA
 
 ### The receiver (EK-DB86X-TD-002 3.10-3.12)
@@ -287,11 +302,11 @@ once, reads when the drive's data is there.
 | Offset | Register | What the core implements |
 |---|---|---|
 | 00 | CSR | <23> adapter power down, <22> power up (write 1 to clear; never set: processor initialization is not a power-up), <7:0> adapter code 20; <31:26> the SBI fault bits (read only, see *SBI faults*) |
-| 04 | CR | <3> maintenance mode (not while a transfer runs: program error), <2> interrupt enable, <1> abort data transfer, <0> INIT (reads 0: clears CSR status, CR<2:1>, SR, BCR and DR, aborts a transfer, Massbus INIT to every drive). Every bit is read/write (TD figure 3-2), so a write with INIT also writes <3>: the 8600 Diagnostic Supervisor checks the adapter with CR = C (maintenance mode, IE) and leaves maintenance mode with CR = 1 |
-| 08 | SR | <31> DT busy, <30> no response confirmation, <19> program error, <18> non-existent drive, <16> attention, <13> DT complete, <12> DT aborted, <11> data late, <10>/<09> write check upper/lower byte, <08> missed transfer, <07> Massbus exception, <04> invalid map, <02> read data substitute, <01> interface sequence timeout; written 1 to clear (<31> read only), but for <16>: it is the Massbus ATTN line itself, the drives' ATA bits, and goes when they are cleared (table 3-6 gives it no other way to clear; NetBSD's interrupt routine, like 4.3BSD's, writes SR back before it clears AS, and a bit that stayed set would interrupt again with no transfer queued). CRD, MCPE, map and data parity, error confirmation and read data timeout never happen here |
+| 04 | CR | <3> maintenance mode (not while a transfer runs: program error; see *Maintenance mode*), <2> interrupt enable, <1> abort data transfer (writing it 1 starts the abort sequence; left set, it does not abort the next transfer), <0> INIT (reads 0: clears CSR status, CR<2:1>, SR, BCR, DR and the drive, register and CTOD latch of the last drive register access, aborts a transfer, Massbus INIT to every drive). Every bit is read/write (TD figure 3-2), so a write with INIT also writes <3>: the 8600 Diagnostic Supervisor checks the adapter with CR = C (maintenance mode, IE) and leaves maintenance mode with CR = 1 |
+| 08 | SR | <31> DT busy, <30> no response confirmation, <19> program error, <18> non-existent drive, <17> Massbus control parity error, <16> attention, <13> DT complete, <12> DT aborted, <11> data late, <10>/<09> write check upper/lower byte, <08> missed transfer, <07> Massbus exception, <06> Massbus data parity error, <05> map parity error, <04> invalid map, <02> read data substitute, <01> interface sequence timeout; written 1 to clear (<31> read only), but for <16>: it is the Massbus ATTN line itself, the drives' ATA bits, and goes when they are cleared (table 3-6 gives it no other way to clear; NetBSD's interrupt routine, like 4.3BSD's, writes SR back before it clears AS, and a bit that stayed set would interrupt again with no transfer queued). A new data transfer command clears the last transfer's status, <13:1> (DT GO "initializes the internal logic", TD 4.5.2: EVCAA test 16 reads SR 8000 0000 after a command that follows an aborted transfer it did not clear, and C000 0000 after one that ended in an interface sequence timeout: <30> stays). The parity errors come only from maintenance mode's inversion bits; CRD, error confirmation and read data timeout never happen here |
 | 0C | VAR | <16:9> map pointer, <8:0> byte offset |
 | 10 | BCR | <31:16> Massbus byte counter (read only), <15:0> SBI byte counter; a write loads the 2's complement of the byte count into both |
-| 14 | DR | <31:21> written in maintenance mode only (<28> blocks commands to the SBI); <20:8> the Massbus FAIL, RUN, WCLK, EXC, CTOD lines, DS and RS of the last control operation; <7:0> a byte of the Massbus data input buffer (<23> selects the upper one) |
+| 14 | DR | <31:21> written in maintenance mode only: <31>, <30>, <29> invert the Massbus data, control and map parity, <28> blocks commands to the SBI, <27:24> simulate SCLK, EBL, OCC and ATTN, <23> MDIB select; <20:8> FAIL, RUN (the adapter's, shown even in maintenance mode), WCLK, EXC, CTOD, DS and RS of the last drive register access (cleared by INIT); <7:0> a byte of the Massbus data input buffer (<23> selects the upper one) |
 | 18 | SMR | the map register VAR<16:9> selects |
 | 1C | CAR | the command/address of the next DMA command (function 1000 extended read or 1011 extended write masked, the SBI address) |
 | 800-BFC | MAP | <31> valid, <20:0> page frame number |
@@ -306,18 +321,28 @@ NED.
 ### Data transfers
 
 Writing a data transfer function with GO to a drive's control register (CS1
-<5:3> 101 write check, 110 write, 111 read; TD table 4-3) sets DT BUSY and
-sends the command to the drive, unless a transfer is already running
-(program error, the command is not sent). The data goes through a 32-byte
-silo between the Massbus (16-bit words, the low byte first in memory) and
-the SBI, where the adapter is a master: extended read (a quadword, mask
-1111) for writes and write checks, extended write masked for reads, the
-bytes a quadword gets in its two masks, so a transfer may start and end on
-any byte. VAR<16:9> picks the map register of each page; a map register
-not valid when its page is reached is INVMAP. VAR<2:0> follows the bytes
-and VAR<16:3> advances after every memory reference: a transfer that does
-not end on a quadword boundary leaves VAR eight bytes past its last byte
-(TD 3.6.4, note).
+<5:3> 101 write check, 110 write, 111 read; <2:1> 11 reverse; TD table 4-3)
+sets DT BUSY and sends the command to the drive, unless a transfer is
+already running (program error, the command is not sent). The data goes
+through the silo between the Massbus (16-bit words, the low byte first in
+memory) and the SBI, where the adapter is a master: extended read (a
+quadword, mask 1111) for writes and write checks, extended write masked for
+reads, the bytes a quadword gets in its two masks, so a transfer may start
+and end on any byte. VAR<16:9> picks the map register of each page; a map
+register not valid when its page is reached is INVMAP. VAR<2:0> follows the
+bytes and VAR<16:3> advances after every memory reference: a transfer that
+does not end on a quadword boundary leaves VAR eight bytes past its last
+byte (TD 3.6.4, note). In reverse (tape) VAR counts down, and a quadword goes
+to memory when its byte 0 is filled (TD 4.4.1).
+
+The data path (TD 4.4): for a write or a write check, memory -> the data
+input buffer (a quadword, fetched whenever it is empty) -> the silo (16
+bytes) -> the data output buffer (8 bytes) -> the Massbus, a word at a
+time. The SBI byte counter counts the bytes into the silo, so it runs 24
+bytes ahead of the Massbus (EVCAA test 13 checks exactly that). For a read,
+the Massbus -> the data input buffer (MDIB, a word) -> the silo -> the data
+output buffer, the quadword for memory; an SCLK while the MDIB is still
+full is an overrun (data late).
 
 The SBI byte counter counts the bytes to or from memory, the Massbus byte
 counter two for every word on the Massbus; when that one goes through 0 the
@@ -328,10 +353,15 @@ memory write done: DT COMP, DT BUSY cleared. A write check compares each
 word the drive reads with memory: a difference in the low byte is WCK LWR,
 in the high byte WCK UP.
 
-An error that aborts (data late, write check, Massbus exception, invalid
-map, read data substitute, interface sequence timeout) or CR<1> negates RUN
-and sends EXC to the drive, which stops at once; the transfer ends at its
-EBL with DT ABORTED and DT COMP. No OCC or SCLK from the drive within 50 us
+An error that aborts (data late, write check, Massbus exception, data or
+map parity, invalid map, read data substitute, interface sequence timeout)
+or CR<1> negates RUN and sends EXC to the drive, which stops at once; the
+adapter sees its own EXC on the Massbus too, so SR<7> (Massbus exception)
+comes with every abort (EVCAA tests 9 and 11 expect it); the transfer ends
+at the drive's EBL with DT ABORTED and DT COMP. A read aborted for a Massbus
+exception or a data parity error first empties its silo into memory, the
+bad word included (TD 4.4.1; EVCAA test 15). No OCC or SCLK from the drive
+within 50 us
 of DT BUSY (the drive was not there, or rejected the command) is a missed
 transfer: MXF, DT ABORTED, DT COMP. An SBI memory reference nothing takes
 (beyond the memory separator) is retried, NRCONF, until the interface
@@ -341,9 +371,29 @@ memory) comes back as read data substitute.
 ### Interrupts (TD 3.4)
 
 With CR<2> set the adapter requests BR5 for DT COMP, DT ABORTED, attention,
-program error, NED, missed transfer (or adapter power up/down), but never
+program error, NED, control parity error, missed transfer (or adapter power
+up/down), but never
 while a transfer runs: attention from another drive's seek waits for the end
 of the transfer. The request is a level, until software clears the SR bits.
+
+### Maintenance mode (TD tables 3-5 and 3-7, 4.5.2, table 4-4)
+
+CR<3> asserts FAIL and blocks DEM and RUN, so the drives detach: a drive
+register access completes on the adapter's 1.5 us timeout without NED, and
+a read returns the adapter's own control lines, the data last written
+(with DR<30> their parity is inverted: control parity error, SR<17>).
+DR<27:24> are then the drives' SCLK, EBL, OCC and ATTN lines: writing
+DR<27> or DR<26> from 0 to 1 is one SCLK or one EBL, DR<25> is OCC (a
+transfer's missed transfer timer stops on it), DR<24> is ATTN (SR<16>),
+and WCLK (DR<18>) echoes SCLK (TD 2.2.6). The data lines carry the last
+word the adapter sent: on each SCLK of a write the MDIB (DR<7:0>) takes the
+word sent, and a read or a write check receives that last word (with
+DR<31> set its parity is wrong: a read's data parity error). A map register
+written while DR<29> is set fails its parity check when a transfer comes to
+it (map parity error, SR<5>). DR<28> keeps the data paths from sending any
+command to memory, so a write runs dry (data late) and a read overruns.
+DEC's RH780 diagnostic EVCAA exercises all of this; `tests/mmu/t99_mbamm.s`
+checks the main points.
 
 ### Processor initialization
 
@@ -371,16 +421,17 @@ write-locked (DS<WRL>, WLE on a write).
 | 00 | CS1 | <11> DVA (a single port drive: always), <5:1> function, <0> GO (set while a command runs) |
 | 01 | DS | <15> ATA, <14> ERR, <13> PIP, <12> MOL (an image is mounted), <11> WRL, <10> LST, <9> PGM 0, <8> DPR 1, <7> DRY, <6> VV, <2> ILV 0, <1> EW 0, <0> OM |
 | 02 | ER1 | DCK UNS OPI DTE WLE IAE AOE HCRC HCE ECH WCF FER PAR RMR ILR ILF (<15>-<0>); UNS, WLE, IAE, AOE, FER, RMR, ILR, ILF can happen |
-| 03 | MR | maintenance, read/write; <15> diagnostic mode, cleared by drive clear |
+| 03 | MR | maintenance, read/write: <15> diagnostic mode (cleared by INIT and drive clear), <14:8> microdiagnostic routine, <7:0> its parameter |
 | 04 | AS | attention summary: every drive answers with its ATA on the bit of its unit; writing 1 there clears it |
-| 05 | DA | <13:8> track, <6:0> sector |
+| 05 | DA | <13:8> track, <6:0> sector; the other bits are kept as written (EVRHA test 4 floats a 1 and a 0 through all sixteen) |
 | 06 | DT | 020042: moving head, drive type 042 |
 | 07 | LA | <12:6> the sector under the heads |
 | 10 | SN | serial number, BCD: 1001 for unit 0, 1002 for unit 1 |
-| 11 | OF | <15> command modifier, <14> move track descriptor, <12> FMT (16-bit format), <11> ECI, <10> HCI |
-| 12 | DC | <9:0> desired cylinder |
+| 11 | OF | <15> command modifier, <14> move track descriptor, <12> FMT (16-bit format), <11> ECI, <10> HCI; the other bits are kept as written (EVRHA test 7) |
+| 12 | DC | <9:0> desired cylinder: 0-629, and in diagnostic mode the maintenance cylinders 630-632 |
 | 13 | CC | <9:0> current cylinder |
-| 14, 15 | ER2, ER3 | drive errors: read/write, never set by the drive |
+| 14 | ER2 | <15:8> drive errors, never set by the drive; <7:0> the error code of the last microdiagnostic routine, which is not a composite error |
+| 15 | ER3 | drive errors: read/write, never set by the drive |
 | 16, 17 | EC1, EC2 | ECC position and pattern: 0 |
 | 20-37 | | no such register: ILR |
 
@@ -389,27 +440,48 @@ only MR and AS can be written: anything else is RMR (and ignored). A drive
 with ERR set ignores every command but drive clear (RH780 TD 3.3), so a data
 transfer to it becomes a missed transfer in the adapter. Writing CS1 without
 an error clears ATA. An error sets ATA at once, or at the end of a data
-transfer; positioning commands set it when they are over; so does the drive
-coming on or off line (an image mounted or removed).
+transfer, and writing a register while the error is there sets it again
+(EK-RP056-MM-01 3.3.1: EVRHA test 27 clears AS and then writes CS1);
+positioning commands set it when they are over; so does the drive coming
+on or off line (an image mounted or removed).
 
 ### Commands
 
 | Code (octal, with GO) | Command | What it does here |
 |---|---|---|
 | 01 | no-op | nothing |
-| 03 | unload | off line (MOL, VV clear), PIP and GO until an image is mounted again, which ends it with ATA |
 | 05 | seek | to DC; PIP, ATA when there (at once if the heads are there); IAE for an address out of range |
 | 07 | recalibrate | to cylinder 0, PIP, ATA |
-| 11, 13 | drive clear, release | ER1-ER3, ATA, MR<15> cleared |
+| 11, 13 | drive clear, release | ER1-ER3, ATA, MR<15> cleared; VV set if the drive is on line (the RP07's media are fixed: DEC's EVRHA clears a drive whose VV is clear and wants it set) |
 | 15, 17 | offset, return to centerline | OM set or cleared, 5 ms, PIP, ATA |
 | 21 | read-in preset | VV; DA, DC 0; OF<12:10> cleared |
-| 23 | pack acknowledge | VV |
+| 23 | pack acknowledge | VV (EVRHA's decode calls it a no-op on the RP07) |
 | 31 | search | seek if needed, then ATA when the DA sector comes under the heads |
+| 35 | microdiagnostic | the drive's microprocessor runs routine MR<14:8> with parameter MR<7:0>: GO for 1 ms, then the routine's error code in ER2<7:0> and ATA |
 | 51, 53 | write check data, header and data | the drive reads, the adapter compares |
-| 61, 63 | write data, header and data | |
+| 61, 63 | write data, header and data | (63 is "format track" in EVRHA's decode: the model moves four header words, as the RP04/05/06 do) |
 | 71, 73 | read data, header and data | |
 
-Anything else is ILF. Positioning or transferring with no image is UNS.
+Anything else is ILF, as the RP07's function codes go (DEC's EVRHA decodes
+CS1 with a table of them): unload (03) among them, the RP07's disks being
+fixed. The RP07's track descriptor commands, write (65) and read (75), are
+not modelled and are ILF here: the image holds data only, no track
+descriptors and no headers, so EVRHA's data tests 28 and 30, which read
+track descriptors and format a track of the maintenance cylinder with the
+command modifier (OF<15>), report errors. Positioning or transferring with
+no image is UNS.
+
+The microdiagnostics are the RP07's own routines (Service Manual 3.5,
+table 3-5-1-A: those marked available to the host), which DEC's EVRHA (test
+33, not run by default) and DFRPN call through MR and command 35. The
+modelled drive has no faults, so every routine reports error code 0, but for
+the communication wrapback, routine 7E (hex), which hands its parameter back
+as the error code: EVRHA test 25 and DFRPN test 29 send every code through
+it, routine after routine with no drive clear between, which is why a code
+in ER2<7:0> is not a composite error. Diagnostic mode (MR<15>) also opens
+the three maintenance cylinders past the last one (DFRPN 3.23, EVRHA test
+29); they are sectors 1 008 000 to 1 012 799 of the image, so an image of
+the usual size reads them as zeros and does not keep what is written there.
 
 A data transfer seeks first if DC is not CC (an implied seek: no PIP), waits
 for its sector, then transfers sector after sector while the adapter keeps
@@ -487,14 +559,27 @@ software clears it; a DMA error meanwhile sets the lost error bit.
 A read of a byte or a word is DATI of the word (masks 0001, 0010 and 0011
 the even word, 0100, 1000 and 1100 the odd one); a byte write is DATOB, a
 word write DATO; any other mask (a longword, a word across the longword's
-middle) gets an error confirmation. The SBIA sends no interlock functions,
-so the adapter's DATIP-DATO sequence is not reached from the CPU. The
-adapter becomes Unibus master, its own highest NPR device, and runs the
+middle) gets an error confirmation. An interlock read masked (the SBIA's
+form of a processor's byte or word modify) is DATIP, and the interlock
+write masked that follows DATO or DATOB, the Unibus held between them; the
+interlock read sets RIFF, which the interlock write clears, or the read
+interlock timeout, 512 SBI cycles (TD 3.4.7.2.1). A DATIP that fails
+leaves RIFF set, so the write still goes out, as a DATO of its own: EVCBA
+test 38 modifies a word through a buffered data path, which takes no
+DATIP (TD 2.6.2), and finds UBSSYNTO, the read zero and the write in
+memory. The adapter becomes Unibus master, its own highest NPR device, and runs the
 cycle: address, control and data, the deskew, MSYN, the slave's SSYN with
 the read data. Not master within 51.2 us is a Unibus select timeout, no
 SSYN within 12.8 us a slave sync timeout (TD 2.9.3): FUBAR keeps the
 address and a read returns zeros. A write is acknowledged on the SBI at
-once and done on the Unibus afterwards.
+once and done on the Unibus afterwards. While the Unibus is held in INIT
+(DC LO, during a power fail sequence) no Unibus function qualifies (TD
+3.4.7.2.1, "USIK UB OK"): a reference to Unibus space gets an error
+confirmation (USIK UB MASK ERR, figure 3-36), a machine check, and nothing
+is tried on the Unibus, so no select timeout. DEC's DW780 diagnostic EVCBA
+expects exactly this (test 10, "test UB mask error fn"; test 52, "access of
+UB during power down seq": no machine check while only AC LO is asserted,
+one once UB INIT is set).
 
 The confirmations follow the in-progress flags (TD figure 3-35, table
 3-13): a Unibus read is acknowledged unless a Unibus transfer (UIP) or a
@@ -502,14 +587,31 @@ read (RIP) is in progress or an interlock read waits for its write (RIFF),
 a Unibus write unless UIP or RIFF; a register read unless the
 microsequencer (AIP) or a read is busy; a write to a map register, BRSVR or
 DPR unless AIP; writes to CNFGR, CR, SR and DCR always. Anything else gets
-a busy confirmation, which the SBIA repeats. During the 500 us of the
-adapter's initialization routine only CNFGR and DCR can be read and CNFGR,
-CR, SR and DCR written.
+a busy confirmation, which the SBIA repeats. While the adapter's
+initialization routine runs only CNFGR and DCR can be read and CNFGR, CR,
+SR and DCR written.
 
 A reference below the I/O page (760000) goes out on the Unibus like any
 other and, when its map register is valid, comes back through the
 adapter's own DMA side to memory (wraparound, TD 1.9.2): the CPU can reach
 memory through the map, which is how t56 and t57 exercise the data paths.
+
+A register read or write that needs the microsequencer (map registers,
+BRSVRs, DPRs, CR, SR, FMER, FUBAR) and comes while the adapter's own
+Unibus cycle for the SBI is under way waits for that cycle to get its
+slave sync. On a real SBI its command comes several SBI cycles after the
+one that started the Unibus cycle, which has reached the slave by then -
+the adapter's own DMA side, for an address below the I/O page - and the
+microsequencer serves that DMA first; here the SBIA is quicker than a real
+SBI. EVCBA test 20 writes a byte through a buffered data path and reads
+the DPR right after, without waiting, and wants the byte in the buffer
+state. A register routine taken before the Unibus command came still goes
+first: a map register written just before a reference through it is in
+place for it (`t56`). A CNFGR or DCR read, which needs no microsequencer,
+waits for that cycle the same way: EVCBA tests 34 and 35 write DCR through
+the Unibus and a buffered data path mapped to the adapter's own registers,
+then read it, and on the 8600 that read reaches the adapter after the
+write.
 
 ### DMA (TD 2.6, 3.3)
 
@@ -534,6 +636,13 @@ read masked, write masked or interlock write masked of its word or byte
 - in longword access mode (MR<26>, appendix A) reads are longwords from
   memory and a write goes out when the longword's high word or byte 3 is
   written; no prefetch;
+- mapped to SBI I/O space a buffer works by longwords (TD 2.6.2): a write
+  goes out when the longword's high word or byte 3 is written, a purge
+  writes the longword its bytes are in. The adapter's own registers take
+  such a write as they take any commander's (TD 3.6.1): CNFGR, CR, SR and
+  DCR are written (EVCBA tests 34 and 35 set DCR<30> so), a mask that is
+  not a longword or a read only register gets an error confirmation (EVCBA
+  test 39); another nexus's registers are not reached;
 - a buffered data path takes no DATIP: no slave sync (TD 3.3.1).
 
 Errors: read data marked bad (RDS); an invalid map register (IVMR); with
@@ -542,12 +651,15 @@ the parity defeat bits, a map register byte (MRPF) or a buffer's data byte
 address beyond the memory separator), which the adapter repeats - through
 the direct data path until the Unibus master gives up waiting for its slave
 sync (nothing recorded), for a buffer until its master gives up or for
-100 us, which is CXTMO. Each locks the DMA error field and FMER; with
-USEFIE it is an adapter interrupt. A buffer write or a purge that fails
-also sets the DPR's BTE, and that buffer takes nothing until software
-clears it. A prefetch that fails leaves the buffer empty and records
-nothing. The DMA goes through the SBIA's receiver like the RH780's: memory
-only.
+100 us, which is CXTMO; an error confirmation, CXTER, which ends the
+transfer at once (TD 3.3.1.1). Each locks the DMA error field and FMER;
+with USEFIE it is an adapter interrupt. A buffer write or a purge that
+fails also sets the DPR's BTE, and that buffer takes nothing until software
+clears it; a purge initializes the buffer (BNE clear) even when it fails,
+before its write (IVMR, MRPF, DPPE) or in it (EVCBA tests 39, 40 and 41
+wait for BNE, then want the error and BTE). A prefetch that fails leaves the buffer empty and records nothing.
+The DMA goes through the SBIA's receiver like the RH780's: memory only,
+but for the adapter's own registers.
 
 ### Interrupts (TD 2.7, 2.9.8)
 
@@ -581,14 +693,23 @@ still ends the read in an SBI timeout, as it would on the SBI.
 ### Initialization (TD 2.8, 2.9.1, 2.9.2)
 
 Adapter init (CR<0>) clears the map, data path, status, control, BRSVR
-and DCR registers, runs the microsequencer's initialization routine for
-500 us (DCR<27> clear meanwhile) and a power fail sequence on the Unibus:
+and DCR registers, runs the microsequencer's initialization routine
+(DCR<27>, MIC OK, clear meanwhile) and a power fail sequence on the Unibus:
 AC LO at once (CNFGR<17>, <16> cleared), DC LO and INIT 5 ms later
-(<18>), during which no master can get the Unibus; then the power up: DC
+(<18>), during which no master can get the Unibus (and a reference from
+the SBI gets an error confirmation, above); then the power up: DC
 LO and INIT released after 10 ms, AC LO after 20 ms, which sets <16> and
 clears <18:17>, about 25 ms from the start. CR<1> runs the same power
 fail, the Unibus staying down while it is set. SBI UNJAM clears CR<5:2>
 and starts the sequence too.
+
+The routine's two loops clear the 496 map registers, and the 16 buffered
+data paths along with the first 16 (TD 3.3.3): at about three SBI cycles
+a map register that is 1536 cycles, 307 us. The TD rounds it up ("the UBA
+initialization sequence takes only 500 us", 2.9.2), but EVCBA test 8 reads
+DCR<27> set 470 us after the adapter init (its WAITUS(47)), so a 500 us
+routine fails it.
+
 Processor initialization leaves the adapter as an adapter init long
 finished: CNFGR 0001 0028, every other register clear, no interrupt
 pending.
@@ -1023,17 +1144,18 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t96_sbiflt.s` | SBI faults forced by MAINT, as EDKAX and EDCLA force them: P0 and P1 reversed (parity fault in the DW780, the RH780 and the SBIA, SBI timeout), write sequence (the DW780 writes nothing), unexpected read data (IDs 3, 8, 10000), multiple transmitter (read data timeout), forced read data timeout; FS, the nexus' bits and the interrupt at SCB 5C, all clearing with the fault latch; byte and word writes to the DW780's CNFGR (error confirmation); an interrupt summary read with reversed parity (TR 0 vector; timeout when the SBIA answers it itself); loopback through DCR<2>. 112 longwords |
 | `tests/mmu/t49_mchk2.s` | a second machine check with EHSR<05> set: halt 5 at the failing instruction, registers put back |
 | `tests/mmu/t51_mba.s` | the RH780's registers after initialization and what each keeps, the map registers and SMR, the drive register space of an RP07 with no image (DT, DS, CS1, SN, DA, DC, OF; ILR, ATA and SR<16>, drive clear), a drive that is not there (NED), references the adapter does not take (error confirmation for a word and a byte, no response for three addresses: machine checks), its interrupt at SCB 160 on IPL 15, INIT and UNJAM; maintenance mode left with INIT (CR = 1), as the Diagnostic Supervisor leaves it. 96 longwords |
-| `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; no image (UNS); unload |
+| `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, drive clear (VV), pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF, ATA back when a register is written with the error there; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; diagnostic mode and the maintenance cylinders; microdiagnostics (GO, ATA, the error code in ER2, the communication wrapback); no image (UNS); unload, illegal. 63 longwords |
 | `tests/mmu/t53_mbard.s` | reads: one sector (DT COMP, VAR, BCR, DA), three sectors across a head switch into pages mapped apart, seven bytes to an odd address (masked writes, VAR eight past, the Massbus counter past 0), read header and data, a mid-transfer seek, the disk's last sector (AOE, LST), a page not valid (INVMAP), FMT clear (FER), the interrupt at the end of a transfer |
-| `tests/mmu/t54_mbawr.s` | writes read back and compared, write checks (equal, upper byte, lower byte), three bytes (the sector completed with zeros), five bytes from an odd address, write header and data, write check header and data, program errors during a transfer, missed transfers (no drive, an illegal function, a read only image), CR<1> |
+| `tests/mmu/t54_mbawr.s` | writes read back and compared, write checks (equal, upper byte, lower byte), three bytes (the sector completed with zeros), five bytes from an odd address, write header and data, write check header and data, program errors during a transfer, missed transfers (no drive, an illegal function, a read only image), CR<1> (aborts with the Massbus exception of the adapter's own EXC) |
+| `tests/mmu/t99_mbamm.s` | maintenance mode: INIT clearing DR<16:8>; a drive register write and read with no drive answering; SCLK echoed as WCLK; RUN, OCC, an abort and EBL; a write of 8 bytes with the MDIB taking each word back; a read receiving the last word sent; the SBI byte counter 24 bytes ahead; data parity inverted (the silo emptied into memory), control parity, map parity; read reverse; ATTN; a missed transfer; a new command clearing the last transfer's status but NRCONF (a write from memory nothing answers). 41 longwords |
 | `tests/mmu/t50_dma.s` | read lengths and write masks in ERRSUM<27:26> (odd and even words, a byte, address errors, an SBI timeout); quadclear clearing memory, the buffers A, B, C in turn and their registers; quadclears nobody takes (beyond the memory separator, CSR<29> clear, every buffer forced busy: timeout with busy status); a DMA the MBox aborts (MBox detected error, the buffer's registers frozen, the adapter error interrupt at IPL 1C); CPU references to SBI memory space (a read marked bad, a write that completes). 96 longwords |
 | `tests/mmu/t55_uba.s` | the DW780's registers after initialization and what each keeps (map registers all 32 bits, BRSVR, DCR, CR); references it does not take (a longword or an unaligned word in Unibus space, writes to FMER, FUBAR and BRRVR, an extended function: error confirmations; reserved offsets: no response) and the machine checks they make; the I/O page with nothing in it (slave sync timeouts for reads, writes and bytes, FUBAR, zeros read); SUEFIE and CNFIE, BRRVR<31>, the adapter's interrupt at SCB 10C on IPL 14. 117 longwords |
-| `tests/mmu/t56_ubadma.s` | the data paths, through wraparound: the direct data path's words and bytes; an invalid map register (IVMR, FMER, LEB), map registers disabled by CR<30:26>; a buffered data path written (the quadword on its last byte, the buffer state, BUBA, the purge, byte by byte), with byte offset, read (the quadword or longword, words from the buffer, the prefetch, a prefetch into an invalid map register), with byte offset, longword access mode. 85 longwords |
-| `tests/mmu/t57_ubaerr.s` | DMA errors: read data substitute (a megabyte the PAMM takes away), SBI transfers beyond the memory separator (the direct path's master gives up; a buffer's write: CXTMO, BTE), a buffer with BTE set, a purge through an invalid map register, map and data path parity defeat (MRPF, DPPE, a read with PB: read data substitute, a machine check), USEFIE. 53 longwords |
-| `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a select timeout during INIT, UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 36 longwords |
+| `tests/mmu/t56_ubadma.s` | the data paths, through wraparound: the direct data path's words and bytes; an invalid map register (IVMR, FMER, LEB), map registers disabled by CR<30:26>; a buffered data path written (the quadword on its last byte, the buffer state, BUBA, the purge, byte by byte, the DPR read right after a byte with no fence, a map register written right before a byte through it), with byte offset, read (the quadword or longword, words from the buffer, the prefetch, a prefetch into an invalid map register), with byte offset, longword access mode; a processor's word modify (DATIP-DATO) through the direct data path and through a buffered data path (UBSSYNTO, the write still done); a buffered data path mapped to the adapter's own registers (DCR written, a word purged to CR: CXTER, BTE, BNE clear); a purge through a map register no longer valid (IVMR, BTE, BNE clear). 101 longwords |
+| `tests/mmu/t57_ubaerr.s` | DMA errors: read data substitute (a megabyte the PAMM takes away), SBI transfers beyond the memory separator (the direct path's master gives up; a buffer's write: CXTMO, BTE), a buffer with BTE set, a purge through an invalid map register (IVMR, BTE, the buffer initialized), map and data path parity defeat (MRPF, DPPE, a read with PB: read data substitute, a machine check), USEFIE. 53 longwords |
+| `tests/mmu/t58_ubainit.s` | adapter init: what it clears, CR read during the routine (a machine check), CR written meanwhile, MIC OK; the power fail sequence (UB PDN, UB INIT, a Unibus reference during INIT: error confirmation, a machine check, no select timeout; UBIC about 25 ms on), CR<1> holding the Unibus down, SBI UNJAM. 42 longwords |
 | `tests/mmu/t59_ubdev.s` | the device side, with the bench's Unibus test device (`sim/cpu_tb/ubdev.v`): its registers by words and bytes; Unibus interrupts (IFS clear, IFS alone polled, DINTR, IFS and BRIE at SCB 14C, a passive release, BR4 with the adapter's request in one interrupt at SCB 10C, BR6 and BR7 at SCB 18C and 1CC); the device as DMA master (DATO, DATI, DATOB and DATIP-DATO through the direct data path; a buffered path written, purged, read with the prefetch; DATIP through a buffer, an invalid map register, the I/O page: no slave sync; a long burst that makes the adapter's read a select timeout; the interrupt at the end of the DMA); INIT clearing the device. 90 longwords |
 | `tests/mmu/t83_brvdma.s` | a BRRVR read (BR5, polled) while the bench's device is master for a DATI burst of 32 words: the vector after the burst, the burst complete (no NXM, the sum of the words, WC 0), no error. Failed (NXM after 8 words) before the fix. 7 longwords |
-| `tests/mmu/t85_dz_regs.s` | the DZ11's registers after a master clear, TCR by words and bytes; CLR reading 1 for its 15 us and clearing the CSR and the line enables but not DTR; 4.3BSD's probe (one transmitter interrupt, vector 304, none more while TRDY stays set; TIE off and on, a second); the scanner going round lines 0, 3, 5, each UART taking a second character, then none ready until the first is out. 24 longwords |
+| `tests/mmu/t85_dz_regs.s` | the DZ11's registers after a master clear, TCR by words, bytes and BISW2/BICW2 (DATIP-DATO); CLR reading 1 for its 15 us and clearing the CSR and the line enables but not DTR; 4.3BSD's probe (one transmitter interrupt, vector 304, none more while TRDY stays set; TIE off and on, a second); the scanner going round lines 0, 3, 5, each UART taking a second character, then none ready until the first is out. 25 longwords |
 | `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
 | `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
 | `tests/mmu/t88_dz_line0.s` | line 0 through the bench's null modem: the carrier following DTR, characters out and in at 9600 baud (8 bits, and 7 bits with parity), a break: one character 0 with a framing error. Simulation only. 7 longwords |
@@ -1043,6 +1165,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t97_stx.s` | the console block storage with a generated pack on the bench (`;@ disk2=pattern`): STXCS at power-up; device status (4 with CS, then 1 with the drive's status); a block read (256 answers of 2 with the right words, then 1); a block written as VMB does (256 answers of 2) and as the Supervisor does (255), each read back; abort (3); device status during a write (80), reset (4, then 1); a block beyond the pack (81), function 1 (80); the interrupt through SCB F0 at IPL 14, none without INT ENB. 28 longwords; not on the board, which would write to the pack |
 | `tests/mmu/t98_stxwl.s` | the pack write locked (`;@ disk2=pattern:ro`): the drive's status with WL, a write refused (81) at its first request in either order, reads as before. 9 longwords |
 | DEC's EDKAX test 16 (SBIA interrupts) and EDCLA (eight tests on the DW780 and the RH780), in the full-system simulation, loaded from the RP07 diagnostics disk | pass, 0 errors (README, *Running the 8600 diagnostics*) |
+| DEC's EVCAA (RH780), EVCBA (DW780), EVRHA (RP07), EVDAA (DZ11) and EVDWA (DEUNA), the same way | EVCAA and EVCBA pass; EVRHA but its data tests 28 and 30 (track descriptors and headers: not in the image); EVDAA; EVDWA's port tests, not those that run code in the DEUNA's processor (README, *Running the I/O diagnostics*) |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by
@@ -1073,13 +1196,14 @@ pass without being compared.
 | EHSR | <05> only | the whole longword |
 | MERG | reads 0 | <12:9,5:0>, <8> MAPEN |
 | DMA side | quadclear and DMA go straight to memory | the receiver's rules (CSR<29>, memory separator), transaction buffers and their registers, MBox abort of non-memory PAMM codes |
-| RH780 | starting a transfer clears SR's status bits; no missed transfer or data late | SR bits only cleared by software or INIT (SR<16> follows ATTN, as in the simulator); MXF, DLT; byte-exact transfers through the silo |
-| RP07 | header commands move data only; a command to a drive with ERR set is ILF; times counted in instructions | four header words per sector; the command ignored (RH780 TD 3.3); the RP07's times |
+| RH780 | starting a transfer clears SR's status bits (as here); no missed transfer or data late; no maintenance mode | the transfer's status bits cleared by DT GO, software or INIT; MXF, DLT; byte-exact transfers through the silo; maintenance mode (EVCAA) |
+| RP07 | header commands move data only; a command to a drive with ERR set is ILF; times counted in instructions; unload takes the drive off line; no microdiagnostics or maintenance cylinders | four header words per sector; the command ignored (RH780 TD 3.3); the RP07's times; unload illegal, microdiagnostics through MR and command 35, the maintenance cylinders in diagnostic mode (EVRHA) |
 | DW780's own interrupts | BR5 (IPL 15, SCB 14C) | BR4 (IPL 14, SCB 10C): the first DW780's jumpers |
 | DW780 registers | longwords only (others an error confirmation) | reads of any length (TD 3.4.7.2), writes of longwords only (TD 2.9) |
 | SBI faults, MAINT, FS | kept and read back, no effect | forced faults detected by every nexus, the fault latch and its interrupt (*SBI faults*) |
 | BRRVR | the adapter's request cleared by reading it; a vector only with IFS and BRIE | the adapter's request a level until its cause is cleared; IFS alone polls (TD 2.9.8) |
 | CPU references below the I/O page | non-existent (no Unibus memory) | wraparound through the adapter's map (TD 1.9.2) |
+| a processor's byte or word modify of a Unibus register | a read and a write (DATI, DATO) | DATIP and DATO: the SBIA's interlock read and write masked (VAX SRM; EVCBA test 38) |
 | buffered data paths | DMA straight to memory, the DPR only follows the address | quadword buffers, prefetch, purge (TD 3.3), longword access mode |
 | Unibus timing | a reference completes at once; a missing device is a slave sync timeout at once, never a select timeout | the adapter arbitrates for the bus: select timeout after 51.2 us, slave sync timeout after 12.8 us, busy confirmations while a transfer is in progress |
 | a second Unibus timeout while SR<1:0> is locked | sets LEB | sets nothing: LEB belongs to the DMA error field (TD 2.9.3) |
@@ -1096,11 +1220,14 @@ pass without being compared.
   its microcode's own network services (the maintenance protocol) are
   not there (see *The DEUNA*).
 - The DW780's own power supply (AD PDN, AD PUP), Unibus parity but for the
-  data path parity error it makes, CRD, RDTO and CXTER (nothing on this SBI
-  returns them), DMA to SBI I/O space (no nexus here takes it), BRRVR full
-  (every read data gets its ACK).
-- The RH780's maintenance mode beyond its register bits (the simulated
-  Massbus signals DR<27:24>), parity inversion, reverse transfers (tape).
+  data path parity error it makes, CRD and RDTO (nothing on this SBI
+  returns them), DMA to SBI I/O space but its own registers (no other
+  nexus here takes it), BRRVR full (every read data gets its ACK).
+- The RP07's track descriptors and sector headers as data on the platter
+  (the image holds data only): the track descriptor commands (65, 75) are
+  illegal here, and EVRHA's data tests 28 and 30 fail on them.
+- RH780 parity errors with the drives attached (DR<31:29> only act in
+  maintenance mode, where the adapter reads back its own lines).
 - RP07 errors that need a real platter: data checks and ECC, header compare
   and CRC errors, drive timing, offset magnitudes; a drive's dual port.
 - MERG<12> (inhibit DMA) is kept and read back but does not hold DMA off.

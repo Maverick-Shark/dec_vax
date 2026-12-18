@@ -519,6 +519,19 @@ and passes `mmutest.bin`'s 74 tests there.
   CNSL/DIAG pack built from the update tapes (`tools/mkconspack.py`).
   Left: what needs the console's processor and program (command strings),
   the EMM, or bad cache parity forced through MDCTL (test 15).
+- DEC's repair diagnostics for the adapters and the devices (README,
+  *Running the I/O diagnostics*) - done in simulation, the board next:
+  EVCAA (RH780, 20 tests) and EVCBA (DW780, 54) pass; EVRHA (RP07) passes
+  but for its two data tests, which need the RP07's track descriptors and
+  headers on the platter; EVDAA (DZ11) passes; EVDWA (DEUNA) passes its
+  port tests, not those that run code in the DEUNA's own processor. What
+  they found, all fixed after DEC's manuals: the RH780's maintenance mode
+  and data path, a processor's byte or word modify of a Unibus register as
+  a DATIP and a DATO (the SBIA's read modify, as the VAX architecture
+  requires), the DW780's ordering of register routines after its own
+  Unibus cycle, its own registers written by DMA, its purges and
+  initialization timing, and the RP07's microdiagnostics, diagnostic mode
+  and maintenance cylinders.
 - A DZ11 on the Unibus - done in simulation, the board next
   (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
