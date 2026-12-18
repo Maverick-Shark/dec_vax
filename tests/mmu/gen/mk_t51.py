@@ -16,9 +16,10 @@ L = Log()
 # after initialization: CSR adapter code 20; CR, SR, VAR, BCR, DR 0
 L.put(0x20, 0, 0, 0, 0, 0)
 # VAR <16:0>; BCR: a write loads both counters; DR ignored outside
-# maintenance mode; CR; DR <31:21> and FAIL (<20>) in maintenance mode;
+# maintenance mode; CR; DR <31:21> and FAIL (<20>) in maintenance mode,
+# WCLK (<18>) the simulated SCLK (<27>) echoed (TD 2.2.6; EVCAA test 4);
 # INIT clears DR, CR; CSR, SR: write 1 to clear
-L.put(0x1FFFF, 0xFFFFFFFF, 0xFE00FE00, 0, 6, 8, 0xFFF00000, 0xFFE00000,
+L.put(0x1FFFF, 0xFFFFFFFF, 0xFE00FE00, 0, 6, 8, 0xFFF40000, 0xFFE00000,
       0, 0, 0x20, 0)
 # map registers <31>, <20:0>; SMR = map[VAR<16:9>]
 L.put(0x80000123, 0x801FFFFF, 0x001FFFFF, 0x801FFFFF, 0x001FFFFF, 0x80000123)

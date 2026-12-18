@@ -31,11 +31,13 @@
 //            transfer, <0> initialize (reads 0); a write with <0> set
 //            initializes the adapter and writes <3> as well
 //    08 SR   <31> DT busy (read only), <30> no response confirmation,
-//            <19> program error, <18> non-existent drive, <16> attention,
-//            <13> DT complete, <12> DT aborted, <11> data late, <10>/<09>
-//            write check upper/lower byte, <08> missed transfer, <07>
-//            Massbus exception, <04> invalid map, <02> read data
-//            substitute, <01> interface sequence timeout; written 1 to
+//            <19> program error, <18> non-existent drive, <17> Massbus
+//            control parity error, <16> attention, <13> DT complete, <12>
+//            DT aborted, <11> data late, <10>/<09> write check upper/lower
+//            byte, <08> missed transfer, <07> Massbus exception, <06>
+//            Massbus data parity error, <05> map parity error, <04>
+//            invalid map, <02> read data substitute, <01> interface
+//            sequence timeout; written 1 to
 //            clear, but for <16>, which is the Massbus ATTN line itself
 //            (the drives' ATA bits): TD table 3-6 gives it no other way
 //            to clear, and it goes when the drives' ATA bits are cleared
@@ -46,9 +48,13 @@
 //    10 BCR  <31:16> Massbus byte counter (read only), <15:0> SBI byte
 //            counter; a write loads the 2's complement of the byte count
 //            into both
-//    14 DR   <31:21> written in maintenance mode only, <20:8> the Massbus
-//            FAIL, RUN, WCLK, EXC, CTOD, DS and RS lines, <7:0> a byte of
-//            the Massbus data input buffer (<23> picks the upper one)
+//    14 DR   <31:21> written in maintenance mode only: <31>, <30>, <29>
+//            invert the Massbus data, control and map parity, <28> block
+//            commands to the SBI, <27:24> simulate SCLK, EBL, OCC, ATTN,
+//            <23> MDIB select; <20:8> the Massbus FAIL, RUN, WCLK, EXC,
+//            CTOD, DS and RS lines (DS, RS, CTOD: the last drive register
+//            access, cleared by INIT), <7:0> a byte of the Massbus data
+//            input buffer (<23> picks the upper one)
 //    18 SMR  the map register VAR<16:9> points at
 //    1C CAR  the command/address of the next DMA command
 //    800-BFC MAP  <31> valid, <20:0> page frame number
@@ -64,25 +70,44 @@
 //
 //  Data transfers: a write of a data transfer function with GO to a
 //  drive's control register (bits <5:3> 101 write check, 110 write, 111
-//  read; TD table 4-3) sets DT BUSY and goes to the drive, unless the
-//  adapter is already busy with a transfer (program error, the command is
-//  not sent). The data goes through a 32-byte silo between the Massbus
-//  (16-bit words) and the SBI (quadwords: extended read from memory for a
-//  write or a write check, extended write masked to memory for a read).
-//  VAR is a byte address mapped by the 256 map registers into 512-byte
-//  pages; VAR<2:0> follows the bytes, VAR<16:3> advances after every memory
-//  reference, so a transfer that does not end on a quadword boundary leaves
-//  VAR eight bytes past its last byte (TD 3.6.4, note). The SBI byte
-//  counter counts the bytes to or from memory, the Massbus byte counter
+//  read, <2:1> 11 reverse; TD table 4-3) sets DT BUSY and goes to the
+//  drive, unless the adapter is already busy with a transfer (program
+//  error, the command is not sent). The data goes through the silo between
+//  the Massbus (16-bit words) and the SBI (quadwords: extended read from
+//  memory for a write or a write check, extended write masked to memory for
+//  a read; see the data path below). VAR is a byte address mapped by the
+//  256 map registers into 512-byte pages; VAR<2:0> follows the bytes,
+//  VAR<16:3> advances after every memory reference, so a transfer that does
+//  not end on a quadword boundary leaves VAR eight bytes past its last byte
+//  (TD 3.6.4, note); in reverse VAR counts down and a quadword goes to
+//  memory when its byte 0 is filled (TD 4.4.1). The SBI byte counter
+//  counts the bytes to or from memory, the Massbus byte counter
 //  those on the Massbus, two a word; when the latter reaches 0 the adapter
 //  negates RUN and the drive stops at the end of the sector (a write is
 //  completed with zeros). The normal end (TD 4.5.4): RUN negated, EBL from
 //  the drive, the SBI byte counter at 0 and, for a read, the last memory
 //  write acknowledged; DT COMP is set and DT BUSY cleared. An error that
 //  aborts the transfer (TD table 3-6), or CR<1>, negates RUN and sends EXC
-//  to the drive; the transfer ends at the drive's EBL with DT ABORTED and
-//  DT COMP. No OCC or SCLK from the drive within 50 us of DT BUSY is a
-//  missed transfer.
+//  to the drive (which the adapter sees too: Massbus exception); the
+//  transfer ends at the drive's EBL with DT ABORTED and DT COMP. A read
+//  that ends so for a Massbus exception or a data parity error first
+//  empties its silo into memory (TD 4.4.1). No OCC or SCLK from the drive
+//  soon enough after DT BUSY is a missed transfer (TD table 3-6: 50 us;
+//  1 ms here, see TMXF).
+//
+//  Maintenance mode (CR<3>, TD tables 3-5 and 3-7, 4.5.2): the adapter
+//  asserts FAIL and blocks DEM and RUN, so the drives detach; a drive
+//  register access completes on its timeout (no NED), a read returning the
+//  adapter's own control lines (the last data written; with DR<30> their
+//  parity is inverted: control parity error). DR<27:24> are the drives'
+//  SCLK, EBL, OCC and ATTN: writing DR<27> or <26> from 0 to 1 is one SCLK
+//  or EBL, and WCLK (DR<18>) echoes SCLK. The data lines carry the last
+//  word the adapter sent, which the MDIB (DR<7:0>) takes in: a read or a
+//  write check receives it, with DR<31> with bad parity (data parity
+//  error, a read). A map register written with DR<29> set fails its parity
+//  check when a transfer reads it (map parity error). DR<28> keeps the
+//  data paths from sending commands to memory. DEC's RH780 diagnostic
+//  EVCAA checks all of this.
 //
 //  Interrupts (TD 3.4): with CR<2> set, at the end of a data transfer, and
 //  for attention or an adapter error while no transfer is in progress: a
@@ -105,10 +130,9 @@
 //  stay while FAULT does (the SBIA's fault latch holds it) and clear when
 //  it goes.
 //
-//  Not modelled: maintenance mode's simulated Massbus signals (DR<27:24>)
-//  and the parity inversion bits, reverse transfers (tape), corrected read
-//  data, read data timeouts and error confirmations from memory (the SBIA
-//  never gives them).
+//  Not modelled: Massbus parity errors with drives attached (none happen
+//  here), corrected read data, read data timeouts and error confirmations
+//  from memory (the SBIA never gives them).
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -172,7 +196,7 @@ module vax_mba #(
 	input             mb_attn,
 
 	// Massbus data bus
-	output reg        mb_run,
+	output            mb_run,
 	output reg        mb_exco,       // the adapter's EXC
 	output reg        mb_wclk,       // one clock: write data on mb_dw
 	output reg [15:0] mb_dw,
@@ -186,7 +210,11 @@ module vax_mba #(
 
 	localparam integer T250  = (CLK_HZ + 3999999) / 4000000;        // 250 ns
 	localparam integer T1500 = (CLK_HZ * 3 + 1999999) / 2000000;    // 1.5 us
-	localparam integer T50US = CLK_HZ / 20000;                      // 50 us
+	// missed transfer: the TD gives 50 us (table 3-6), but DEC's EVCAA on
+	// an 8600 writes the data transfer command, waits 300 us (WAITUS(30),
+	// a step it takes on the 8600 only) and only then simulates OCC, and
+	// expects no missed transfer: the timeout is longer. 1 ms here
+	localparam integer TMXF  = CLK_HZ / 1000;                       // 1 ms
 	localparam integer TISTO = CLK_HZ / 9766;                       // 102.4 us
 	localparam integer TDLT  = (CLK_HZ + 4999999) / 5000000;        // 200 ns
 
@@ -209,24 +237,42 @@ module vax_mba #(
 	reg   [5:0] flt_q;               // CSR<31:26>: PE WS URD 0 MT XMTFLT
 	reg   [5:0] f_det;               // (blocking) faults detected this clock
 	reg         cr_mm, cr_ie, cr_abort;
-	reg         sr_dtbusy, sr_nrconf, sr_pge, sr_ned, sr_dtcomp,
+	reg         ab_cr;               // CR<1> written 1: an abort to do
+	reg         sr_dtbusy, sr_nrconf, sr_pge, sr_ned, sr_mcpe, sr_dtcomp,
 	            sr_dtabt, sr_dlt, sr_wcku, sr_wckl, sr_mxf, sr_mbexc,
-	            sr_invmap, sr_rds, sr_istmo;
-	wire        sr_attn = mb_attn;   // SR<16>: the Massbus ATTN line
+	            sr_mdpe, sr_mappe, sr_invmap, sr_rds, sr_istmo;
 	reg  [16:0] var_r;
 	reg  [15:0] sbc, mbc;            // SBI and Massbus byte counters
 	reg  [10:0] dr_rw;               // DR<31:21>
 	reg  [15:0] mdib;                // Massbus data input buffer
+	reg  [15:0] dob_w;               // the data lines: the last word sent
+	reg         mm_sclk, mm_ebl;     // one clock: DR<27>, <26> written 1
+	reg         run_ff;              // RUN (DR<19>); the Massbus line
+	assign      mb_run = run_ff && !cr_mm;   // ... blocked in maint. mode
+
+	// the Massbus as the adapter sees it. In maintenance mode the drives
+	// are detached (FAIL asserted, RUN and DEM blocked, TD table 3-5) and
+	// DR<27:24> simulate SCLK, EBL, OCC and ATTN (TD table 3-7); the data
+	// lines carry what the adapter drives, the last word it sent (EVCAA
+	// tests 8, 12 and 14 read it back)
+	wire        x_occ  = cr_mm ? dr_rw[4] : mb_occ;
+	wire        x_sclk = cr_mm ? mm_sclk  : mb_sclk;
+	wire        x_ebl  = cr_mm ? mm_ebl   : mb_ebl;
+	wire        x_exc  = cr_mm ? 1'b0     : mb_exc;     // a drive's EXC
+	wire [15:0] x_dr   = cr_mm ? dob_w    : mb_dr;
+	wire        sr_attn = cr_mm ? dr_rw[3] : mb_attn;  // SR<16>: ATTN
 
 	// the map: two copies written together (M10K), one read at the page
 	// VAR is in, one at the CPU's address; both a clock late
-	(* ramstyle = "M10K" *) reg [21:0] map_a [0:255];  // {V, PFN}
-	(* ramstyle = "M10K" *) reg [21:0] map_b [0:255];
-	reg  [21:0] map_cur, map_cpu;
+	// {bad parity, V, PFN}: written with DR<29> (invert map parity), the
+	// register fails its parity check when a transfer reads it
+	(* ramstyle = "M10K" *) reg [22:0] map_a [0:255];
+	(* ramstyle = "M10K" *) reg [22:0] map_b [0:255];
+	reg  [22:0] map_cur, map_cpu;
 	reg   [7:0] map_cur_p;
 	reg         map_we;
 	reg   [7:0] map_wa;
-	reg  [21:0] map_wd;
+	reg  [22:0] map_wd;
 	always @(posedge clk) begin
 		if (map_we) begin
 			map_a[map_wa] <= map_wd;
@@ -240,13 +286,14 @@ module vax_mba #(
 	wire        map_ok = (map_cur_p == var_r[16:9]);
 
 	wire [31:0] sr_q = {sr_dtbusy, sr_nrconf, 1'b0, 9'd0,
-	                    sr_pge, sr_ned, 1'b0, sr_attn, 2'b00,
+	                    sr_pge, sr_ned, sr_mcpe, sr_attn, 2'b00,
 	                    sr_dtcomp, sr_dtabt, sr_dlt, sr_wcku, sr_wckl, sr_mxf,
-	                    sr_mbexc, 1'b0, 1'b0, sr_invmap, 1'b0, sr_rds,
+	                    sr_mbexc, sr_mdpe, sr_mappe, sr_invmap, 1'b0, sr_rds,
 	                    sr_istmo, 1'b0};
 
 	// the data transfer in progress
 	reg   [1:0] dt_dir;              // 1 write check, 2 write, 3 read
+	reg         dt_rev;              // reverse (TD table 4-3)
 	wire        dt_read = (dt_dir == 2'd3);
 
 	wire  [3:0] car_fn = dt_read ? 4'b1011 : 4'b1000;
@@ -260,8 +307,10 @@ module vax_mba #(
 		3'd2: int_q = sr_q;
 		3'd3: int_q = {15'd0, var_r};
 		3'd4: int_q = {mbc, sbc};
-		3'd5: int_q = {dr_rw, cr_mm, mb_run, mb_wclk, mb_exc | mb_exco,
-		               mb_ctod, mb_ds, mb_rs, dr_rw[2] ? mdib[15:8] : mdib[7:0]};
+		3'd5: int_q = {dr_rw, cr_mm, run_ff,
+		               cr_mm ? dr_rw[6] : mb_wclk,  // WCLK: SCLK echoed
+		               x_exc | mb_exco, mb_ctod, mb_ds, mb_rs,
+		               dr_rw[2] ? mdib[15:8] : mdib[7:0]};
 		3'd6: int_q = {map_cur[21], 10'd0, map_cur[20:0]};
 		default: int_q = car_q;
 		endcase
@@ -272,8 +321,8 @@ module vax_mba #(
 	// non-existent drive, missed transfer, power up; held off while a
 	// transfer runs
 	assign req = cr_ie && !sr_dtbusy &&
-	             (sr_pge | sr_ned | sr_attn | sr_dtcomp | sr_dtabt | sr_mxf |
-	              csr_pu | csr_pd);
+	             (sr_pge | sr_ned | sr_mcpe | sr_attn | sr_dtcomp | sr_dtabt |
+	              sr_mxf | csr_pu | csr_pd);
 
 	/* --------------------------------------- Massbus control operations */
 	// a drive register read or write: RS, DS (and CTOD, data) for 250 ns,
@@ -292,11 +341,18 @@ module vax_mba #(
 	wire   go_cmd  = me && me_d && !taken && a_ok && !mba_busy;
 
 	/* ----------------------------------------------------- data path */
-	// silo: 32 bytes between the Massbus and the SBI
+	// (TD 4.4) Write, write check: memory -> data input buffer (DIB, a
+	// quadword) -> silo (16 bytes) -> data output buffer (8 bytes) ->
+	// Massbus, a word at a time; the SBI byte counter counts the bytes
+	// into the silo, so it runs 24 bytes ahead of the Massbus (EVCAA test
+	// 13). Read: Massbus -> data input buffer (MDIB, a word) -> silo ->
+	// data output buffer (the quadword for memory). Here the silo and
+	// the data output buffer are one byte FIFO; the word for the Massbus
+	// (wword) and the quadword for memory (qd) are the output buffer's
+	// share of it.
 	reg   [7:0] silo [0:31];
 	reg   [4:0] s_rp, s_wp;
 	reg   [5:0] s_n;
-	wire  [5:0] s_free = 6'd32 - s_n;
 
 	reg         sb_zero, mb_zero;    // a counter has gone through 0
 	wire [16:0] mb_rem = mb_zero ? 17'd0 : (mbc == 16'd0) ? 17'h10000 :
@@ -319,13 +375,20 @@ module vax_mba #(
 	reg         w_req;               // the drive asked for (or sent) a word
 	reg   [3:0] w_t;                 // how long ago
 	reg         got_occ;             // the drive took the command
-	reg  [11:0] mxf_t;
+	reg  [17:0] mxf_t;
 	reg         aborting;            // RUN negated and EXC out: until EBL
 	reg         ebl_end;             // the drive ended (EBL, RUN negated)
 
-	// the abort conditions of table 3-6
-	wire        abort_now = sr_dlt | sr_wcku | sr_wckl | sr_mbexc |
-	                        sr_invmap | sr_rds | sr_istmo | cr_abort;
+	// the abort conditions of table 3-6. An SBI side error or CR<1> stops
+	// the data paths at once ("SET SBI ABORT IMM", TD 4.5.4); after a
+	// Massbus exception or data parity error a read first empties its
+	// silo into memory (TD 4.4.1; EVCAA test 15)
+	wire        ab_imm    = sr_dlt | sr_wcku | sr_wckl | sr_invmap |
+	                        sr_mappe | sr_rds | sr_istmo | ab_cr;
+	wire        abort_now = ab_imm | sr_mbexc | sr_mdpe;
+	reg         ab_flush;            // an aborting read empties its silo
+	wire  [6:0] w_occ = {1'b0, s_n} + {5'd0, wbytes};   // write: in the
+	                                 // silo and the output buffer
 
 	/* ---------------------------------------------------- main process */
 	reg         s_push, s_pop;
@@ -338,6 +401,8 @@ module vax_mba #(
 		map_we  <= 1'b0;
 		me_d    <= me && !taken;
 		mb_wclk <= 1'b0;
+		mm_sclk <= 1'b0;
+		mm_ebl  <= 1'b0;
 		flt     <= 1'b0;
 		s_push  = 1'b0;
 		s_pop   = 1'b0;
@@ -347,18 +412,20 @@ module vax_mba #(
 		if (rst) begin
 			csr_pu <= 1'b0; csr_pd <= 1'b0;
 			flt_q  <= 6'd0;
-			cr_mm <= 1'b0; cr_ie <= 1'b0; cr_abort <= 1'b0;
+			cr_mm <= 1'b0; cr_ie <= 1'b0; cr_abort <= 1'b0; ab_cr <= 1'b0;
 			sr_dtbusy <= 1'b0; sr_nrconf <= 1'b0; sr_pge <= 1'b0;
-			sr_ned <= 1'b0; sr_dtcomp <= 1'b0;
+			sr_ned <= 1'b0; sr_mcpe <= 1'b0; sr_dtcomp <= 1'b0;
 			sr_dtabt <= 1'b0; sr_dlt <= 1'b0; sr_wcku <= 1'b0;
 			sr_wckl <= 1'b0; sr_mxf <= 1'b0; sr_mbexc <= 1'b0;
+			sr_mdpe <= 1'b0; sr_mappe <= 1'b0;
 			sr_invmap <= 1'b0; sr_rds <= 1'b0; sr_istmo <= 1'b0;
 			var_r <= 17'd0; sbc <= 16'd0; mbc <= 16'd0;
-			dr_rw <= 11'd0; mdib <= 16'd0;
+			dr_rw <= 11'd0; mdib <= 16'd0; dob_w <= 16'd0;
 			cs <= C_IDLE; taken <= 1'b0; c_rd <= 1'b0;
 			mb_dem <= 1'b0; mb_ctod <= 1'b0; mb_ds <= 3'd0; mb_rs <= 5'd0;
 			mb_cw <= 16'd0; mb_init <= 1'b1;
-			mb_run <= 1'b0; mb_exco <= 1'b0; mb_dw <= 16'd0;
+			run_ff <= 1'b0; mb_exco <= 1'b0; mb_dw <= 16'd0;
+			ab_flush <= 1'b0; dt_rev <= 1'b0;
 			dm_req <= 1'b0; m_busy <= 1'b0;
 			s_rp <= 5'd0; s_wp <= 5'd0; s_n <= 6'd0;
 			q_full <= 1'b0; qm <= 8'd0;
@@ -399,14 +466,35 @@ module vax_mba #(
 							else begin
 								sr_dtbusy <= 1'b1;
 								dt_dir    <= sbi_wdat[4:3];
+								dt_rev    <= sbi_wdat[2] & sbi_wdat[1];
+								// DT GO "initializes the internal logic"
+								// (TD 4.5.2): the last transfer's status,
+								// SR<13:1>, goes - EVCAA test 16 reads SR
+								// 8000 0000 after a new command following
+								// an aborted transfer it did not clear,
+								// and C000 0000 after one that ended in
+								// an interface sequence timeout: NRCONF
+								// stays
+								sr_dtcomp <= 1'b0;
+								sr_dtabt <= 1'b0; sr_dlt <= 1'b0;
+								sr_wcku <= 1'b0; sr_wckl <= 1'b0;
+								sr_mxf <= 1'b0; sr_mbexc <= 1'b0;
+								sr_mdpe <= 1'b0; sr_mappe <= 1'b0;
+								sr_invmap <= 1'b0; sr_rds <= 1'b0;
+								sr_istmo <= 1'b0;
+								ab_cr <= 1'b0;
 								s_rp <= 5'd0; s_wp <= 5'd0; s_n <= 6'd0;
 								qm <= 8'd0; q_full <= 1'b0;
 								wbytes <= 2'd0; rbytes <= 2'd0;
 								w_req <= 1'b0;
 								sb_zero <= 1'b0; mb_zero <= 1'b0;
 								aborting <= 1'b0; ebl_end <= 1'b0;
-								got_occ <= 1'b0; mxf_t <= 12'd0;
-								mb_run <= !cr_mm;
+								got_occ <= 1'b0; mxf_t <= 18'd0;
+								ab_flush <= 1'b0;
+								// RUN (on the Massbus only out of
+								// maintenance mode; DR<19> shows it
+								// anyway, EVCAA test 4)
+								run_ff <= 1'b1;
 								cs <= C_SET;
 							end
 						end else
@@ -426,7 +514,7 @@ module vax_mba #(
 						begin
 							map_we <= 1'b1;
 							map_wa <= la[7:0];
-							map_wd <= {sbi_wdat[31], sbi_wdat[20:0]};
+							map_wd <= {dr_rw[8], sbi_wdat[31], sbi_wdat[20:0]};
 						end
 					end else
 						case (la[2:0])
@@ -444,19 +532,27 @@ module vax_mba #(
 								csr_pu <= 1'b0; csr_pd <= 1'b0;
 								cr_mm <= sbi_wdat[3];
 								cr_ie <= 1'b0; cr_abort <= 1'b0;
+								ab_cr <= 1'b0;
 								sr_dtbusy <= 1'b0; sr_nrconf <= 1'b0;
 								sr_pge <= 1'b0; sr_ned <= 1'b0;
-								sr_dtcomp <= 1'b0;
+								sr_mcpe <= 1'b0; sr_dtcomp <= 1'b0;
 								sr_dtabt <= 1'b0; sr_dlt <= 1'b0;
 								sr_wcku <= 1'b0; sr_wckl <= 1'b0;
 								sr_mxf <= 1'b0; sr_mbexc <= 1'b0;
+								sr_mdpe <= 1'b0; sr_mappe <= 1'b0;
 								sr_invmap <= 1'b0; sr_rds <= 1'b0;
 								sr_istmo <= 1'b0;
 								sbc <= 16'd0; mbc <= 16'd0;
 								dr_rw <= 11'd0;
+								// MASTER INIT clears the external
+								// register address latch: DS, RS and
+								// CTOD (TD figure 4-33; EVCAA tests 2
+								// and 4 read DR<16:8> as 0)
+								mb_ds <= 3'd0; mb_rs <= 5'd0;
+								mb_ctod <= 1'b0;
 								mb_init <= 1'b1;
-								mb_run <= 1'b0; mb_exco <= 1'b0;
-								aborting <= 1'b0;
+								run_ff <= 1'b0; mb_exco <= 1'b0;
+								aborting <= 1'b0; ab_flush <= 1'b0;
 								dm_req <= 1'b0; m_busy <= 1'b0;
 								q_full <= 1'b0; qm <= 8'd0;
 							end else begin
@@ -466,12 +562,20 @@ module vax_mba #(
 									cr_mm <= sbi_wdat[3];
 								cr_ie    <= sbi_wdat[2];
 								cr_abort <= sbi_wdat[1];
+								// "the setting of this bit will
+								// initiate the data transfer abort
+								// sequences" (TD table 3-5): left set,
+								// it does not abort the next transfer
+								// (EVCAA test 16)
+								if (sbi_wdat[1] && !cr_abort)
+									ab_cr <= 1'b1;
 							end
 						end
 						3'd2: begin
 							if (sbi_wdat[30]) sr_nrconf <= 1'b0;
 							if (sbi_wdat[19]) sr_pge    <= 1'b0;
 							if (sbi_wdat[18]) sr_ned    <= 1'b0;
+							if (sbi_wdat[17]) sr_mcpe   <= 1'b0;
 							if (sbi_wdat[13]) sr_dtcomp <= 1'b0;
 							if (sbi_wdat[12]) sr_dtabt  <= 1'b0;
 							if (sbi_wdat[11]) sr_dlt    <= 1'b0;
@@ -479,6 +583,8 @@ module vax_mba #(
 							if (sbi_wdat[9])  sr_wckl   <= 1'b0;
 							if (sbi_wdat[8])  sr_mxf    <= 1'b0;
 							if (sbi_wdat[7])  sr_mbexc  <= 1'b0;
+							if (sbi_wdat[6])  sr_mdpe   <= 1'b0;
+							if (sbi_wdat[5])  sr_mappe  <= 1'b0;
 							if (sbi_wdat[4])  sr_invmap <= 1'b0;
 							if (sbi_wdat[2])  sr_rds    <= 1'b0;
 							if (sbi_wdat[1])  sr_istmo  <= 1'b0;
@@ -490,7 +596,14 @@ module vax_mba #(
 							sbc <= sbi_wdat[15:0];
 							mbc <= sbi_wdat[15:0];
 						end
-						3'd5: if (cr_mm) dr_rw <= sbi_wdat[31:21];
+						3'd5: if (cr_mm) begin
+							// maintenance mode only (TD 3.6.6); writing
+							// DR<27> or <26> from 0 to 1 is an SCLK or
+							// an EBL on the simulated Massbus
+							dr_rw   <= sbi_wdat[31:21];
+							mm_sclk <= sbi_wdat[27] && !dr_rw[6];
+							mm_ebl  <= sbi_wdat[26] && !dr_rw[5];
+						end
 						default: ;      // SMR, CAR: read only
 						endcase
 				end
@@ -539,6 +652,11 @@ module vax_mba #(
 				if (c_rd) begin
 					nx_ack  <= 1'b1;
 					nx_rdat <= {sr_q[31:16], c_q};
+					// maintenance mode reads back the adapter's own
+					// control lines: with DR<30> their parity is
+					// inverted, a control parity error
+					if (cr_mm && dr_rw[9])
+						sr_mcpe <= 1'b1;
 				end
 				cs <= C_IDLE;
 			end
@@ -547,76 +665,99 @@ module vax_mba #(
 
 			/* ------------------------------------- the transfer */
 			if (sr_dtbusy) begin
-				if (mb_occ)
+				// the drive took the command: OCC, or an SCLK
+				if (x_occ || x_sclk)
 					got_occ <= 1'b1;
 
-				// missed transfer: no OCC or SCLK in 50 us (TD 2.2.3)
-				if (!got_occ && !mb_occ && !mb_sclk) begin
-					mxf_t <= mxf_t + 12'd1;
-					if (mxf_t == T50US[11:0] - 1) begin
+				// missed transfer: no OCC or SCLK in time (TD table
+				// 3-6; the time: see TMXF)
+				if (!got_occ && !x_occ && !x_sclk) begin
+					mxf_t <= mxf_t + 18'd1;
+					if (mxf_t == TMXF[17:0] - 1) begin
 						sr_mxf    <= 1'b1;
 						sr_dtabt  <= 1'b1;
 						sr_dtcomp <= 1'b1;
 						sr_dtbusy <= 1'b0;
-						mb_run    <= 1'b0;
+						run_ff    <= 1'b0;
 					end
 				end
 
-				// the drive's exception
-				if (mb_exc)
+				// EXC on the Massbus, a drive's or the adapter's own
+				// (an abort, TD table 3-5): Massbus exception
+				if (x_exc || mb_exco)
 					sr_mbexc <= 1'b1;
 
 				// the drive ended: EBL with RUN negated
-				if (mb_ebl && (!mb_run || aborting))
+				if (x_ebl && (!run_ff || aborting))
 					ebl_end <= 1'b1;
 
 				if (aborting) begin
-					// the in-flight memory command, then the drive's EBL
-					// (or its OCC down): DT END, aborted (TD 4.5.4)
-					if (!m_busy && (ebl_end || mb_ebl || !mb_occ)) begin
+					// the in-flight memory command (and a read's silo
+					// being emptied), then the drive's EBL (or its OCC
+					// down): DT END, aborted (TD 4.5.4)
+					if (!m_busy && (ebl_end || x_ebl || !x_occ)) begin
 						sr_dtabt  <= 1'b1;
 						sr_dtcomp <= 1'b1;
 						sr_dtbusy <= 1'b0;
 						mb_exco   <= 1'b0;
 						aborting  <= 1'b0;
+						ab_flush  <= 1'b0;
 					end
 				end else if (abort_now && got_occ) begin
-					// negate RUN, EXC to the drive (TD 3.6.2, ABORT)
+					// negate RUN, EXC to the drive (TD table 3-5, ABORT)
 					aborting <= 1'b1;
-					mb_run   <= 1'b0;
+					ab_cr    <= 1'b0;
+					run_ff   <= 1'b0;
 					mb_exco  <= 1'b1;
-				end else if (dt_read) begin
-					/* read: Massbus -> silo -> memory */
-					if (mb_sclk && !mb_zero) begin
-						if (rbytes != 2'd0 || s_free < 6'd2) begin
-							sr_dlt <= 1'b1;   // overrun: data late
+					ab_flush <= dt_read && !ab_imm;
+				end
+
+				if (dt_read && (aborting ? ab_flush : !(abort_now && got_occ))) begin
+					/* read: Massbus -> MDIB -> silo -> memory */
+					if (x_sclk && !mb_zero && !aborting) begin
+						if (rbytes != 2'd0) begin
+							// the MDIB still full: overrun, data late
+							sr_dlt <= 1'b1;
 						end else begin
-							mdib   <= mb_dr;
+							mdib   <= x_dr;
 							rbytes <= 2'd2;
+							// maintenance mode: DR<31> inverts the
+							// parity of the adapter's data lines
+							if (cr_mm && dr_rw[10])
+								sr_mdpe <= 1'b1;
 							mbc     <= mbc2[15:0];
 							mb_zero <= mbc2[16];
 							if (mbc2[16])
-								mb_run <= 1'b0;
+								run_ff <= 1'b0;
 						end
-					end else if (rbytes != 2'd0) begin
-						// one byte a clock into the silo
+					end else if (rbytes != 2'd0 && s_n < 6'd16) begin
+						// one byte a clock into the silo, 16 deep
 						s_push = 1'b1;
 						s_din  = (rbytes == 2'd2) ? mdib[7:0] : mdib[15:8];
 						rbytes <= rbytes - 2'd1;
 					end
-					// silo -> the quadword for memory, one byte a clock
-					if (!m_busy && !sb_zero && s_n != 6'd0 && !qm[7]) begin
+					// silo -> the quadword for memory, one byte a clock;
+					// VAR<2:0> counts up, or down in reverse
+					if (!m_busy && !sb_zero && s_n != 6'd0 &&
+					    !(dt_rev ? qm[0] : qm[7])) begin
 						s_pop = 1'b1;
 						qd[{var_r[2:0], 3'b000} +: 8] <= silo[s_rp];
 						qm[var_r[2:0]] <= 1'b1;
-						var_r[2:0] <= var_r[2:0] + 3'd1;
+						var_r[2:0] <= dt_rev ? var_r[2:0] - 3'd1
+						                     : var_r[2:0] + 3'd1;
 						sbc     <= sbc1[15:0];
 						sb_zero <= sbc1[16];
 					end
-					// a full quadword, or the last bytes: write it
-					if (!m_busy && qm != 8'd0 && (qm[7] || sb_zero) &&
+					// a full quadword (its last byte in the transfer's
+					// direction), the last bytes, or what an aborting
+					// read has left: write it
+					if (!m_busy && qm != 8'd0 &&
+					    ((dt_rev ? qm[0] : qm[7]) || sb_zero ||
+					     (aborting && s_n == 6'd0 && rbytes == 2'd0)) &&
 					    !dr_rw[7] && map_ok) begin
-						if (!map_cur[21])
+						if (map_cur[22])
+							sr_mappe <= 1'b1;
+						else if (!map_cur[21])
 							sr_invmap <= 1'b1;
 						else begin
 							m_busy  <= 1'b1;
@@ -631,13 +772,18 @@ module vax_mba #(
 						end
 					end
 					// normal end (TD 4.5.4, condition 1)
-					if (sb_zero && !m_busy && qm == 8'd0 && ebl_end)
+					if (!aborting && sb_zero && !m_busy && qm == 8'd0 &&
+					    ebl_end)
 						sr_dtbusy <= 1'b0;
-				end else begin
+				end else if (!dt_read && !aborting && !(abort_now && got_occ)) begin
 					/* write and write check: memory -> silo -> Massbus */
-					if (!m_busy && !q_full && !sb_zero && s_free >= 6'd8 &&
-					    !dr_rw[7] && map_ok) begin
-						if (!map_cur[21])
+					// a quadword into the data input buffer whenever it
+					// is empty (TD 4.4.1)
+					if (!m_busy && !q_full && !sb_zero && !dr_rw[7] &&
+					    map_ok) begin
+						if (map_cur[22])
+							sr_mappe <= 1'b1;
+						else if (!map_cur[21])
 							sr_invmap <= 1'b1;
 						else begin
 							m_busy  <= 1'b1;
@@ -650,15 +796,19 @@ module vax_mba #(
 							dm_msk2 <= 4'b1111;
 						end
 					end
-					// the quadword read, one byte a clock into the silo
-					if (q_full) begin
+					// the data input buffer into the silo, one byte a
+					// clock, while the silo and the output buffer have
+					// room (24 bytes)
+					if (q_full && w_occ < 7'd24) begin
 						s_push = 1'b1;
 						s_din  = qd[{q_pos, 3'b000} +: 8];
-						q_pos  <= q_pos + 3'd1;
-						var_r[2:0] <= var_r[2:0] + 3'd1;
+						q_pos  <= dt_rev ? q_pos - 3'd1 : q_pos + 3'd1;
+						var_r[2:0] <= dt_rev ? var_r[2:0] - 3'd1
+						                     : var_r[2:0] + 3'd1;
 						sbc     <= sbc1[15:0];
 						sb_zero <= sbc1[16];
-						if (q_pos == 3'd7 || sbc1[16])
+						if ((dt_rev ? (q_pos == 3'd0) : (q_pos == 3'd7)) ||
+						    sbc1[16])
 							q_full <= 1'b0;
 					end
 					// the next word for the drive, from the silo
@@ -670,12 +820,12 @@ module vax_mba #(
 					end
 					// the drive asks for a word (write) or sends one
 					// (write check); it must be there within 200 ns
-					if (mb_sclk && !mb_zero) begin
+					if (x_sclk && !mb_zero) begin
 						w_req <= 1'b1;
 						w_t   <= 4'd0;
 						if (dt_dir == 2'd1)
-							mdib <= mb_dr;
-					end else if (mb_sclk && dt_dir == 2'd2) begin
+							mdib <= x_dr;
+					end else if (x_sclk && dt_dir == 2'd2) begin
 						// past the byte count: the sector ends in zeros
 						mb_dw   <= 16'd0;
 						mb_wclk <= 1'b1;
@@ -687,11 +837,19 @@ module vax_mba #(
 							mbc     <= mbc2[15:0];
 							mb_zero <= mbc2[16];
 							if (mbc2[16])
-								mb_run <= 1'b0;
+								run_ff <= 1'b0;
 							if (dt_dir == 2'd2) begin
 								mb_dw   <= (wbytes == 2'd2) ? wword
 								           : {8'd0, wword[7:0]};
 								mb_wclk <= 1'b1;
+								// the data lines hold it; in maintenance
+								// mode the MDIB takes it back (EVCAA
+								// test 8)
+								dob_w   <= (wbytes == 2'd2) ? wword
+								           : {8'd0, wword[7:0]};
+								if (cr_mm)
+									mdib <= (wbytes == 2'd2) ? wword
+									        : {8'd0, wword[7:0]};
 							end else begin
 								if (mdib[7:0] != wword[7:0])
 									sr_wckl <= 1'b1;
@@ -715,7 +873,7 @@ module vax_mba #(
 				if (!aborting && sb_zero && !m_busy && ebl_end &&
 				    (dt_read ? (qm == 8'd0) : !q_full)) begin
 					sr_dtcomp <= 1'b1;
-					mb_run    <= 1'b0;
+					run_ff    <= 1'b0;
 				end
 			end
 
@@ -724,7 +882,8 @@ module vax_mba #(
 				if (dm_done) begin
 					dm_req <= 1'b0;
 					m_busy <= 1'b0;
-					var_r[16:3] <= var_r[16:3] + 14'd1;
+					var_r[16:3] <= dt_rev ? var_r[16:3] - 14'd1
+					                      : var_r[16:3] + 14'd1;
 					if (m_rd) begin
 						if (dm_rds)
 							sr_rds <= 1'b1;   // read data substitute
@@ -763,6 +922,7 @@ module vax_mba #(
 			/* -------------------------------------------- UNJAM */
 			if (sbi_unjam) begin
 				cr_abort <= 1'b0;
+				ab_cr    <= 1'b0;
 				csr_pu   <= 1'b0;
 			end
 

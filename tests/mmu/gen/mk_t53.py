@@ -56,8 +56,9 @@ assert last == 1007999
 L.put(ATTN | DTCOMP | DTABT | MBEXC, ATTN | 0x0200,
       ATTN | ATA | ERR | MOL | LST | DPR | DRY | VV, ATTN | 630, ATTN,
       lw(last, 0))
-# a page not valid: INVMAP, aborted; no drive error
-L.put(DTCOMP | DTABT | INVMAP, MOL | LST | DPR | DRY | VV)
+# a page not valid: INVMAP, aborted - EXC to the drive, which the adapter
+# sees too (Massbus exception, as EVCAA test 11 expects); no drive error
+L.put(DTCOMP | DTABT | MBEXC | INVMAP, MOL | LST | DPR | DRY | VV)
 # FMT clear: FER, the drive's EXC
 L.put(ATTN | DTCOMP | DTABT | MBEXC, ATTN | 0x0010)
 # the interrupt at the end of the transfer: busy first, then SCB 160 at

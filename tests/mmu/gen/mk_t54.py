@@ -10,8 +10,8 @@ from explog import Log
 
 MOL, WRL, DPR, DRY, VV, ATA, ERR = (0x1000, 0x0800, 0x0100, 0x0080, 0x0040,
                                     0x8000, 0x4000)
-DTCOMP, DTABT, WCKU, WCKL, MXF, NED, PGE, ATTN = (
-    0x2000, 0x1000, 0x0400, 0x0200, 0x0100, 0x40000, 0x80000, 0x10000)
+DTCOMP, DTABT, WCKU, WCKL, MXF, NED, PGE, ATTN, MBEXC = (
+    0x2000, 0x1000, 0x0400, 0x0200, 0x0100, 0x40000, 0x80000, 0x10000, 0x80)
 L = Log()
 
 # memory 20000-203FF
@@ -36,8 +36,10 @@ def pat(lba, j):
 # back: the same longwords, no difference
 L.put(DTCOMP, 0x400, 0, 0x0202, DTCOMP, lw(mem, 0), lw(mem, 0x3FC), 0)
 # write check: equal; upper byte of word 8 of the second sector: WCK UP;
-# lower byte of word 8 of the first: WCK LWR; both aborted; no drive error
-L.put(DTCOMP, DTCOMP | DTABT | WCKU, DTCOMP | DTABT | WCKL,
+# lower byte of word 8 of the first: WCK LWR; both aborted, which sends EXC
+# to the drive, and the adapter sees it: Massbus exception (TD table 3-5,
+# ABORT; table 3-6, MBEXC); no drive error
+L.put(DTCOMP, DTCOMP | DTABT | WCKU | MBEXC, DTCOMP | DTABT | WCKL | MBEXC,
       MOL | DPR | DRY | VV)
 # three bytes: then zeros to the end of the sector
 L.put(DTCOMP, 0x00332211, 0, 0)
@@ -58,8 +60,8 @@ L.put(ATTN | DTCOMP | DTABT | MXF, ATTN | 0x0001)
 # unit 1 read only: WLE, WRL, missed transfer
 L.put(ATTN | DTCOMP | DTABT | MXF, ATTN | 0x0800,
       ATTN | ATA | ERR | MOL | WRL | DPR | DRY | VV)
-# CR<1> abort during the seek
-L.put(DTCOMP | DTABT, MOL | DPR | DRY | VV)
+# CR<1> abort during the seek: when the drive starts the transfer, EXC
+L.put(DTCOMP | DTABT | MBEXC, MOL | DPR | DRY | VV)
 L.put(0)                                    # R9: nothing unexpected
 
 if __name__ == '__main__':

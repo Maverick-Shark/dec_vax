@@ -20,16 +20,20 @@
 ;   - a write to the read only unit 1: WLE, WRL, missed transfer;
 ;   - CR<1> (abort) during a transfer: DT ABORTED.
 ;
+; An abort sends EXC to the drive, which the adapter receives too: SR<7>
+; (Massbus exception) is set with DT ABORTED (DEC's EVCAA tests 9 and 11
+; expect it).
+;
 ; Expected values: tests/mmu/gen/mk_t54.py.
 ;@ noref
-;@ board=skip
 ;@ rtl=18000:00002000,18004:00000400,18008:00000000,1800C:00000202,18010:00002000,18014:5A000000
-;@ rtl=18018:5AFFFFFF,1801C:00000000,18020:00002000,18024:00003400,18028:00003200,1802C:000011C0
+;@ rtl=18018:5AFFFFFF,1801C:00000000,18020:00002000,18024:00003480,18028:00003280,1802C:000011C0
 ;@ rtl=18030:00002000,18034:00332211,18038:00000000,1803C:00000000,18040:00002000,18044:00000013
 ;@ rtl=18048:02025A01,1804C:00000002,18050:00002000,18054:5A020202,18058:5A818181,1805C:00002000
 ;@ rtl=18060:00082000,18064:00001C00,18068:00000000,1806C:8000010C,18070:00010000,18074:01010100
 ;@ rtl=18078:00043100,1807C:00013100,18080:00010001,18084:00013100,18088:00010800,1808C:0001D9C0
-;@ rtl=18090:00003000,18094:000011C0,18098:00000000
+;@ rtl=18090:00003080,18094:000011C0,18098:00000000
+;@ board=skip
 ;@ disk0=pattern
 ;@ disk1=pattern:ro
 ;@ clocks=16000000
@@ -135,8 +139,8 @@ cmp2:	aoblss	#256, r0, cmp1
 	movl	#-1024, @#BCR
 	movl	#WCK, CS1(r10)
 	jsb	wdt
-	movl	@#SR, (r11)+		; 00003400: WCK UP, aborted
-	movl	#^x3400, @#SR
+	movl	@#SR, (r11)+		; 00003480: WCK UP, aborted (MBEXC:
+	movl	#^x3480, @#SR		; the adapter's own EXC)
 	xorb2	#1, @#^x20211
 	xorb2	#1, @#^x20010		; sector 100, word 8, lower byte
 	movl	#^x0200, DA(r10)
@@ -144,8 +148,8 @@ cmp2:	aoblss	#256, r0, cmp1
 	movl	#-1024, @#BCR
 	movl	#WCK, CS1(r10)
 	jsb	wdt
-	movl	@#SR, (r11)+		; 00003200: WCK LWR
-	movl	#^x3200, @#SR
+	movl	@#SR, (r11)+		; 00003280: WCK LWR
+	movl	#^x3280, @#SR
 	xorb2	#1, @#^x20010
 	movl	DS(r10), (r11)+		; 000011C0: no drive error
 
@@ -267,9 +271,9 @@ cmp2:	aoblss	#256, r0, cmp1
 	movl	#RD, CS1(r10)
 	movl	#2, @#CR		; abort
 	jsb	wdt
-	movl	@#SR, (r11)+		; 00003000: DT COMP, DT ABORTED
+	movl	@#SR, (r11)+		; 00003080: DT COMP, DT ABORTED, MBEXC
 	clrl	@#CR
-	movl	#^x3000, @#SR
+	movl	#^x3080, @#SR
 	movl	DS(r10), (r11)+		; 000011C0
 	movl	r9, (r11)+
 	halt
