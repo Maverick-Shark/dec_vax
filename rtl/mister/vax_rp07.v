@@ -53,7 +53,10 @@
 //  written, anything else sets RMR and is ignored. A drive with ERR set
 //  ignores every command but drive clear (RH780 TD 3.3); writing CS1
 //  without an error clears ATA (EK-RP056-MM-01 3.12.1). An error sets ATA
-//  at once, or at the end of a data transfer.
+//  at once, or at the end of a data transfer. VV is set by pack
+//  acknowledge and read-in preset, and, the RP07's media being fixed, by
+//  drive clear when the drive is on line (DEC's EVRHA clears a drive whose
+//  VV is clear and wants it set then).
 //
 //  Commands (function code with GO, octal):
 //
@@ -460,6 +463,12 @@ module vax_rp07 #(
 								er1 <= 16'd0; er2 <= 16'd0; er3 <= 16'd0;
 								ata <= 1'b0;
 								mr[15] <= 1'b0;
+								// the RP07's media are fixed: a drive
+								// clear makes the volume valid again
+								// (EVRHA's drive check clears the drive
+								// when VV is clear and wants it set)
+								if (mol)
+									vv <= 1'b1;
 							end
 							5'o10: begin                     // read-in preset
 								vv <= 1'b1;

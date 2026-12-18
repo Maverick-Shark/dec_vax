@@ -15,9 +15,10 @@ ATA, ERR, PIP, MOL, DPR, DRY, VV, OM = (0x8000, 0x4000, 0x2000, 0x1000,
 SR_ATTN = 0x10000
 L = Log()
 
-# after initialization (the mount's attention cleared by it); pack ack
-L.put(MOL | DPR | DRY, MOL | DPR | DRY | VV)
-# OF keeps <15,14,12:10>; read-in preset clears FMT ECI HCI, DA, DC
+# after initialization (the mount's attention cleared by it); drive clear:
+# VV (the media are fixed; EVRHA); pack ack
+L.put(MOL | DPR | DRY, MOL | DPR | DRY | VV, MOL | DPR | DRY | VV)
+# OF as written; read-in preset clears FMT ECI HCI, DA, DC
 L.put(0x9C00, 0x8000, 0, 0, MOL | DPR | DRY | VV)
 # a seek: PIP, GO; then ATA (SR<16>), CC, AS; cleared
 L.put(PIP | MOL | DPR | VV, 0x0805,
