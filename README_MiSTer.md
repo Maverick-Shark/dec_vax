@@ -2351,7 +2351,8 @@ console's `?Console Reboot Initiated` between the test's dots and its
 a machine check puts back (`t93`), PAMACC writing the PAMM entry it
 names (`t94`), and SBI faults forced through SBIA 0's maintenance register
 as DEC's EDKAX and EDCLA force them, with the SBIA's, the DW780's and the
-RH780's fault bits, the fault interrupt and loopback (`t96`).
+RH780's fault bits, the fault interrupt and loopback (`t96`), and the
+RH780's maintenance mode (`t99`).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
 and `t49`, those that need generated disks, `t52`-`t54`, `t59`, `t83` and
 `t95`, which need the test bench's Unibus device - `t83` is a vector read
@@ -2393,8 +2394,9 @@ PASS
 t93_evmqsav....... PASS
 t94_pamacc........ PASS
 t96_sbiflt........ PASS
+t99_mbamm......... PASS
 
-Passed: 82   Failed: 00
+Passed: 83   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
