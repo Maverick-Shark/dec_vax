@@ -33,12 +33,16 @@
 //    03 MR   maintenance; <15> diagnostic mode (no other effect here)
 //    04 AS   attention summary: every drive answers with its ATA on the
 //            bit of its unit number; writing 1 there clears it
-//    05 DA   <13:8> track, <6:0> sector
+//    05 DA   <13:8> track, <6:0> sector; the other bits are kept as
+//            written (DEC's RP07 diagnostic EVRHA, test 4, floats a 1 and a
+//            0 through all sixteen)
 //    06 DT   020042: moving head, drive type 042 (no DRQ: single port)
 //    07 LA   <12:6> the sector under the heads
 //    10 SN   serial number, four BCD digits
 //    11 OF   <15> command modifier, <14> move track descriptor, <12> FMT
-//            (16-bit format), <11> ECI, <10> HCI
+//            (16-bit format), <11> ECI, <10> HCI; the other bits (no offset
+//            magnitude on an RP07) are kept as written (EVRHA test 7 reads
+//            back 38)
 //    12 DC   <9:0> desired cylinder
 //    13 CC   <9:0> current cylinder
 //    14 ER2, 15 ER3   drive errors (none happen); 16 EC1, 17 EC2 ECC (0)
@@ -198,6 +202,7 @@ module vax_rp07 #(
 	reg  [15:0] er1, er2, er3, mr;
 	reg   [5:0] da_trk;
 	reg   [6:0] da_sec;
+	reg   [2:0] da_x;                // DA<15:14,7>: kept, no other use
 	reg   [9:0] dc, cc;
 	reg  [15:0] of_r;
 	wire        err = (er1 != 16'd0) || (er2 != 16'd0) || (er3 != 16'd0);
@@ -216,7 +221,7 @@ module vax_rp07 #(
 		5'o01: reg_q = ds_q;
 		5'o02: reg_q = er1;
 		5'o03: reg_q = mr;
-		5'o05: reg_q = {2'b00, da_trk, 1'b0, da_sec};
+		5'o05: reg_q = {da_x[2:1], da_trk, da_x[0], da_sec};
 		5'o06: reg_q = DTYPE;
 		5'o07: reg_q = {3'b000, rot_sec, 6'b000000};
 		5'o10: reg_q = SN;
@@ -369,7 +374,8 @@ module vax_rp07 #(
 			go <= 1'b0; fn <= 5'd0;
 			ata <= 1'b0; pip <= 1'b0; lst <= 1'b0; vv <= 1'b0; om <= 1'b0;
 			er1 <= 16'd0; er2 <= 16'd0; er3 <= 16'd0; mr <= 16'd0;
-			da_trk <= 6'd0; da_sec <= 7'd0; dc <= 10'd0; cc <= 10'd0;
+			da_trk <= 6'd0; da_sec <= 7'd0; da_x <= 3'd0;
+			dc <= 10'd0; cc <= 10'd0;
 			of_r <= 16'd0;
 			tra_r <= 1'b0; tra_t <= 8'd0;
 			st <= D_IDLE; x_occ <= 1'b0; x_exc <= 1'b0;
@@ -457,7 +463,8 @@ module vax_rp07 #(
 							end
 							5'o10: begin                     // read-in preset
 								vv <= 1'b1;
-								da_trk <= 6'd0; da_sec <= 7'd0; dc <= 10'd0;
+								da_trk <= 6'd0; da_sec <= 7'd0; da_x <= 3'd0;
+								dc <= 10'd0;
 								of_r[12:10] <= 3'b000;
 							end
 							5'o11: vv <= 1'b1;               // pack acknowledge
@@ -538,8 +545,9 @@ module vax_rp07 #(
 					5'o05: begin
 						da_trk <= mb_cw[13:8];
 						da_sec <= mb_cw[6:0];
+						da_x   <= {mb_cw[15:14], mb_cw[7]};
 					end
-					5'o11: of_r <= mb_cw & 16'o156000;
+					5'o11: of_r <= mb_cw;
 					5'o12: dc   <= mb_cw[9:0];
 					5'o14: er2  <= mb_cw;
 					5'o15: er3  <= mb_cw;

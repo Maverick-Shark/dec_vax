@@ -23,9 +23,10 @@ L.put(0x1FFFF, 0xFFFFFFFF, 0xFE00FE00, 0, 6, 8, 0xFFF40000, 0xFFE00000,
       0, 0, 0x20, 0)
 # map registers <31>, <20:0>; SMR = map[VAR<16:9>]
 L.put(0x80000123, 0x801FFFFF, 0x001FFFFF, 0x801FFFFF, 0x001FFFFF, 0x80000123)
-# drive 0 (RP07, no image): DT 020042, DS DPR|DRY, CS1 DVA, SN, AS;
-# DA <13:8>,<6:0>; DC <9:0>; OF <15,14,12:10>; DT read only; ER1
-L.put(0x2022, 0x0180, 0x0800, 0x1001, 0, 0x3F7F, 0x3FF, 0xDC00, 0x2022, 0)
+# drive 0 (RP07, no image): DT 020042, DS DPR|DRY, CS1 DVA, SN, AS; DA
+# and OF keep all sixteen bits (EVRHA tests 4 and 7); DC <9:0>; DT read
+# only; ER1
+L.put(0x2022, 0x0180, 0x0800, 0x1001, 0, 0xFFFF, 0x3FF, 0xFFFF, 0x2022, 0)
 # register 20: ILR, the read returns 0 with SR<31:16> (attention: the
 # drive's ATA, set by the error); ER1 ILR; DS ATA|ERR|DPR|DRY; AS bit 0;
 # SR<16>; drive clear clears ATA, and SR<16>, the ATTN line, goes with it
