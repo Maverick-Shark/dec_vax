@@ -9,7 +9,10 @@
 ;     direct data path tries until the master gives up (no UBA error but
 ;     the master's slave sync timeout), a buffered data path's quadword
 ;     write tries for 100 us: CXTMO and the DPR's buffer transfer error,
-;     after which that buffer takes nothing until BTE is cleared;
+;     after which that buffer takes nothing until BTE is cleared; a purge
+;     through a map register no longer valid: IVMR, BTE, and the buffer
+;     initialized all the same - its bytes are lost (DEC's EVCBA waits for
+;     BNE to clear after a purge that failed, tests 39-41 and 44);
 ;   - defeat map parity (DCR<29>): a map register byte with an even number
 ;     of ones fails - the high half at the start of every DMA, the low half
 ;     only when an SBI transfer is needed: MRPF, and BTE for a buffer write;
@@ -29,8 +32,8 @@
 ;@ noref
 ;@ rtl=18000:FFFF0000,18004:00000201,18008:00000001,1800C:00000000,18010:00000201,18014:00000002
 ;@ rtl=18018:00000000,1801C:00000001,18020:00000000,18024:00000041,18028:00000003,1802C:E0FF0181
-;@ rtl=18030:00000001,18034:E0FF0181,18038:A0FF0181,1803C:00000010,18040:00000003,18044:E0FF0181
-;@ rtl=18048:00000181,1804C:22221111,18050:44443333,18054:00000000,18058:00000009,1805C:00000000
+;@ rtl=18030:00000001,18034:E0FF0181,18038:A0FF0181,1803C:00000010,18040:00000003,18044:40000181
+;@ rtl=18048:00000181,1804C:00000000,18050:00000000,18054:00000000,18058:00000009,1805C:00000000
 ;@ rtl=18060:00000001,18064:A07F0281,18068:00000009,1806C:00000005,18070:E0FF0281,18074:07070707
 ;@ rtl=18078:07070707,1807C:00000000,18080:00000021,18084:E0FF0283,18088:00000000,1808C:01010101
 ;@ rtl=18090:03000101,18094:00000101,18098:00000000,1809C:00000058,180A0:0020C002,180A4:B8000000
@@ -136,14 +139,14 @@ d01:	sobgtr	r1, d01
 	movl	#^x80000000, @#DPR+8
 	movl	@#UASR, (r11)+		; 00000010
 	movl	@#FMER, (r11)+		; 00000003
-	movl	@#DPR+8, (r11)+		; E0FF0181
+	movl	@#DPR+8, (r11)+		; 40000181: BTE, the buffer initialized
 	movl	#^x7FF, @#UASR
 	movl	#^x80400100, @#MAP+12	; map 3 valid, page 100
 	movl	#^x40000000, @#DPR+8
-	movl	#^x80000000, @#DPR+8	; the purge writes the quadword
+	movl	#^x80000000, @#DPR+8	; a purge of an empty buffer
 	movl	@#DPR+8, (r11)+		; 00000181
-	movl	@#MEMA, (r11)+		; 22221111: UA 600, page 3's quadword 0
-	movl	@#MEMA+4, (r11)+	; 44443333
+	movl	@#MEMA, (r11)+		; 0: the bytes were lost
+	movl	@#MEMA+4, (r11)+	; 0
 	movl	@#UASR, (r11)+		; 0
 
 ; ------------------------------------------------ defeat map parity

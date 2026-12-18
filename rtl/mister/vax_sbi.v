@@ -42,6 +42,14 @@
 //
 //  CPU reads are a word or a longword (ABus length even word, odd word,
 //  longword; the SBI mask 0011, 1100, 1111); writes carry their byte mask.
+//  A read with modify intent (a modify operand's: the ABus read modify)
+//  goes out to nexus space as an interlock read masked, and the operand's
+//  write that follows, to the same longword, as an interlock write masked
+//  (the write mask unlock; TD tables 3-3 and A-1); to SBI memory space a
+//  read modify is a read masked. So a processor's byte or word modify of
+//  a Unibus register is a DATIP followed by DATO or DATOB, as the VAX
+//  architecture requires (EY-3459E-DP chapter 7, data sharing and
+//  synchronization; DEC's EVCBA test 38 relies on it).
 //
 //  DMA side. A nexus that is an SBI master (and this adapter's own CPU
 //  transactions to SBI memory space: quadclear) gets an answer from the
@@ -152,6 +160,7 @@ module vax_sbi #(
 	input      [31:0] adr,
 	input      [31:0] wdat,
 	input       [3:0] sel,           // byte mask
+	input             rmod,          // with !we: the MBox's read modify
 	output     [31:0] rdat,
 	output            ack,           // ABUS CPU BUF DONE
 	output            err,           // ABUS CPU BUF ERR
@@ -160,7 +169,8 @@ module vax_sbi #(
 
 	// SBI: a CPU transaction for the nexus, held until a confirmation
 	output            sbi_cmd,
-	output      [3:0] sbi_fn,        // SBI function: 0001 read, 0010 write masked
+	output      [3:0] sbi_fn,        // SBI function: 0001 read masked, 0010 write
+	                                 // masked, 0100/0111 interlock read/write
 	output     [27:0] sbi_adr,       // SBI longword address
 	output      [3:0] sbi_msk,
 	output     [31:0] sbi_wdat,
@@ -284,9 +294,20 @@ module vax_sbi #(
 	assign sbi_fault = fs_latch | nx_flt;
 	assign sbi_mid   = mt[27:23];
 
+	// ABus commands (TD table A-1): a read with modify intent, a modify
+	// operand's, is a read modify; in nexus space it goes out as an
+	// interlock read masked (TD table 3-3), and the modify operand's write
+	// that follows, to the same longword, is the write mask unlock - an
+	// interlock write masked. So a processor byte or word modify of a
+	// Unibus register is a DATIP-DATO(B), as the VAX SRM requires.
+	reg         ulk;            // the write mask unlock is owed
+	reg  [27:0] ulk_la;         // ... for this longword
+	wire        unlk = we && ulk && (ulk_la == la);
+
 	// the command and length a transaction loads into ERRSUM<31:26>:
-	// read 0001 or write mask 1101
-	wire  [3:0] cmd_now = we ? 4'b1101 : 4'b0001;
+	// read 0001, read modify 0100, write mask 1101, write mask unlock 1110
+	wire  [3:0] cmd_now = we ? (unlk ? 4'b1110 : 4'b1101) :
+	                           (rmod ? 4'b0100 : 4'b0001);
 
 	// what ERRSUM<31:26> and TOADR read: a read loads them first
 	wire  [5:0] rd_cl    = es_lock ? {es_cmd, es_len} : {cmd_now, len_now};
@@ -570,6 +591,7 @@ module vax_sbi #(
 			rs        <= R_IDLE;
 			r_next    <= 2'd1;
 			ilk       <= 1'b0;
+			ulk       <= 1'b0;
 			dma_stb   <= 1'b0;
 			cr_ack    <= 1'b0;
 		end else begin
@@ -595,6 +617,10 @@ module vax_sbi #(
 			/* ---------------------------- CPU transactions */
 			case (st)
 			S_IDLE: if (stb && !q_ack && !q_err) begin
+				// a read modify of nexus space owes the write mask
+				// unlock; whatever comes next settles it
+				ulk    <= !we && rmod && la[27] && !in_local;
+				ulk_la <= la;
 				// the command/address latch is loaded
 				if (!es_lock) begin
 					es_cmd <= cmd_now;
@@ -695,7 +721,8 @@ module vax_sbi #(
 					// a transaction on the SBI: reads are a word
 					// or a longword, writes carry their mask
 					t_we   <= we;
-					t_fn   <= we ? 4'b0010 : 4'b0001;
+					t_fn   <= we ? (unlk ? 4'b0111 : 4'b0010) :
+					          (rmod && la[27]) ? 4'b0100 : 4'b0001;
 					t_adr  <= lpbk(la);
 					t_wdat <= wdat;
 					t_msk  <= we ? sel : (len_now == 2'b01 ? 4'b0011 :

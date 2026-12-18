@@ -261,7 +261,7 @@ module vax_core #(
 	);
 
 	/* memory management: translation buffer, page table walks, faults */
-	wire        bus_write, bus_stb, bus_ack;
+	wire        bus_write, bus_stb, bus_ack, bus_rmod;
 	wire [31:0] bus_addr, bus_wdata, bus_rdata;
 	wire  [3:0] bus_sel;
 
@@ -302,6 +302,7 @@ module vax_core #(
 		.UT_ADR_O   (bus_addr),
 		.UT_DAT_O   (bus_wdata),
 		.UT_SEL_O   (bus_sel),
+		.UT_RMOD_O  (bus_rmod),
 		.UT_DAT_I   (bus_rdata),
 		.UT_ACK_I   (bus_ack)
 	);
@@ -359,6 +360,7 @@ module vax_core #(
 		.adr      (bus_addr),
 		.wdat     (bus_wdata),
 		.sel      (bus_sel),
+		.rmod     (bus_rmod),
 		.rdat     (bus_rdata),
 		.ack      (bus_ack),
 

@@ -23,7 +23,21 @@
 ;   - with byte offset: bytes 1-2, 3-4, 5-6, then byte 7 and byte 0 of the
 ;     next quadword, from empty buffers at word 3 (two reads) and word 2;
 ;   - the longword access mode: longword reads, a write when the high word
-;     or byte 3 is written.
+;     or byte 3 is written;
+;   - a processor's word modify (BISW2): a DATIP and a DATO (the SBIA makes
+;     the read modify an interlock read masked and the write that follows
+;     an interlock write masked); through the direct data path an interlock
+;     read and write of memory; a buffered data path takes no DATIP (TD
+;     2.6.2): no slave sync, so UBSSYNTO and zeros for the read, and RIFF,
+;     still set, lets the write go out as a DATO of its own (TD 3.4.7.2.1;
+;     EVCBA test 38);
+;   - a buffered data path mapped to the adapter's own registers (SBI I/O
+;     space: longwords, TD 2.6.2): the high word written sends the
+;     longword to DCR, which a read right after shows (EVCBA tests 34-35);
+;     a word purged to CR: an error confirmation, CXTER, BTE, and the
+;     buffer initialized all the same (EVCBA test 39); a purge whose map
+;     register has become invalid: IVMR, FMER, BTE, the buffer initialized
+;     (EVCBA test 41).
 ;
 ; A write to the Unibus is acknowledged at once; "fence" (a Unibus read,
 ; busy until the write is over) waits for it. Expected values:
@@ -43,7 +57,9 @@
 ;@ rtl=18108:00000201,1810C:00000403,18110:00000605,18114:00000807,18118:00000A09,1811C:00000C0B
 ;@ rtl=18120:00000E0D,18124:0000100F,18128:00000807,1812C:00000A09,18130:00000605,18134:00000807
 ;@ rtl=18138:00000000,1813C:00002211,18140:00004433,18144:00006655,18148:00008877,1814C:00000000
-;@ rtl=18150:56781234,18154:20000382,18158:BC00009A,1815C:00000000,18160:00000000
+;@ rtl=18150:56781234,18154:20000382,18158:BC00009A,1815C:00000000,18160:0000C000,18164:00000000
+;@ rtl=18168:00000001,1816C:0000010C,18170:A003010C,18174:00008000,18178:48010028,1817C:40000401
+;@ rtl=18180:00000080,18184:40000400,18188:00000010,1818C:00000008,18190:00000000
 ;@ clocks=8000000
 LOG	= ^x18000
 SCBB	= ^x11
@@ -303,6 +319,49 @@ f01:	movw	(r2)+, r0
 	jsb	fence
 	movl	@#MEMG+12, (r11)+	; BC00009A
 	movl	@#UASR, (r11)+		; 0
+
+; ------------------------------- a processor's modify: DATIP and DATO
+	movl	#^x4000, @#MEMA+^x20
+	bisw2	#^x8000, @#UB+^x20	; the direct data path
+	jsb	fence
+	movl	@#MEMA+^x20, (r11)+	; 0000C000
+	movl	@#UASR, (r11)+		; 0
+	movl	#^x4000, @#MEMB+^x30
+	bisw2	#^x8000, @#UB+^x430	; BDP 1: no DATIP through a buffer
+	jsb	fence
+	movl	@#UASR, (r11)+		; 00000001: UBSSYNTO
+	movl	@#FUBAR, (r11)+		; 0000010C
+	movl	#-1, @#UASR
+	movl	@#DPR+4, (r11)+		; A003010C: the DATO's word
+	movl	#^x80000000, @#DPR+4	; purge
+	tstl	@#DPR+4
+	movl	@#MEMB+^x30, (r11)+	; 00008000: 0 | 8000
+
+; ------------- a buffered data path mapped to the adapter's own registers
+	movl	#^x80F00030, @#MAP+32	; map 8: BDP 7, page 2000 6000
+	movw	#^x4000, @#UB+^x100C	; DCR's low word: kept
+	movw	#^x4000, @#UB+^x100E	; the high word: the longword to DCR
+	movl	@#UBA+^x0C, (r11)+	; 48010028: DINTR, MIC OK, CNFGR<23:0>
+	clrl	@#UBA+^x0C
+	movw	#^x1234, @#UB+^x1004	; CR, one word
+	jsb	fence
+	movl	#^x80000000, @#DPR+28	; purge: a word to a register
+	tstl	@#DPR+28
+	movl	@#DPR+28, (r11)+	; 40000401: BNE clear, BTE
+	movl	@#UASR, (r11)+		; 00000080: CXTER
+	movl	#-1, @#UASR
+	movl	#^x40000000, @#DPR+28
+	movl	#^x80E00102, @#MAP+32	; map 8: BDP 7, page 102
+	movw	#^x5566, @#UB+^x1000	; a word in the buffer
+	jsb	fence
+	clrl	@#MAP+32		; the map register invalid now
+	movl	#^x80000000, @#DPR+28	; purge: IVMR before its write
+	tstl	@#DPR+28
+	movl	@#DPR+28, (r11)+	; 40000400: BNE clear, BTE
+	movl	@#UASR, (r11)+		; 00000010: IVMR
+	movl	@#FMER, (r11)+		; 00000008: map register 8
+	movl	#-1, @#UASR
+	movl	#^x40000000, @#DPR+28
 	movl	r9, (r11)+		; nothing unexpected
 	halt
 

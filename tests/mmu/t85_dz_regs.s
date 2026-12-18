@@ -2,7 +2,9 @@
 ; 760100, vectors 300/304, BR5), as the DZ11 User's Guide (EK-DZ110-UG-002)
 ; and Technical Manual (EK-DZ110-TM-002) describe it:
 ;
-;   - the registers after a master clear, TCR by words and bytes;
+;   - the registers after a master clear, TCR by words and bytes, and by
+;     BISW2 and BICW2 (a DATIP and a DATO: the VAX's byte and word modify
+;     of a Unibus register);
 ;   - the master clear: CLR reads 1 while it lasts (15 us), and clears the
 ;     CSR and the line enables, not DTR;
 ;   - 4.3BSD's dzprobe: TIE and MSE, line 0 enabled - one transmitter
@@ -19,10 +21,10 @@
 ; Runs on the board too (nothing on line 0 is needed).
 ;@ noref
 ;@ rtl=18000:00000000,18004:00000000,18008:00000000,1800C:00000F01,18010:00008103
-;@ rtl=18014:00000010,18018:00000001,1801C:00000000,18020:00008100,18024:000000C4
-;@ rtl=18028:00000001,1802C:0000C020,18030:000000C4,18034:00000002,18038:00000000
-;@ rtl=1803C:00000003,18040:00000005,18044:00000000,18048:00000003,1804C:00000005
-;@ rtl=18050:00000020,18054:00008020,18058:00000000,1805C:00000000
+;@ rtl=18014:00008F03,18018:00000010,1801C:00000001,18020:00000000,18024:00008100
+;@ rtl=18028:000000C4,1802C:00000001,18030:0000C020,18034:000000C4,18038:00000002
+;@ rtl=1803C:00000000,18040:00000003,18044:00000005,18048:00000000,1804C:00000003
+;@ rtl=18050:00000005,18054:00000020,18058:00008020,1805C:00000000,18060:00000000
 ;@ clocks=4000000
 LOG	= ^x18000
 SCBB	= ^x11
@@ -64,6 +66,9 @@ scbfill:
 	movb	#^x03, @#TCR		; the line enables alone
 	movb	#^x81, @#TCR+1		; DTR alone
 	movzwl	@#TCR, (r11)+		; 00008103
+	bisw2	#^x0E00, @#TCR		; a modify: DATIP, then DATO
+	movzwl	@#TCR, (r11)+		; 00008F03
+	bicw2	#^x0E00, @#TCR
 
 ; ------------------------------------------- the master clear
 	movw	#^x5068, @#CSR		; TIE, SAE, RIE, MSE, MAINT

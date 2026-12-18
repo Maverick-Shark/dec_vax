@@ -94,6 +94,7 @@ module vax_io #(
 	input      [31:0] adr,
 	input      [31:0] wdat,
 	input       [3:0] sel,           // byte mask
+	input             rmod,          // a read with modify intent (read modify)
 	output     [31:0] rdat,
 	output            ack,
 
@@ -221,13 +222,14 @@ module vax_io #(
 
 	// the CPU port's latch: the MMU's reference, and with it (code_q) the
 	// PAMM code of the megabyte its address is in
-	reg         stb_r, we_r;
+	reg         stb_r, we_r, rmod_r;
 	reg  [31:0] adr_r, wdat_r;
 	reg   [3:0] sel_r;
 	initial stb_r = 1'b0;
 	always @(posedge clk) begin
 		stb_r  <= stb && !rst;
 		we_r   <= we;
+		rmod_r <= rmod;
 		adr_r  <= adr;
 		wdat_r <= wdat;
 		sel_r  <= sel;
@@ -350,6 +352,7 @@ module vax_io #(
 		.adr      (adr_r),
 		.wdat     (wdat_r),
 		.sel      (sel_r),
+		.rmod     (rmod_r),
 		.rdat     (sb_rdat),
 		.ack      (sb_ack),
 		.err      (sb_err),

@@ -135,6 +135,7 @@ module mmu(
 	output [31:0]	UT_ADR_O,
 	output [31:0]	UT_DAT_O,
 	output [3:0]	UT_SEL_O,
+	output		UT_RMOD_O,	/* a read with modify intent */
 	input [31:0]	UT_DAT_I,
 	input		UT_ACK_I
 );
@@ -403,6 +404,9 @@ module mmu(
 	assign UT_DAT_O = pass ? IN_DAT_I : bwdat;
 	/* page table entries are whole longwords */
 	assign UT_SEL_O = pass ? IN_SEL_I : 4'b1111;
+	/* the CPU's read of a modify operand (never a page table entry): the
+	   MBox's read modify, which an I/O adapter makes interlocked */
+	assign UT_RMOD_O = pass && in_wint && !IN_WE_I;
 
 	/*
 	 * virtual side: the answer from below in S_IDLE and S_LOOK whether

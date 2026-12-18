@@ -34,10 +34,12 @@ L.put(SSYNTO)
 L.put(0, CXTMO | SSYNTO, 3, dpr(1, 1, 1, 0xFF, 0x606 >> 2))
 # BTE: the next word is not taken (no error but the master's timeout)
 L.put(SSYNTO, dpr(1, 1, 1, 0xFF, 0x606 >> 2))
-# BTE cleared; a purge through an invalid map register: IVMR, BTE again
-L.put(dpr(1, 0, 1, 0xFF, 0x606 >> 2), IVMR, 3, dpr(1, 1, 1, 0xFF, 0x606 >> 2))
-# map 3 valid: the purge writes the quadword (UA 600: page 3, quadword 0)
-L.put(dpr(0, 0, 0, 0, 0x606 >> 2), 0x22221111, 0x44443333, 0)
+# BTE cleared; a purge through an invalid map register: IVMR, BTE again,
+# and the buffer initialized all the same (EVCBA waits for BNE to clear
+# after a purge that failed)
+L.put(dpr(1, 0, 1, 0xFF, 0x606 >> 2), IVMR, 3, dpr(0, 1, 0, 0, 0x606 >> 2))
+# map 3 valid, BTE cleared: a purge of the empty buffer writes nothing
+L.put(dpr(0, 0, 0, 0, 0x606 >> 2), 0, 0, 0)
 # defeat map parity: map 0 (byte 2 = 00) fails at once - MRPF, FMER 0
 L.put(MRPF | SSYNTO, 0)
 # map 5 (80800103): high half odd, the words go into BDP 4; the last byte

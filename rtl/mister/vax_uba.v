@@ -74,6 +74,12 @@
 //  progress), RIP (read data owed), AIP (the microsequencer busy with a
 //  register) and RIFF (interlock read done, write to come) decide between
 //  ACK and BSY for every command; CNFGR, CR, SR and DCR writes always ACK.
+//  An interlock read (the DATIP of a processor's byte or word modify,
+//  VAX SRM: "DATIP - DATO(B)") sets RIFF; the interlock write clears it,
+//  or the read interlock timeout, 512 SBI cycles (TD 3.4.7.2.1), which
+//  also frees the Unibus held for the DATO. A DATIP that fails (select
+//  or slave sync timeout) leaves RIFF set: the interlock write still
+//  follows, as a DATO of its own (DEC's EVCBA test 38 finds it in memory).
 //  While the adapter initialization routine runs only CNFGR and DCR can be
 //  read and CNFGR, CR, SR and DCR written: everything else BSY.
 //
@@ -94,8 +100,14 @@
 //  reads, one SBI write when the high word (or byte 3) is written, no
 //  prefetch, no purge. Errors lock the DMA error field of SR (RDTO, RDS,
 //  CXTER, CXTMO, DPPE, IVMR, MRPF) and FMER; another one while it is locked
-//  is the lost error bit. A buffer write or a purge that fails sets the
-//  DPR's buffer transfer error, which stops that buffer until cleared.
+//  is the lost error bit. An SBI transfer that gets an error confirmation
+//  is CXTER; no response or busy for 100 us is CXTMO. A buffer write or a
+//  purge that fails sets the DPR's buffer transfer error, which stops that
+//  buffer until cleared; a purge initializes the buffer (BNE clear) even
+//  when it fails (DEC's EVCBA tests 39, 40 and 41 wait for BNE to clear). A buffer mapped to SBI I/O space works by longwords (TD 2.6.2):
+//  the high word or byte 3 written, or a purge, writes the longword; the
+//  adapter's own registers take it (EVCBA tests 34, 35 and 39 write its
+//  DCR so), another nexus's are not reached (no response).
 //
 //  The CPU reaches the adapter's own DMA side through the Unibus: a
 //  reference to Unibus space below the I/O page with a valid map register
@@ -147,8 +159,9 @@
 //  Not modelled: the adapter's own power supply (AD PDN, AD PUP never set), Unibus parity
 //  (PB) except the data path parity error this adapter makes, read data
 //  timeouts and error confirmations from memory (the SBIA never gives
-//  them), DMA to SBI I/O space (nothing on this SBI takes it; a buffered
-//  data path mapped there works by longwords). The parity defeat bits
+//  them), DMA to another nexus's registers and reads of SBI I/O space
+//  (nothing answers them; EVCBA does not try those reads on an 8600), DMA
+//  to Unibus space. The parity defeat bits
 //  check the bytes a transfer uses: with DCR<29> a map register byte with
 //  an even number of ones fails (the high half at the start of a DMA, the
 //  low half when an SBI transfer needs it, never for a prefetch), with
@@ -192,7 +205,7 @@ module vax_uba #(
 	output reg        flt,           // one clock: this adapter asserts FAULT
 
 	// SBI: the adapter as master (DMA through the SBIA)
-	output reg        dm_req,
+	output            dm_req,
 	output reg  [3:0] dm_fn,
 	output reg [27:0] dm_adr,
 	output reg  [3:0] dm_msk,
@@ -307,7 +320,8 @@ module vax_uba #(
 	reg  [15:0] buba [1:15];                         // DPR<15:0>
 
 	localparam [10:0] SR_DMA = 11'h6F8, SR_SUE = 11'h003;
-	localparam [10:0] E_RDS  = 11'h200, E_CXTMO = 11'h040, E_DPPE  = 11'h020,
+	localparam [10:0] E_RDS  = 11'h200, E_CXTER = 11'h080,
+	                  E_CXTMO = 11'h040, E_DPPE  = 11'h020,
 	                  E_IVMR = 11'h010, E_MRPF  = 11'h008, E_LEB   = 11'h004,
 	                  E_UBSTO = 11'h002, E_SSYNTO = 11'h001;
 
@@ -378,6 +392,7 @@ module vax_uba #(
 
 	/* ------------------------------------------ SBI command front end */
 	reg         uip, rip, aip, riff;         // TD figure 3-35
+	reg   [9:0] rf_t;                        // read interlock timeout counter
 	reg         ini;                         // initialization routine runs
 	reg         taken, me_d;
 	reg         rd_live;                     // the read owed is still wanted
@@ -414,6 +429,7 @@ module vax_uba #(
 	reg  [10:0] sb_la;
 	reg  [31:0] sb_wd;
 	reg         lr_pend;                     // CNFGR or DCR read
+	reg         lr_first;                    // ... before the own Unibus cycle
 	reg   [1:0] lr_t;
 	reg         ue_pend;
 	reg  [17:0] ue_a;
@@ -455,15 +471,24 @@ module vax_uba #(
 	reg         m_pb;
 	reg         m_ok;                        // the cycle got its slave sync
 	// the adapter's own Unibus cycle for the SBI, from the command to the
-	// slave's SSYN. A register routine whose command came while it is under
+	// slave's SSYN, when its slave is the adapter's own DMA side (an
+	// address below the I/O page, a map register not disabled:
+	// wraparound). A register routine whose command came while it is under
 	// way waits for it: on a real SBI that command comes cycles after the
-	// one that started the Unibus cycle, which has reached the slave - the
-	// adapter's own DMA side, for an address below the I/O page - by then,
-	// and the microsequencer serves that DMA first. EVCBA test 20 reads a
-	// DPR right after writing a byte through its buffered data path, and
-	// finds the byte there
-	wire        ub_own = ue_pend || (ms == M_ARB) || (ms == M_DSK) ||
-	                     (ms == M_WAIT);
+	// one that started the Unibus cycle, which has reached the slave by
+	// then, and the microsequencer serves that DMA first. EVCBA test 20
+	// reads a DPR right after writing a byte through its buffered data
+	// path, and finds the byte there. A CNFGR or DCR read waits for it too:
+	// EVCBA tests 34 and 35 write DCR through the Unibus, a buffered data
+	// path mapped to it and the SBI, then read it - the 8600's slow way to
+	// the SBI puts that read after the write, which this model's quick one
+	// would not. A cycle to the I/O page needs no microsequencer (a write,
+	// TD 2.12): nothing waits for it (t55 reads SR right after a write to
+	// no device, before its slave sync timeout)
+	wire [17:0] own_a  = ue_pend ? ue_a : m_a;
+	wire        ub_own = (ue_pend || (ms == M_ARB) || (ms == M_DSK) ||
+	                      (ms == M_WAIT)) &&
+	                     (own_a[17:13] != 5'h1F) && (own_a[17:13] >= cr_mrd);
 
 	/* --------------------------------------- the adapter's DMA side */
 	// a master's cycle below the I/O page through a map register that is
@@ -506,7 +531,25 @@ module vax_uba #(
 	reg   [1:0] x_pol;
 	reg   [8:0] x_t;
 	reg         x_ok, x_rds, x_tmo, x_abt;
+	reg         x_cer;          // ended by an error confirmation (CXTER)
 	reg  [63:0] x_rd;
+	reg         dm_rq;          // a transfer for the SBI
+
+	// a write to this adapter's own register space (a buffered data path
+	// mapped there): its own register logic answers it as it answers any
+	// commander (TD 3.6.1), so it never goes out to the SBIA - CNFGR, CR,
+	// SR and DCR are written (EVCBA tests 34 and 35), a mask that is not a
+	// longword, or a read only register, gets an error confirmation
+	// (CXTER: EVCBA test 39)
+	wire [10:0] sw_la  = dm_adr[10:0];
+	wire        sw_me  = (dm_adr[27:15] == 13'h1000) && (dm_adr[14:11] == TR);
+	wire        sw_reg = !sw_la[10] && !sw_la[9] && (sw_la[8:5] == 4'd0);
+	wire        sw_map = !sw_la[10] && sw_la[9] && (sw_la[8:4] != 5'h1F);
+	wire        self_w = dm_rq && dm_fn[1] && !dm_fn[3] && sw_me;
+	wire        sw_err = (dm_msk != 4'b1111) ||
+	                     (sw_reg && (sw_la[4:2] == 3'b001 || sw_la[4:2] == 3'b011));
+	wire        sw_loc = sw_reg && (sw_la[4:2] == 3'b000);
+	assign dm_req = dm_rq && !self_w;
 
 	// start one (dm_fn, dm_adr, the masks and data set up alongside):
 	// direct data path (retried while the master waits), buffer read
@@ -518,11 +561,52 @@ module vax_uba #(
 			x_rds  <= 1'b0;
 			x_tmo  <= 1'b0;
 			x_abt  <= 1'b0;
+			x_cer  <= 1'b0;
 			x_t    <= 9'd0;
 			x_pol  <= pol;
 			u_ret  <= ret;
-			dm_req <= 1'b1;
+			dm_rq <= 1'b1;
 			us     <= U_XFER;
+		end
+	endtask
+
+	// CNFGR, CR, SR or DCR written (by any commander)
+	task loc_wr(input [1:0] r, input [31:0] d);
+		begin
+			case (r)
+			2'd0: begin              // CNFGR: write 1 to clear
+				if (d[18]) cf_ubinit <= 1'b0;
+				if (d[17]) cf_ubpdn  <= 1'b0;
+				if (d[16]) cf_ubic   <= 1'b0;
+			end
+			2'd1: if (d[0]) begin
+				// adapter init: done in the next clock
+				adi <= 1'b1;
+			end else begin
+				cr_mrd    <= d[30:26];
+				cr_ifs    <= d[6];
+				cr_brie   <= d[5];
+				cr_usefie <= d[4];
+				cr_suefie <= d[3];
+				cr_cnfie  <= d[2];
+				cr_upf    <= d[1];
+				if (d[1] && !cr_upf && ps == 2'd0) begin
+					// Unibus power fail (TD 2.8.5)
+					ps <= 2'd1;
+					ps_t <= 17'd0;
+					u_acl <= 1'b1;
+					cf_ubpdn <= 1'b1;
+					cf_ubic  <= 1'b0;
+				end
+			end
+			2'd2: sr_clr = d[10:0];
+			default: begin           // DCR
+				dc_spare <= d[31];
+				dc_dintr <= d[30];
+				dc_dmp   <= d[29];
+				dc_ddpp  <= d[28];
+			end
+			endcase
 		end
 	endtask
 
@@ -589,7 +673,7 @@ module vax_uba #(
 			s_ssyn <= 1'b0; s_pb <= 1'b0; s_eng <= 1'b0; dma_att <= 1'b0;
 			ilk_ff <= 1'b0;
 			dv_npg <= 1'b0; ub_bg <= 4'd0;
-			dm_req <= 1'b0;
+			dm_rq <= 1'b0;
 			nx_rds <= 1'b0;
 			adi    <= 1'b0;
 			// clear the map and the buffers, as the initialization
@@ -626,7 +710,7 @@ module vax_uba #(
 			ub_bg <= 4'd0;
 			s_ssyn <= 1'b0; s_eng <= 1'b0;
 			dma_att <= 1'b0; ilk_ff <= 1'b0;
-			dm_req <= 1'b0;
+			dm_rq <= 1'b0;
 			ini  <= 1'b1;
 			walk <= 10'd0;
 			u_t  <= 12'd0;
@@ -663,40 +747,7 @@ module vax_uba #(
 					taken <= 1'b1;
 					if (c_cw) begin
 						nx_ack <= 1'b1;
-						case (rn[1:0])
-						2'd0: begin              // CNFGR: write 1 to clear
-							if (sbi_wdat[18]) cf_ubinit <= 1'b0;
-							if (sbi_wdat[17]) cf_ubpdn  <= 1'b0;
-							if (sbi_wdat[16]) cf_ubic   <= 1'b0;
-						end
-						2'd1: if (sbi_wdat[0]) begin
-							// adapter init: done in the next clock
-							adi <= 1'b1;
-						end else begin
-							cr_mrd    <= sbi_wdat[30:26];
-							cr_ifs    <= sbi_wdat[6];
-							cr_brie   <= sbi_wdat[5];
-							cr_usefie <= sbi_wdat[4];
-							cr_suefie <= sbi_wdat[3];
-							cr_cnfie  <= sbi_wdat[2];
-							cr_upf    <= sbi_wdat[1];
-							if (sbi_wdat[1] && !cr_upf && ps == 2'd0) begin
-								// Unibus power fail (TD 2.8.5)
-								ps <= 2'd1;
-								ps_t <= 17'd0;
-								u_acl <= 1'b1;
-								cf_ubpdn <= 1'b1;
-								cf_ubic  <= 1'b0;
-							end
-						end
-						2'd2: sr_clr = sbi_wdat[10:0];
-						default: begin           // DCR
-							dc_spare <= sbi_wdat[31];
-							dc_dintr <= sbi_wdat[30];
-							dc_dmp   <= sbi_wdat[29];
-							dc_ddpp  <= sbi_wdat[28];
-						end
-						endcase
+						loc_wr(rn[1:0], sbi_wdat);
 					end else if (c_rr) begin
 						aip <= 1'b1;
 						rip <= 1'b1;
@@ -704,6 +755,7 @@ module vax_uba #(
 						sb_la <= la;
 						if (c_lr) begin
 							lr_pend <= 1'b1;
+							lr_first <= !ub_own;
 							lr_t <= 2'd0;
 						end else begin
 							sb_pend <= 1'b1;
@@ -730,6 +782,7 @@ module vax_uba #(
 							rip <= 1'b1;
 							rd_live <= 1'b1;
 							riff <= f_ilk;
+							rf_t <= 10'd0;
 							ue_c <= f_ilk ? 2'b01 : 2'b00;
 						end else begin
 							nx_ack <= 1'b1;
@@ -741,8 +794,13 @@ module vax_uba #(
 				end
 			end
 
-			// CNFGR and DCR reads: three SBI cycles, no microsequencer
-			if (lr_pend && tick) begin
+			// CNFGR and DCR reads: three SBI cycles, no microsequencer;
+			// one that came while the adapter's own Unibus cycle was
+			// under way is answered after it, as the register routines
+			// are (EVCBA tests 34 and 35 read DCR right after writing
+			// it through the Unibus and a buffered data path mapped to
+			// it: on the 8600 the processor's read comes after that)
+			if (lr_pend && tick && (lr_first || !ub_own)) begin
 				if (lr_t == 2'd2) begin
 					lr_pend <= 1'b0;
 					aip <= 1'b0;
@@ -843,7 +901,6 @@ module vax_uba #(
 					m_pb   <= 1'b0;
 					m_rdy  <= !m_c[1];
 					uip    <= 1'b0;
-					if (m_c == 2'b01) riff <= 1'b0;
 					ms <= M_IDLE;
 				end else
 					mt <= mt + 10'd1;
@@ -884,7 +941,10 @@ module vax_uba #(
 					mt  <= 10'd0;
 					ms  <= M_HOLD;
 				end else begin
-					if (m_c == 2'b01) riff <= 1'b0;
+					// a DATIP that failed leaves RIFF set: only the
+					// interlock write or the read interlock timeout
+					// clears it (TD 3.4.7.2.1), and that write is then
+					// a DATO of its own (EVCBA test 38)
 					bown <= B_FREE;
 					uip  <= 1'b0;
 					ms   <= M_IDLE;
@@ -901,16 +961,23 @@ module vax_uba #(
 					if (!(sr & SR_SUE))
 						fubar <= ue_a[17:2];
 					ms <= M_DSK;
-				end else if (tick) begin
-					if (mt == T_RIFF) begin
-						riff <= 1'b0;
-						bown <= B_FREE;
-						ms   <= M_IDLE;
-					end else
-						mt <= mt + 10'd1;
+				end else if (!riff) begin
+					// the read interlock timeout (below)
+					bown <= B_FREE;
+					ms   <= M_IDLE;
 				end
 			end
 			endcase
+
+			// the read interlock timeout counter runs while RIFF is set
+			// (TD 3.4.7.2.1): no interlock write within 512 SBI cycles
+			// clears it, and a Unibus held for the DATO goes free
+			if (riff && tick) begin
+				if (rf_t == T_RIFF)
+					riff <= 1'b0;
+				else
+					rf_t <= rf_t + 10'd1;
+			end
 
 			/* ------------------------- DMA attention (TD 3.3.1) */
 			if (!s_eng && !dma_att && s_hit) begin
@@ -1107,19 +1174,32 @@ module vax_uba #(
 				u_m <= mr_q;
 				if (!(sr & SR_DMA))
 					fmer <= buba[u_n][15:7];
-				if (buba[u_n][15:11] == 5'h1F || !mr_q[31]) begin
-					e_dma = 1'b1; e_bit = E_IVMR;
+				if ((buba[u_n][15:11] == 5'h1F || !mr_q[31]) ||
+				    (dc_dmp && (even8(mr_q[31:24]) || even8(mr_q[23:16]) ||
+				                even8(mr_q[15:8]) || even8(mr_q[7:0]))) ||
+				    (dc_ddpp && |(u_bs & evens(bd_q[63:0])))) begin
+					// the purge fails before its write: BTE, and the
+					// buffer initialized as after any purge (EVCBA
+					// test 41 waits for BNE after a DPPE)
+					e_dma = 1'b1;
+					e_bit = (buba[u_n][15:11] == 5'h1F || !mr_q[31]) ? E_IVMR :
+					        (dc_dmp && (even8(mr_q[31:24]) || even8(mr_q[23:16]) ||
+					                    even8(mr_q[15:8]) || even8(mr_q[7:0]))) ?
+					        E_MRPF : E_DPPE;
 					bte[u_n] <= 1'b1;
+					bne[u_n] <= 1'b0;
+					dpf[u_n] <= 1'b0;
+					bst[u_n] <= 8'd0;
 					us <= U_AWE;
-				end else if (dc_dmp && (even8(mr_q[31:24]) || even8(mr_q[23:16]) ||
-				                        even8(mr_q[15:8]) || even8(mr_q[7:0]))) begin
-					e_dma = 1'b1; e_bit = E_MRPF;
-					bte[u_n] <= 1'b1;
-					us <= U_AWE;
-				end else if (dc_ddpp && |(u_bs & evens(bd_q[63:0]))) begin
-					e_dma = 1'b1; e_bit = E_DPPE;
-					bte[u_n] <= 1'b1;
-					us <= U_AWE;
+				end else if (mr_q[20]) begin
+					// SBI I/O space: the longword the bytes are in
+					// (TD 2.6.2: longword transfers to I/O space)
+					dm_fn   <= 4'b0010;
+					dm_adr  <= {mr_q[20:0], buba[u_n][6:0]};
+					dm_msk  <= buba[u_n][0] ? u_bs[7:4] : u_bs[3:0];
+					dm_msk2 <= 4'b0000;
+					dm_wdat <= {32'd0, buba[u_n][0] ? bd_q[63:32] : bd_q[31:0]};
+					xfer(U_PRG2, P_BW);
 				end else begin
 					dm_fn   <= |u_bs[7:4] ? 4'b1011 : 4'b0010;
 					dm_adr  <= {mr_q[20:0], buba[u_n][6:1], 1'b0};
@@ -1130,12 +1210,14 @@ module vax_uba #(
 				end
 			end
 			U_PRG2: if (tick) begin
-				if (x_ok) begin
-					bne[u_n] <= 1'b0;
-					dpf[u_n] <= 1'b0;
-					bst[u_n] <= 8'd0;
-				end else begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+				// the buffer is initialized whatever the write came to;
+				// one that failed leaves BTE (EVCBA tests 39 and 40 wait
+				// for BNE to clear, then want CXTER or CXTMO and BTE)
+				bne[u_n] <= 1'b0;
+				dpf[u_n] <= 1'b0;
+				bst[u_n] <= 8'd0;
+				if (!x_ok) begin
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					bte[u_n] <= 1'b1;
 				end
 				us <= U_AWE;
@@ -1412,7 +1494,7 @@ module vax_uba #(
 					buba[u_n] <= d_ua[17:2] + {15'd0, u_sp};
 					us <= U_SSYN;
 				end else begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					bte[u_n] <= 1'b1;
 					bw_d <= {u_bd[71:64], u_nd};
 					bst[u_n]  <= u_bs;
@@ -1427,7 +1509,7 @@ module vax_uba #(
 				if (x_abt) begin
 					us <= U_NOSY;
 				end else if (!x_ok) begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					if (d_c[1]) bte[u_n] <= 1'b1;
 					us <= U_NOSY;
 				end else if (x_rds && !d_c[1]) begin
@@ -1458,7 +1540,7 @@ module vax_uba #(
 				if (x_abt) begin
 					us <= U_NOSY;
 				end else if (!x_ok) begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					us <= U_NOSY;
 				end else if (x_rds) begin
 					e_dma = 1'b1; e_bit = E_RDS;
@@ -1494,7 +1576,7 @@ module vax_uba #(
 				if (x_abt) begin
 					us <= U_NOSY;
 				end else if (!x_ok) begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					us <= U_NOSY;
 				end else if (x_rds) begin
 					e_dma = 1'b1; e_bit = E_RDS;
@@ -1528,7 +1610,7 @@ module vax_uba #(
 				if (x_abt) begin
 					us <= U_NOSY;
 				end else if (!x_ok) begin
-					e_dma = 1'b1; e_bit = E_CXTMO;
+					e_dma = 1'b1; e_bit = x_cer ? E_CXTER : E_CXTMO;
 					us <= U_NOSY;
 				end else if (x_rds) begin
 					e_dma = 1'b1; e_bit = E_RDS;
@@ -1574,10 +1656,34 @@ module vax_uba #(
 			end
 
 			/* ---------------------------------- the SBI transfer */
-			U_XFER: begin
+			U_XFER: if (self_w) begin
+				// a write to this adapter's own registers (above)
+				if (!(sw_reg || sw_map) || (!sw_err && !sw_loc)) begin
+					// nothing there, or a register the
+					// microsequencer writes: not modelled (no
+					// response, until the timeout)
+					if (x_t >= T_CXTMO) begin
+						dm_rq <= 1'b0;
+						x_tmo <= 1'b1;
+						us    <= u_ret;
+					end
+				end else if (sw_err) begin
+					dm_rq <= 1'b0;
+					x_cer <= 1'b1;
+					x_tmo <= 1'b1;
+					us    <= u_ret;
+				end else begin
+					loc_wr(sw_la[1:0], dm_wdat[31:0]);
+					dm_rq <= 1'b0;
+					x_ok  <= 1'b1;
+					us    <= u_ret;
+				end
+				if (tick)
+					x_t <= x_t + 9'd1;
+			end else begin
 				// dm_req is held through no response and busy
 				if (dm_done) begin
-					dm_req <= 1'b0;
+					dm_rq <= 1'b0;
 					x_ok   <= 1'b1;
 					x_rds  <= dm_rds && !dm_fn[1];
 					x_rd   <= dm_rdat;
@@ -1587,7 +1693,7 @@ module vax_uba #(
 					// is gone or it has taken 100 us
 					if (((x_pol == P_DDP || x_pol == P_BR) && !b_msyn) ||
 					    (x_pol != P_DDP && x_t >= T_CXTMO)) begin
-						dm_req <= 1'b0;
+						dm_rq <= 1'b0;
 						x_abt  <= (x_pol == P_DDP || x_pol == P_BR) && !b_msyn;
 						x_tmo  <= 1'b1;
 						us     <= u_ret;
@@ -1638,7 +1744,7 @@ module vax_uba #(
 			// and clear when it goes
 			if (sbi_pe)
 				f_det = f_det | 6'b100000;
-			if (sbi_urd && sbi_mid == {1'b0, TR} && !(dm_req && !dm_fn[1]))
+			if (sbi_urd && sbi_mid == {1'b0, TR} && !(dm_rq && !dm_fn[1]))
 				f_det = f_det | 6'b001000;
 			if (nx_ack && sbi_mxt && me && f_rd)
 				f_det = f_det | 6'b000011;

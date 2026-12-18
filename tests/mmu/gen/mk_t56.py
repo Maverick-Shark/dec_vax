@@ -73,6 +73,18 @@ L.put(word(7), word(9), word(5), word(7), 0)
 # word (DATOB of byte 3) writes the longword with the bytes written
 L.put(0x2211, 0x4433, 0x6655, 0x8877, 0, 0x56781234,
       dpr(0, 0, 1, 0, 0xE0A >> 2), 0xBC00009A, 0)
+# a processor's word modify: DATIP-DATO; through the DDP an interlock read
+# and write of memory: 4000 | 8000; through BDP 1 the DATIP finds no slave
+# (UBSSYNTO, FUBAR UA<17:2>, the read 0), the DATO puts 0 | 8000 in the
+# buffer (bytes 0-1), purged
+L.put(0xC000, 0, 1, 0x430 >> 2, dpr(1, 0, 1, 0x03, 0x430 >> 2), 0x8000)
+# BDP 7 mapped to the adapter's own register page: a longword to DCR when
+# the high word is written (DINTR; MIC OK and CNFGR<23:0> read with it); a
+# word purged to CR: error confirmation - CXTER, BTE, BNE clear
+L.put(0x48010028, dpr(0, 1, 0, 0, 0x1004 >> 2), 0x80)
+# a purge through a map register no longer valid: IVMR, FMER 8, BTE, and
+# the buffer initialized all the same (EVCBA test 41)
+L.put(dpr(0, 1, 0, 0, 0x1000 >> 2), 0x10, 8)
 L.put(0)                                    # R9: nothing unexpected
 
 if __name__ == '__main__':
