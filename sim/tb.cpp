@@ -36,6 +36,7 @@
 //               UARTPAR=E or O it sends 7 bits and that parity, and takes
 //               7 bits (the parity bit left out); UARTLOG=file keeps all
 //               it took
+//   PCEVERY=n   the clock count and the PC every n clocks
 //   UNTIL/UNTIL2/BUDGET/HALT/BANNER/FAULT/SESSION  see below
 //   SESSION     tokens separated by '|': text is typed, "@text" waits for
 //               text to appear on the console (BUDGET clocks at most) after
@@ -257,7 +258,9 @@ static void tick() {
 		in_d = in;
 	}
 	// ITRACE=file: PC, PSL and opcode of every instruction, from cycle
-	// ITRACE_FROM on (for comparing with a reference simulator's trace)
+	// ITRACE_FROM on (for comparing with a reference simulator's trace);
+	// ITRACE_CYC puts the clock count first on each line (timing a
+	// program's waits), ITRACE_REGS adds R0-R14
 	static uint64_t itr_from = 0;
 	static int itr_init = 0;
 	if (!itr_init) {
@@ -282,8 +285,17 @@ static void tick() {
 		prof_last = R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__cur_inst;
 		prof_t = cycles;
 	}
+	// PCEVERY=n: every n clocks, the clock count and the PC on stdout (a
+	// long run's progress, e.g. a diagnostic that prints only its errors)
+	static uint64_t pc_every = getenv("PCEVERY") ? strtoull(getenv("PCEVERY"), 0, 0) : 0;
+	if (pc_every && cycles % pc_every == 0)
+		printf("\n[%llu] PC %08X\n", (unsigned long long)cycles,
+		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__oldpc);
 	static int itr_regs = getenv("ITRACE_REGS") ? 1 : 0;
+	static int itr_cyc = getenv("ITRACE_CYC") ? 1 : 0;
 	if (itr && st == 10 && state_d != 10 && cycles >= itr_from) {
+		if (itr_cyc)		// ITRACE_CYC: the clock count first
+			fprintf(itr, "%llu ", (unsigned long long)cycles);
 		fprintf(itr, "%08X %08X %02X",
 		        R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__oldpc,
 		        R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__psl,
