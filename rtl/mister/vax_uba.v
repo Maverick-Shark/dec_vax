@@ -61,14 +61,21 @@
 //  device; not master within 51.2 us is Unibus select timeout, no slave
 //  sync within 12.8 us Unibus slave sync timeout: FUBAR keeps the address,
 //  a read returns zeros (TD 2.5.2.4, 3.5.6). A write is acknowledged on
-//  the SBI at once and done on the Unibus afterwards.
+//  the SBI at once and done on the Unibus afterwards. While the Unibus is
+//  held in INIT (DC LO, below) no Unibus function qualifies (TD 3.4.7.2.1,
+//  "USIK UB OK"): a reference gets an error confirmation (USIK UB MASK ERR,
+//  figure 3-36), so the processor takes a machine check and nothing is
+//  tried on the Unibus - no select timeout. DEC's DW780 diagnostic expects
+//  exactly this (EVCBA test 10, "test UB mask error fn", and test 52,
+//  "access of UB during power down seq": no machine check while only AC LO
+//  is asserted, one once UB INIT is set).
 //
 //  Confirmations (TD figure 3-35): the in-progress flags UIP (Unibus in
 //  progress), RIP (read data owed), AIP (the microsequencer busy with a
 //  register) and RIFF (interlock read done, write to come) decide between
 //  ACK and BSY for every command; CNFGR, CR, SR and DCR writes always ACK.
-//  During the 500 us of the adapter initialization routine only CNFGR and
-//  DCR can be read and CNFGR, CR, SR and DCR written: everything else BSY.
+//  While the adapter initialization routine runs only CNFGR and DCR can be
+//  read and CNFGR, CR, SR and DCR written: everything else BSY.
 //
 //  DMA (TD 2.6, 3.3). A Unibus master's cycle to an address below the I/O
 //  page whose map register is not disabled (CR<30:26>) is mapped: UA<17:9>
@@ -105,14 +112,19 @@
 //
 //  Initialization. Adapter init (CR<0>) clears the map, data path, status,
 //  control, BRSVR and DCR registers, runs the microsequencer's
-//  initialization for 500 us and a power fail sequence on the Unibus: AC
+//  initialization routine and a power fail sequence on the Unibus: AC
 //  LO (CNFGR<17>, <16> cleared), 5 ms later DC LO and INIT (<18>), then
 //  power up, INIT released 10 ms and AC LO 20 ms later: <16> set, <18:17>
-//  cleared (about 25 ms, TD 2.9.2). CR<1> does the same power fail, the
-//  Unibus staying down while it is set. SBI UNJAM clears CR<5:2> and starts
-//  the power fail sequence (TD 2.8.6). Processor initialization leaves the
-//  adapter as an adapter init long finished: CNFGR 0001 0028 (Unibus
-//  initialized, no power up bit), every other register clear, no interrupt.
+//  cleared (about 25 ms, TD 2.9.2). The routine's two loops clear the 496
+//  map registers (and the 16 buffered data paths with the first 16, TD
+//  3.3.3), about three SBI cycles a map register: 1536 cycles, 307 us,
+//  then DCR<27> (MIC OK) is set. The TD rounds it up ("only 500 us",
+//  2.9.2); EVCBA test 8 wants MIC OK set 470 us after the adapter init.
+//  CR<1> does the same power fail, the Unibus staying down while it is
+//  set. SBI UNJAM clears CR<5:2> and starts the power fail sequence (TD
+//  2.8.6). Processor initialization leaves the adapter as an adapter init
+//  long finished: CNFGR 0001 0028 (Unibus initialized, no power up bit),
+//  every other register clear, no interrupt.
 //
 //  The Unibus. ub_* is the bus as device registers see it, with the
 //  adapter (or a device doing DMA) as master; dv_* is a device that is
@@ -220,7 +232,7 @@ module vax_uba #(
 );
 
 	// times in SBI cycles (200 ns)
-	localparam [11:0] T_INIT   = 12'd2500;     // initialization routine, 500 us
+	localparam [11:0] T_INIT   = 12'd1536;     // initialization routine, 307 us
 	localparam  [8:0] T_UBSTO  = 9'd256;       // Unibus select timeout, 51.2 us
 	localparam  [8:0] T_SSYNTO = 9'd64;        // slave sync timeout, 12.8 us
 	localparam  [8:0] T_CXTMO  = 9'd500;       // SBI command timeout, 100 us
@@ -357,6 +369,13 @@ module vax_uba #(
 		bd_q <= bdram[bd_a];
 	end
 
+	/* --------------------------------------- Unibus power fail sequence */
+	reg   [1:0] ps;                          // 0 up, 1 AC LO, 2 down, 3 up again
+	reg  [16:0] ps_t;
+	reg         u_acl, u_dcl, u_ini;
+	assign ub_init = u_ini;
+	wire        bus_ok = !u_dcl && !u_ini;
+
 	/* ------------------------------------------ SBI command front end */
 	reg         uip, rip, aip, riff;         // TD figure 3-35
 	reg         ini;                         // initialization routine runs
@@ -364,7 +383,9 @@ module vax_uba #(
 	reg         rd_live;                     // the read owed is still wanted
 	reg         adi;                         // adapter init written
 
-	wire        c_err = !(f_rd || f_wr) || (me_u && !um_ok) ||
+	// Unibus space: a mask table 2-7 does not have, or the Unibus held in
+	// INIT (no Unibus function qualifies, TD 3.4.7.2.1): USIK UB MASK ERR
+	wire        c_err = !(f_rd || f_wr) || (me_u && (!um_ok || !bus_ok)) ||
 	                    (me_r && f_wr && sbi_msk != 4'b1111) ||
 	                    (me_r && a_reg && f_wr &&
 	                     (rn[4:2] == 3'b001 || rn[4:2] == 3'b011));
@@ -387,6 +408,8 @@ module vax_uba #(
 
 	// work handed on: a register for the microsequencer, a Unibus transfer
 	reg         sb_pend, sb_wr;
+	reg         sb_first;   // ... taken before the adapter's own Unibus
+	                        // cycle under way began: it goes first
 	reg         brv_wait;       // a BRRVR read gave way to DMA: no new NPR grant
 	reg  [10:0] sb_la;
 	reg  [31:0] sb_wd;
@@ -396,13 +419,6 @@ module vax_uba #(
 	reg  [17:0] ue_a;
 	reg   [1:0] ue_c;
 	reg  [15:0] ue_d;
-
-	/* --------------------------------------- Unibus power fail sequence */
-	reg   [1:0] ps;                          // 0 up, 1 AC LO, 2 down, 3 up again
-	reg  [16:0] ps_t;
-	reg         u_acl, u_dcl, u_ini;
-	assign ub_init = u_ini;
-	wire        bus_ok = !u_dcl && !u_ini;
 
 	/* ------------------------------------------------- the Unibus itself */
 	localparam [1:0] B_FREE = 2'd0, B_UBA = 2'd1, B_DEV = 2'd2, B_INT = 2'd3;
@@ -438,6 +454,16 @@ module vax_uba #(
 	reg  [15:0] m_rdat;
 	reg         m_pb;
 	reg         m_ok;                        // the cycle got its slave sync
+	// the adapter's own Unibus cycle for the SBI, from the command to the
+	// slave's SSYN. A register routine whose command came while it is under
+	// way waits for it: on a real SBI that command comes cycles after the
+	// one that started the Unibus cycle, which has reached the slave - the
+	// adapter's own DMA side, for an address below the I/O page - by then,
+	// and the microsequencer serves that DMA first. EVCBA test 20 reads a
+	// DPR right after writing a byte through its buffered data path, and
+	// finds the byte there
+	wire        ub_own = ue_pend || (ms == M_ARB) || (ms == M_DSK) ||
+	                     (ms == M_WAIT);
 
 	/* --------------------------------------- the adapter's DMA side */
 	// a master's cycle below the I/O page through a map register that is
@@ -681,12 +707,14 @@ module vax_uba #(
 							lr_t <= 2'd0;
 						end else begin
 							sb_pend <= 1'b1;
+							sb_first <= !ub_own;
 							sb_wr <= 1'b0;
 						end
 					end else if (c_aw) begin
 						nx_ack <= 1'b1;
 						aip <= 1'b1;
 						sb_pend <= 1'b1;
+						sb_first <= !ub_own;
 						sb_wr <= 1'b1;
 						sb_la <= la;
 						sb_wd <= sbi_wdat;
@@ -901,7 +929,8 @@ module vax_uba #(
 			case (us)
 			U_INIT: begin
 				// clear the map registers and the buffered data
-				// paths (TD 3.3.3), then the rest of 500 us
+				// paths (TD 3.3.3), then the rest of the routine's
+				// time
 				if (!walk[9]) begin
 					mw_en <= 1'b1;
 					mw_a  <= walk[8:0];
@@ -927,7 +956,7 @@ module vax_uba #(
 					us      <= U_D1;
 				end else if (m_rdy) begin
 					us <= U_RDR;
-				end else if (sb_pend) begin
+				end else if (sb_pend && (sb_first || !ub_own)) begin
 					sb_pend <= 1'b0;
 					u_t <= 12'd0;
 					if (sb_la[9]) begin

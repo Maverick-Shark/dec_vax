@@ -42,6 +42,12 @@ L.put(dpr(1, 0, 1, 0x03, 0x100), dpr(1, 0, 1, 0x3F, 0x101), 0,
       dpr(1, 0, 1, 0x07, 0x102), dpr(0, 0, 0, 0, 0x102), 0x00B2B0B1, 0)
 # byte by byte: the eighth byte sends them
 L.put(dpr(0, 0, 1, 0, 0x417 >> 2), 0xC3C2C1C0, 0xC7C6C5C4)
+# a byte, then the DPR at once: a register read waits for the adapter's own
+# Unibus cycle, so the byte is in the buffer state (EVCBA test 20); purged
+L.put(dpr(1, 0, 1, 0x20, 0x425 >> 2), 0x0000E500)
+# a map register written (BDP 6) and a byte through it at once: the map
+# register's routine was taken first, so the byte is in BDP 6; purged
+L.put(dpr(1, 0, 1, 0x40, 0x426 >> 2), 0x00E6E500)
 # byte offset (2.6.2.2, figure 3-22): Unibus byte k at memory byte k+1;
 # the byte past the quadword stays in the buffer as byte 0, BUBA + 1
 L.put(dpr(1, 0, 1, 0x7E, 0x604 >> 2), 0xD2D1D0EE, 0xD6D5D4D3, 0xEEEEEEEE,

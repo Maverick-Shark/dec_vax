@@ -5,8 +5,10 @@ what it clears (2.9.2 bit 0, 3.3.3), the registers it lets software reach
 meanwhile (2.9.2), MIC OK (2.9.4), the power fail sequences (2.8.4-2.8.6,
 3.5.9: AC LO, DC LO and INIT 5 ms later, UBIC at the end, about 25 ms),
 the configuration register's status bits (2.9.1), UPF (2.9.2 bit 1), SBI
-UNJAM (2.8.6, 2.9.2), Unibus select timeout (2.9.3); the machine check
-frame (EK-8600S-MM-004 appendix K):
+UNJAM (2.8.6, 2.9.2); a Unibus reference while the Unibus is held in
+INIT: an error confirmation (3.4.7.2.1, figure 3-36 USIK UB MASK ERR, as
+DEC's EVCBA tests 10 and 52 expect); the machine check frame
+(EK-8600S-MM-004 appendix K):
 
     python3 tests/mmu/gen/mk_t58.py tests/mmu/t58_ubainit.s
 """
@@ -14,6 +16,7 @@ import sys
 from explog import Log
 
 UBA = 0x20006000
+UB = 0x20100000
 L = Log()
 
 CODE = 0x28
@@ -32,9 +35,12 @@ L.mchk(UBA + 4)
 # after the routine: CR as written meanwhile, SR, BRSVR, the map and data
 # path registers cleared; CNFIE with UB PDN: the adapter's request
 L.put(4, 0, MICOK | UBPDN | CODE, 0, 0, 0, 0, 0x80000000, UBPDN | CODE)
-# 5 ms: DC LO and INIT - UB INIT; the adapter cannot become master: Unibus
-# select timeout, zeros, FUBAR
-L.put(UBINIT | UBPDN | CODE, 0xFFFF0000, 2, 0xF800)
+# 5 ms: DC LO and INIT - UB INIT; a Unibus reference meanwhile: error
+# confirmation (SBIER<08>), a machine check; nothing tried on the Unibus:
+# SR clear, FUBAR still the I/O page's address from the first timeout
+L.put(UBINIT | UBPDN | CODE)
+L.mchk(UB + 0x3E000)
+L.put(0x100, 0, 0xF800)
 # the power up: UBIC, which clears UB INIT and UB PDN; CNFIE; write 1 to
 # clear
 L.put(UBIC | CODE, 0x80000000, 0, CODE)
