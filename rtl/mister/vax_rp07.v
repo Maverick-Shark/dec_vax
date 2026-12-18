@@ -30,7 +30,12 @@
 //    02 ER1  DCK UNS OPI DTE WLE IAE AOE HCRC HCE ECH WCF FER PAR RMR ILR
 //            ILF, <15> to <0>; the model sets UNS, WLE, IAE, AOE, FER,
 //            RMR, ILR and ILF
-//    03 MR   maintenance; <15> diagnostic mode (no other effect here)
+//    03 MR   maintenance: <15> diagnostic mode, <14:8> a microdiagnostic
+//            routine number, <7:0> its parameter (DEC's TOPS-20 RP07
+//            support); diagnostic mode opens the three maintenance
+//            cylinders past the last, 630 to 632 (DEC's RP07 diagnostic
+//            DFRPN, 3.23; EVRHA test 29 seeks to 630 with it and without);
+//            INIT and drive clear clear <15> (DFRPN test 12)
 //    04 AS   attention summary: every drive answers with its ATA on the
 //            bit of its unit number; writing 1 there clears it
 //    05 DA   <13:8> track, <6:0> sector; the other bits are kept as
@@ -45,7 +50,12 @@
 //            back 38)
 //    12 DC   <9:0> desired cylinder
 //    13 CC   <9:0> current cylinder
-//    14 ER2, 15 ER3   drive errors (none happen); 16 EC1, 17 EC2 ECC (0)
+//    14 ER2  <15:8> drive errors (none happen), <7:0> the error code of
+//            the last microdiagnostic routine (TOPS-20: "Err code"): what
+//            the drive's microprocessor reports, not an error of the drive
+//            itself, so no composite error (EVRHA test 25 runs routine
+//            after routine with no drive clear between them)
+//    15 ER3  drive errors (none happen); 16 EC1, 17 EC2 ECC (0)
 //    20-37  no such register: ILR
 //
 //  Every register can be read; DS, DT, LA, SN, CC, EC1, EC2 ignore writes
@@ -53,27 +63,42 @@
 //  written, anything else sets RMR and is ignored. A drive with ERR set
 //  ignores every command but drive clear (RH780 TD 3.3); writing CS1
 //  without an error clears ATA (EK-RP056-MM-01 3.12.1). An error sets ATA
-//  at once, or at the end of a data transfer. VV is set by pack
+//  at once, or at the end of a data transfer, and so does writing a
+//  register while the error is there (EK-RP056-MM-01 3.3.1: "a composite
+//  error exists and an interface register is about to be written"). VV is set by pack
 //  acknowledge and read-in preset, and, the RP07's media being fixed, by
 //  drive clear when the drive is on line (DEC's EVRHA clears a drive whose
 //  VV is clear and wants it set then).
 //
-//  Commands (function code with GO, octal):
+//  Commands (function code with GO, octal; the RP07's, as DEC's EVRHA
+//  decodes CS1):
 //
-//    01 no-op            03 unload           05 seek
-//    07 recalibrate      11 drive clear      13 release (= drive clear)
+//    01 no-op            05 seek             07 recalibrate
+//    11 drive clear      13 release (= drive clear)
 //    15 offset           17 return to centerline
-//    21 read-in preset   23 pack acknowledge 31 search
+//    21 read-in preset   23 pack acknowledge (EVRHA: a no-op; VV here)
+//    31 search           35 microdiagnostic
 //    51 write check data      53 write check header and data
-//    61 write data            63 write header and data
+//    61 write data            63 write header and data (EVRHA: format track)
 //    71 read data             73 read header and data
 //
-//  anything else is an illegal function. Seek, recalibrate, offset, return
-//  to centerline and search set PIP and end with ATA (a seek to where the
-//  heads are ends at once); an address out of range is IAE; positioning or
-//  transferring with no image mounted is UNS; a write on a write-locked
-//  (read only) image is WLE. Unload takes the drive off line (MOL clear)
-//  until an image is mounted again, which ends the command with ATA.
+//  anything else is an illegal function: unload (03) too - the RP07's
+//  disks are fixed - and the track descriptor commands, write (65) and
+//  read (75), which this model leaves out (it keeps no track descriptors
+//  or headers: EVRHA's data tests 28 and 30 fail on them). Seek,
+//  recalibrate, offset, return to centerline and search set PIP and end
+//  with ATA (a seek to where the heads are ends at once); an address out
+//  of range is IAE; positioning or transferring with no image mounted is
+//  UNS; a write on a write-locked (read only) image is WLE.
+//
+//  Microdiagnostic: the drive's microprocessor runs routine MR<14:8> with
+//  parameter MR<7:0> (RP07 Service Manual 3.5: the diagnostic and utility
+//  routines available to the host) and, when it is done, puts the routine's
+//  error code in ER2<7:0> and sets ATA (EVRHA test 33 waits for it). The
+//  modelled drive has no faults: every routine reports 0, but for the
+//  communication wrapback, routine 176 (7E hex), which hands its parameter
+//  back as the error code - DFRPN test 29 and EVRHA test 25 send every
+//  code through it. A routine takes 1 ms here; GO is set meanwhile.
 //
 //  Data transfers seek if DC is not CC (no PIP), wait for the sector, then
 //  transfer sector after sector while the adapter keeps RUN asserted,
@@ -156,6 +181,8 @@ module vax_rp07 #(
 	localparam [5:0]  NTRK  = 6'd32;
 	localparam [6:0]  NSEC  = 7'd50;
 	localparam [19:0] LAST  = 20'd1007999;
+	localparam [19:0] LASTD = 20'd1012799;   // diagnostic mode: 633 cylinders
+	localparam [6:0]  WRAP  = 7'h7E;         // communication wrapback routine
 	localparam [15:0] DTYPE = 16'o020042;
 
 	/* ------------------------------------------------------ timing */
@@ -165,6 +192,7 @@ module vax_rp07 #(
 	localparam integer T_ECC  = (CLK_HZ / 1000) * 28 / 10000;           // 2.8 us
 	localparam integer T_250  = (CLK_HZ + 3999999) / 4000000;           // 250 ns
 	localparam integer T_10US = (CLK_HZ / 100000) / TSCALE;             // 10 us
+	localparam integer T_DIAG = CLK_HZ / 1000;                          // 1 ms
 
 	// seek time in 10 us units: 5 ms + 41 ms * (d / 629) ^ 0.75, in bands
 	// of 16 cylinders (one cylinder 5 ms, average 23 ms, full stroke 46 ms)
@@ -208,7 +236,7 @@ module vax_rp07 #(
 	reg   [2:0] da_x;                // DA<15:14,7>: kept, no other use
 	reg   [9:0] dc, cc;
 	reg  [15:0] of_r;
-	wire        err = (er1 != 16'd0) || (er2 != 16'd0) || (er3 != 16'd0);
+	wire        err = (er1 != 16'd0) || (er2[15:8] != 8'd0) || (er3 != 16'd0);
 	reg         wrl;                 // the image is read only
 	wire        dry = !go;
 	reg   [6:0] rot_sec;             // the sector under the heads
@@ -281,13 +309,15 @@ module vax_rp07 #(
 
 	/* ------------------------------------------ the transfer state */
 	localparam [3:0] D_IDLE = 4'd0, D_POS = 4'd1, D_PSRCH = 4'd2,
-	                 D_UNLD = 4'd3, D_XSEEK = 4'd4, D_XSRCH = 4'd5,
+	                 D_XSEEK = 4'd4, D_XSRCH = 4'd5,
 	                 D_XWAIT = 4'd6, D_XHDR = 4'd7, D_XDATA = 4'd8,
-	                 D_XECC = 4'd9, D_XEBL = 4'd10, D_XNEXT = 4'd11;
+	                 D_XECC = 4'd9, D_XEBL = 4'd10, D_XNEXT = 4'd11,
+	                 D_DIAG = 4'd12;
 	reg   [3:0] st;
 	reg  [22:0] pos_t;               // positioning time left
 	reg   [9:0] pos_cyl;             // where the positioner goes
 	reg   [1:0] pos_kind;            // 0 seek/recal, 1 offset, 2 rtc, 3 search
+	reg   [7:0] dg_code;             // the running routine's error code
 	reg         x_occ;               // OCC
 	reg         x_exc;               // the drive's EXC
 	reg         x_write, x_wchk, x_hdr;
@@ -312,7 +342,10 @@ module vax_rp07 #(
 	                     ({10'd0, dc} << 6) +
 	                     ({14'd0, da_trk} << 5) + ({14'd0, da_trk} << 4) +
 	                     ({14'd0, da_trk} << 1) + {13'd0, da_sec};
-	wire        addr_ok = (dc < NCYL) && (da_trk < NTRK) && (da_sec < NSEC);
+	// diagnostic mode: the maintenance cylinders too
+	wire  [9:0] ncyl    = mr[15] ? NCYL + 10'd3 : NCYL;
+	wire [19:0] last_s  = mr[15] ? LASTD : LAST;
+	wire        addr_ok = (dc < ncyl) && (da_trk < NTRK) && (da_sec < NSEC);
 	wire  [9:0] cyl_d   = (dc > cc) ? dc - cc : cc - dc;
 
 	// header words (EK-RP056-MM-01 2.4.4): cylinder with the format bit,
@@ -408,13 +441,7 @@ module vax_rp07 #(
 				sl_st0 <= SL_EMPTY; sl_st1 <= SL_EMPTY;
 				if (sd_busy)
 					sd_stale <= 1'b1;
-				if (st == D_UNLD) begin
-					// back on line: the unload is over
-					if (img_size != 64'd0) begin
-						pip <= 1'b0; go <= 1'b0; st <= D_IDLE;
-						ata <= 1'b1;
-					end
-				end else if (mol || img_size != 64'd0) begin
+				if (mol || img_size != 64'd0) begin
 					// off line and on line again: attention
 					ata <= 1'b1;
 					if (x_occ) begin
@@ -449,6 +476,13 @@ module vax_rp07 #(
 				if (mb_rs > 5'o17) begin
 					set_err(16'o000002);            // ILR
 				end else if (mb_ctod) begin
+					// a register written while a composite error
+					// exists: ATA (EK-RP056-MM-01 3.3.1, drawing
+					// RP04-0-28; EVRHA test 27 writes CS1 after
+					// clearing AS and wants ATA back) - drive clear,
+					// below, clears it again
+					if (err)
+						ata <= 1'b1;
 					if (go && mb_rs != 5'o03) begin
 						set_err(16'o000004);        // RMR
 					end else case (mb_rs)
@@ -477,17 +511,6 @@ module vax_rp07 #(
 								of_r[12:10] <= 3'b000;
 							end
 							5'o11: vv <= 1'b1;               // pack acknowledge
-							5'o01: begin                     // unload
-								if (!mol)
-									set_err(16'o040000);      // UNS
-								else begin
-									go  <= 1'b1;
-									pip <= 1'b1;
-									mol <= 1'b0;
-									vv  <= 1'b0;
-									st  <= D_UNLD;
-								end
-							end
 							5'o03: begin                     // recalibrate
 								if (!mol)
 									set_err(16'o040000);
@@ -520,6 +543,12 @@ module vax_rp07 #(
 									pos_t <= T_10US * (seek_t(cyl_d) +
 									         ((om && cyl_d != 10'd0) ? 13'd500 : 13'd0)) + 23'd1;
 								end
+							end
+							5'o16: begin                     // microdiagnostic
+								go      <= 1'b1;
+								dg_code <= (mr[14:8] == WRAP) ? mr[7:0] : 8'h00;
+								pos_t   <= T_DIAG;
+								st      <= D_DIAG;
 							end
 							5'o24, 5'o25, 5'o30, 5'o31, 5'o34, 5'o35: begin
 								// data transfers
@@ -579,6 +608,17 @@ module vax_rp07 #(
 						pip <= 1'b0; go <= 1'b0; ata <= 1'b1;
 						st  <= D_IDLE;
 					end
+				end
+			end
+
+			D_DIAG: begin
+				// the drive's microprocessor runs the routine
+				if (pos_t != 23'd0)
+					pos_t <= pos_t - 23'd1;
+				else begin
+					er2[7:0] <= dg_code;
+					go <= 1'b0; ata <= 1'b1;
+					st <= D_IDLE;
 				end
 			end
 
@@ -644,7 +684,7 @@ module vax_rp07 #(
 						x_slot <= hit1;
 						st <= D_XHDR;
 						// read ahead the next sector into the other slot
-						if (x_lba != LAST && !nx0 && !nx1) begin
+						if (x_lba != last_s && !nx0 && !nx1) begin
 							if (hit0 && free1) begin
 								sl_lba1 <= n_lba; sl_st1 <= SL_RDREQ;
 								sl_z1   <= (n_lba >= nsect);
@@ -767,7 +807,7 @@ module vax_rp07 #(
 						if (x_slot) sl_st1 <= (x_lba < nsect) ? SL_DIRTY : SL_EMPTY;
 						else        sl_st0 <= (x_lba < nsect) ? SL_DIRTY : SL_EMPTY;
 					end
-					if (x_lba == LAST) begin
+					if (x_lba == last_s) begin
 						lst <= 1'b1;        // the last sector is done
 						if (mb_run) begin
 							// RUN still asserted: AOE
@@ -804,7 +844,7 @@ module vax_rp07 #(
 				end
 				if (x_exc || !mb_run)
 					xfer_end;
-				else if (x_lba == LAST) begin
+				else if (x_lba == last_s) begin
 					// (RUN negated in the meantime: an ordinary end)
 					xfer_end;
 				end
@@ -844,9 +884,7 @@ module vax_rp07 #(
 				mr[15] <= 1'b0;
 				if (st == D_POS || st == D_PSRCH)
 					cc <= pos_cyl;
-				if (st != D_UNLD) begin
-					go <= 1'b0; pip <= 1'b0; st <= D_IDLE;
-				end
+				go <= 1'b0; pip <= 1'b0; st <= D_IDLE;
 				x_occ <= 1'b0; x_exc <= 1'b0; x_wreq <= 1'b0;
 				if (sl_st0 == SL_FILL) sl_st0 <= SL_EMPTY;
 				if (sl_st1 == SL_FILL) sl_st1 <= SL_EMPTY;

@@ -35,6 +35,10 @@ L.put(SR_ATTN | ATA | ERR | PIP | MOL | DPR | VV, SR_ATTN | 0x0004, SR_ATTN,
 L.put(SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV, SR_ATTN | 0x0400,
       SR_ATTN | 600, SR_ATTN | 0x0400, SR_ATTN | 0x0001,
       SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV)
+# AS clears ATA, not the error; writing CS1 with the error there sets ATA
+# again, and the read-in preset is not done (DC stays)
+L.put(ERR | MOL | DPR | DRY | VV, SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV,
+      SR_ATTN | 600)
 # search for sector 25: LA <12:6>
 L.put(SR_ATTN | (25 << 6), SR_ATTN | ATA | MOL | DPR | DRY | VV)
 # recalibrate: cylinder 0; offset: OM; return to centerline; a seek in
@@ -44,11 +48,19 @@ L.put(SR_ATTN, SR_ATTN | ATA | MOL | DPR | DRY | VV,
       SR_ATTN | ATA | MOL | DPR | DRY | VV,
       SR_ATTN | ATA | MOL | DPR | DRY | VV, SR_ATTN | 10,
       SR_ATTN | ATA | MOL | DPR | DRY | VV)
+# diagnostic mode: cylinder 632, then 633 IAE; drive clear ends it, and
+# cylinder 630 is IAE again
+L.put(SR_ATTN | 632, SR_ATTN | 0x0400, 0, SR_ATTN | 0x0400)
+# microdiagnostic: GO, not ready; then ATA, no ERR, the wrapback's code;
+# again with no drive clear; a routine with no fault: 0; drive clear
+L.put(0x081D, MOL | DPR | VV, SR_ATTN | ATA | MOL | DPR | DRY | VV,
+      SR_ATTN | 0x5A, SR_ATTN | 0xA5, SR_ATTN, 0x2400)
 # unit 1, no image: UNS; its AS bit; drive clear
 L.put(DPR | DRY, SR_ATTN | 0x4000, SR_ATTN | ATA | ERR | DPR | DRY,
       SR_ATTN | 2, 0)
-# unload: off line, PIP, GO; INIT does not end it
-L.put(PIP | DPR, 0x0803, PIP | DPR, 0)
+# unload: an illegal function on the RP07 (EVRHA's decode of CS1); INIT
+L.put(SR_ATTN | 0x0001, SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV,
+      MOL | DPR | DRY | VV, 0)
 L.put(0)                                    # R9: nothing unexpected
 
 if __name__ == '__main__':
