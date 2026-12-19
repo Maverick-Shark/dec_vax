@@ -255,7 +255,18 @@ master is concerned.
 DMA goes through the cache like the CPU's references, so both always see
 the same memory (the cache writes through). The memory port changes hands
 only between references; when the CPU and DMA both want it they take
-turns, so neither waits for more than one reference of the other.
+turns, so neither waits for more than one reference of the other. The turn
+passes in any clock with no strobe on the port: the cache holds its
+acknowledge for the clock after the strobe goes, and the CPU can start its
+next reference right after that one clock, so waiting for the acknowledge
+to drop as well (as the port did) let a CPU that kept the port busy - its
+own references and the instruction prefetch back to back - starve DMA:
+an RP07 transfer ended in data late, and VMS put the system disk through
+mount verification again and again. (The 8600's MBox serves an I/O port
+beside three fixed-priority CPU ports, the I-buffer's prefetch the lowest
+of those: *Digital Technical Journal* 1, 1985, "The VAX 8600 I Box". How
+it orders the I/O port against them that article does not say; taking
+turns keeps a disk's transfer from ever waiting more than a reference.)
 
 ### Quadclear and SBI memory space
 

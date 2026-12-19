@@ -285,14 +285,21 @@ module vax_io #(
 
 	/* ---------------------------------------------- memory: CPU or DMA */
 	// gnt: the memory port is DMA's. It changes hands only between
-	// references, and when both want it they take turns.
+	// references, and when both want it they take turns: in any clock
+	// with no strobe on the port. (Not waiting for the acknowledge to
+	// drop as well: the cache keeps it up for the clock after the strobe
+	// goes, and the CPU's references can come with that one clock
+	// between them, so DMA never got its turn while the CPU kept the port
+	// busy - an RP07 transfer then ended in data late. The acknowledge of
+	// that clock is the last reference's, and it is gone in the next,
+	// before the new owner's first.)
 	reg  gnt;
 	initial gnt = 1'b0;
 	wire c_stb = gnt ? d_mem : is_mem;
 	always @(posedge clk)
 		if (rst)
 			gnt <= 1'b0;
-		else if (!c_stb && !m_ack)
+		else if (!c_stb)
 			gnt <= gnt ? (d_mem && !is_mem) : d_mem;
 
 	assign m_stb  = c_stb;
