@@ -520,7 +520,8 @@ and passes `mmutest.bin`'s 74 tests there.
   Left: what needs the console's processor and program (command strings),
   the EMM, or bad cache parity forced through MDCTL (test 15).
 - DEC's repair diagnostics for the adapters and the devices (README,
-  *Running the I/O diagnostics*) - done in simulation, the board next:
+  *Running the I/O diagnostics*) - done (in simulation, and on the board
+  with bundle 28):
   EVCAA (RH780, 20 tests) and EVCBA (DW780, 54) pass; EVRHA (RP07) passes
   but for its two data tests, which need the RP07's track descriptors and
   headers on the platter; EVDAA (DZ11) passes; EVDWA (DEUNA) passes its
@@ -548,7 +549,9 @@ and passes `mmutest.bin`'s 74 tests there.
   Supervisor and EDKAX (`rtl/mister/vax_stx.v`, OSD *Console RL02*);
   *Boot Device* CSA1 boots from it as `BOOT CS1` does (VMB asks for the
   standalone volume and loads SYSBOOT from it, in simulation); VMS's
-  console driver (CVDRIVER: EXCHANGE, STABACKIT CSA1:) on the board next.
+  console driver (CVDRIVER: EXCHANGE, STABACKIT CSA1:) - on the board too
+  (bundle 27: EXCHANGE on the console pack, a standalone BACKUP kit
+  written with STABACKIT and booted from CSA1).
 - 64 or 128 MB with larger SDRAM modules.
 - Ethernet: a DEUNA on the Unibus - its Unibus side done (on the board:
   4.3BSD's `de0`, VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`,
@@ -582,16 +585,28 @@ and passes `mmutest.bin`'s 74 tests there.
   immediate one in ARG_GETBWL, straight from the instruction buffer, and
   register write backs in ENDINST; 25 % on 4.3BSD's boot (196.9 to 157.0
   million clocks to `Changing root device`, CPI 33.8 to 26.0). The
-  instruction stream and the microcode, more of it at once - done in
-  simulation, the board next: the instruction buffer moves on to the
+  instruction stream and the microcode, more of it at once - done (on the
+  board since bundle 20): the instruction buffer moves on to the
   prefetched longword without an S_FILLUP, an instruction's first microcode
   step has no PREEXEC, and a conditional microcode goto is taken to be not
   taken; 12 % on 4.3BSD's boot (157.0 to 140.2 million clocks, CPI 26.0 to
-  22.5). Next: a step's result passed straight to the next step's
-  operands, an operand in memory read without the states around its read,
-  a jump's target fetched sooner (r-vax needs about 22 clocks per
-  instruction now; a real 8600 is about 4 VUPs). The ALU's bit-serial
-  shifter is already a barrel shifter.
+  22.5). Results passed on, branch targets fetched early, fewer states
+  around the references - done in simulation, the board next: a step's
+  result straight into the next step's operands, an unconditional goto's
+  target read ahead, the step after a microcode reference with no PREEXEC,
+  a branch's or a jump's target read while the branch runs and decoded
+  from there, an operand in memory read from the state that has its
+  address and stored as the read ends, ENDINST taking the next opcode
+  itself, the next prefetch as one is taken; 20 % on 4.3BSD's boot (141.3
+  to 113.6 million clocks, CPI 22.5 to 17.3), 19 % on VAX/VMS V4.6's (481.0
+  to 389.4 million clocks to the first `job terminated`), `bench.bin` 2.40
+  to 3.12 MIPS. (On the way, the memory port's turn for DMA, which a CPU
+  this busy could keep from it: *docs/IO.md*.) Next: S_DECODE, a clock every instruction (the instruction ROM read
+  ahead, for the opcode after the current instruction), a result written
+  to memory without its first ENDINST, the references themselves (three
+  clocks or more in the MBox, more across a longword). r-vax needs about
+  17 clocks per instruction now; a real 8600 is about 4 VUPs. The ALU's
+  bit-serial shifter is already a barrel shifter.
 
 ## Test programs along the way
 

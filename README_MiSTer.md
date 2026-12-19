@@ -452,6 +452,80 @@ million. With the instruction stream and the microcode, 2.22: S_FILLUP
 went from 18.8 to 14.2 million clocks and PREEXEC from 24.9 to 13.0
 million.)
 
+**Results passed on, branch targets fetched early, fewer states around the
+references.** What was left after that, on 4.3BSD's boot:
+
+* A microcode step that read the argument slot the step before it wrote
+  went through PREEXEC: 6.5 million times, 3.5 million of them after a
+  conditional goto that was not taken. It now takes the ALU's result
+  itself, in the clock the result goes into the slot (arg[], argd[]); what
+  still waits is what the slot does not just take - argd[1] under move2,
+  the argument pointers, PSL, the flags word, an IPR, the register
+  selected. An unconditional goto went through PREEXEC as well (1.7
+  million): its target's word is now read when the goto's own operands are
+  selected, and the target runs back to back with it. The step after a
+  microcode register write or memory reference (S_WREG, S_WRITEMEM2,
+  S_READMEM2) has its operands selected while it waits and runs as the
+  reference ends (2.0 million), unless it reads an IPR or the longword just
+  read; and an instruction's first step that reads the operand being stored
+  takes its value as ASETUP or ARGEND stores it (1.1 million).
+* A branch that was taken went to S_FILLUP for its target, some four
+  clocks from the cache: 3.2 million times, 9 % of the boot. ARG_GETBWL
+  works the target out as it decodes the displacement, so its longword is
+  now read then, while the branch's microcode runs - the 8600's I-box
+  starts on a branch's target too - and S_FETCH takes the opcode out of it
+  in the same clock if the branch went there; the prefetch then reads the
+  longword after it at once. For the Bxx, BRB, BRW, BSBB, BSBW, SOB, AOB,
+  ACB, BLB and BB instructions, JMP and JSB. A target that is not mapped or
+  not there is dropped, as a prefetch is; so is one the branch did not go
+  to, at the next instruction.
+* A read operand in memory went through ARG_GETBWL or ARG_INDIR,
+  ARG_READ, S_READMEM, S_READMEM2, ARG_READ and ARGEND. The state that has
+  the address now starts the read, and the read ends straight into ARGEND
+  (an operand of up to a longword, not indexed, not the FPU's); -(Rn) and
+  (Rn)+ update their register from ARG_GETBWL itself, not ARG_ADDTO, and
+  S_WREG ends the operand; an address or write operand is done when its
+  address is, without ARG_READ. And no prefetch starts in the clock
+  before the state machine's own reference any more: the operand reads
+  waited for one about a clock each.
+* An instruction that ended in ENDINST went to S_FETCH for the next
+  opcode. ENDINST now takes it itself when the instruction ends there - no
+  write back left but a register's, no fault, trap, interrupt, console
+  halt, single step, trace fault or PC written, the opcode in the buffer -
+  with the shadow copy of the registers and the saved PSL as they are when
+  the next instruction starts.
+* The instruction stream: the next prefetch starts in the clock the
+  prefetched longword is taken, not in the clock after, and a displacement,
+  an immediate or an absolute address that runs into the longword being
+  prefetched waits the clock or two for it, where it was taken a byte a
+  clock and the rest filled. (The instruction buffer can be two longwords
+  ahead of an instruction at a machine check now; `tests/mmu/t47_sbia.s`
+  logs VIBASAV with <3:2> cleared.)
+* The memory port found wanting on the way (`vax_io.v`): it gave DMA its
+  turn only in a clock with neither a strobe nor the cache's acknowledge,
+  which the cache holds for the clock after the strobe; with the CPU's
+  references and its prefetch coming that one clock apart, DMA never got
+  the port, an RP07 transfer ended in data late, and VAX/VMS V4.6 put its
+  system disk through mount verification over and over. The turn now
+  passes in any clock with no strobe (*docs/IO.md*).
+
+| | Clocks | CPI |
+|---|---|---|
+| `bench.bin` loop (20 000 passes), as above | 1 712 538 | 20.8 |
+| the same, with all of this | 1 328 593 | 16.2 |
+| 4.3BSD's boot to `Changing root device`, as above | 141.3 million | 22.5 |
+| the same, with all of this | 113.6 million | 17.3 |
+| VAX/VMS V4.6's boot to the first `job terminated`, as above | 481.0 million | |
+| the same, with all of this | 389.4 million | |
+
+(`bench.bin` prints 3.12 MIPS now, 2.40 before; 4.3BSD's boot runs at 2.88
+MIPS. Its state profile: PREEXEC went from 13.0 to 2.0 million clocks,
+S_FILLUP from 14.2 to 1.6 million, ARG_READ from 2.3 to 0.1 million.
+What the CPU does next is mostly its own work - the microcode steps, 33 %
+of the clocks, the operand specifiers' states and the references, which
+take three clocks or more in the MBox - and two clocks an instruction for
+S_DECODE and S_FETCH or ENDINST.)
+
 ## Memory: the SDRAM module
 
 The controller drives one 32 MB window and **works on every MiSTer SDRAM
