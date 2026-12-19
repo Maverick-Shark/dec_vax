@@ -14,10 +14,12 @@ def put(*v):
 # VIBASAV - (instruction & ~3) for each machine check: the last longword of
 # the instruction stream fetched before the failing reference, which is how
 # far the instruction itself goes (an implementation detail; DEC defines
-# VIBASAV only as the last I-buffer address the MBox acknowledged)
-VIBA = {'f01': 0, 'f02': 0, 'f03': 4, 'f04': 4, 'f05': 0, 'f06': 4,
-        'f07': 0, 'f08': 4, 'f09': 0, 'f10': 0, 'f11': 0, 'f12': 0,
-        'f13': 8, 'f14': 0, 'f15': 0, 'f16': 0}
+# VIBASAV only as the last I-buffer address the MBox acknowledged). How far
+# the buffer has got depends on the memory's timing, so the test's handler
+# logs it with <3:2> cleared: 0 for every frame.
+VIBA = {'f01': 0, 'f02': 0, 'f03': 0, 'f04': 0, 'f05': 0, 'f06': 0,
+        'f07': 0, 'f08': 0, 'f09': 0, 'f10': 0, 'f11': 0, 'f12': 0,
+        'f13': 0, 'f14': 0, 'f15': 0, 'f16': 0}
 
 def mchk(name, va, pa, we=False, io=False, ifetch=False, code=0x1F,
          ehmsts=0x40000800, ehsr=0x00080020):

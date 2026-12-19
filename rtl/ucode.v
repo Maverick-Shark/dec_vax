@@ -124,6 +124,10 @@ module ucode(
 
 	output [15:0]		s_const,
 	output [15:0]		s_addr,
+	/* the word read (its operands being selected): an unconditional
+	   goto, and its target */
+	output			s_nugoto,
+	output [11:0]		s_naddr,
 
 	/* Argument ROM */
 	input			a_enable,
@@ -232,6 +236,10 @@ parameter	S_ROM_ADDRS = 4096;
 	assign s_addr = { 4'b0, ue[51:40] };	// goto: 4096 steps
 	assign s_cmsz = ue[52];		// ALU at the compat mode operand size
 	assign s_const = ucstep_data[71:56];
+	assign s_nugoto = ucstep_data[23] && !ucstep_data[16] &&
+	    !ucstep_data[17] && !ucstep_data[20] && !ucstep_data[21] &&
+	    ucstep_data[29:26] != 4'd14;
+	assign s_naddr = ucstep_data[51:40];
 
 	assign i_argoff = { ucinsn_data[15], ucinsn_data[7:0] };
 	assign i_hasargs = ucinsn_data[`IHASARGS];

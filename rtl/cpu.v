@@ -289,6 +289,45 @@ module cpu #(
 		pf_fail = 1'b0; pf_hold = 2'd0; pf_tag = 30'd0; pf_word = 32'd0;
 		pf_mode = 2'd0;
 	end
+	/*
+	 * A branch's target, fetched while the branch runs. The 8600's I-box
+	 * computes a branch's target as it decodes the displacement and
+	 * starts on the target's instruction stream before the E-box has
+	 * decided the branch. Here ARG_GETBWL computes it (g_addr) for the
+	 * displacement of a branch (an emulated PC-relative address operand:
+	 * the Bxx, BRB, BRW, BSBB, BSBW, SOB, AOB, ACB, BLB and BB
+	 * instructions) and for the address of a JMP or a JSB, and the
+	 * target's longword is read into bt_word while the bus is free, as the
+	 * prefetch reads the next one; S_FETCH takes it as the instruction
+	 * buffer if the branch went there (in place of an S_FILLUP from the
+	 * cache). Like the prefetch it is dropped when it fails (the stream's
+	 * own fetch then takes the fault or the machine check), when the PC is
+	 * written by microcode, at an MTPR, a fault or a halt, when the CPU
+	 * writes into it, and when the next instruction starts without it
+	 * (the branch was not taken).
+	 */
+	reg [31:2]	bt_tag;		/* the target's longword (virtual address) */
+	reg [31:0]	bt_word;
+	reg		bt_want;	/* known, not read yet */
+	reg		bt_stb;		/* its read is on the bus */
+	reg		bt_valid;	/* bt_word holds it */
+	reg [1:0]	bt_mode;	/* the access mode it is read in */
+	reg		bt_err;		/* the MBox could not complete it */
+	reg		bt_drop;	/* in flight, but no longer wanted */
+	/* within the clock only (blocking, on purpose) */
+	reg		bt_set;		/* a target is known (ARG_GETBWL) */
+	reg [31:2]	bt_newtag;
+	reg		bt_take;	/* S_FETCH or S_FILLUP takes bt_word */
+	reg		bt_wflush;	/* the CPU writes into it */
+	reg		bt_flush;
+	reg		bt_start;
+	reg		pf_bt;		/* the prefetch starts after a taken target */
+	initial begin
+		bt_tag = 30'd0; bt_word = 32'd0; bt_want = 1'b0; bt_stb = 1'b0;
+		bt_valid = 1'b0; bt_mode = 2'd0; bt_err = 1'b0; bt_drop = 1'b0;
+	end
+	/* a prefetch of either kind is on the bus */
+	wire		pfb_stb = pf_stb | bt_stb;
 
 	/*
 	 * CPU to memory/IPR communications.
@@ -309,30 +348,31 @@ module cpu #(
 	 * check does, without the machine check.
 	 */
 	wire		con_bus;
-	assign cpu_mcheck  = mcheck | pf_err;
+	assign cpu_mcheck  = mcheck | pf_err | bt_err;
 	assign cpu_halted  = halted;
 	assign cpu_acki = CPU_ACK_I | mcheck;
-	assign con_bus = halted & ~pf_stb;
+	assign con_bus = halted & ~pfb_stb;
 	assign CPU_STB_O = con_bus & ~(con_reg | con_ipr) ? CON_STB_I :
-	    (cpu_stb | pf_stb);
+	    (cpu_stb | pfb_stb);
 	/* (an instruction stream fill shows its address a clock before its
 	   strobe, as the other references do: the MMU reads its translation
 	   buffer with the address on the bus) */
 	assign CPU_ADR_O = con_bus ? CON_ADR_I : pf_stb ? { pf_tag, 2'b00 } :
+	    bt_stb ? { bt_tag, 2'b00 } :
 	    (state == `S_FILLUP && !cpu_stb) ? { curpc[31:2], 2'b00 } :
 	    cpu_addr;
 	assign CPU_DAT_O = con_bus ? CON_DAT_I : cpu_wdata;
-	assign CPU_WE_O  = con_bus ? CON_WE_I  : cpu_write & ~pf_stb;
+	assign CPU_WE_O  = con_bus ? CON_WE_I  : cpu_write & ~pfb_stb;
 
-	assign CPU_PMEM_O = con_bus ? con_pmem : cpu_pmem & ~pf_stb;
+	assign CPU_PMEM_O = con_bus ? con_pmem : cpu_pmem & ~pfb_stb;
 	assign CPU_WINT_O = con_bus ? CON_WE_I :
-	    (cpu_write | cpu_wint) & ~pf_stb;
-	assign CPU_PROBE_O = con_bus | pf_stb ? 1'b0 : cpu_probe;
+	    (cpu_write | cpu_wint) & ~pfb_stb;
+	assign CPU_PROBE_O = con_bus | pfb_stb ? 1'b0 : cpu_probe;
 	/* a probe carries its access mode in the low bits of the write data */
 	assign CPU_MODE_O = con_bus ? 2'd0 : pf_stb ? pf_mode :
-	    cpu_probe ? cpu_wdata[1:0] : cur_mod;
+	    bt_stb ? bt_mode : cpu_probe ? cpu_wdata[1:0] : cur_mod;
 	assign CPU_CON_O = con_bus;
-	assign CPU_SIZE_O = con_bus | pf_stb ? `O_LONG : cpu_size;
+	assign CPU_SIZE_O = con_bus | pfb_stb ? `O_LONG : cpu_size;
 
 	/*
 	 * IPR regs in LUT RAM.
@@ -701,6 +741,9 @@ initial psl_ipl = 5'h1f;
 			    (cm_step == `CMS_IR || cm_step == `CMS_IDX);
 
 	reg		writeback, writeback2;
+	/* ENDINST starts the next instruction itself (see e_merge) */
+	wire		e_merge;
+	wire [31:0]	e_oldpsl;
 	reg		fpd_active;	/* microcode can save its state if a fault hits */
 	reg [11:0]	fpd_vec;	/* ... with the routine at this address */
 	reg		rafault;	/* ... a reserved addressing mode fault */
@@ -742,12 +785,12 @@ initial afault_code = 4'd0;
 	always @(posedge clk)
 		if ((ipr_write || state == `WRITEIPR) && ipr_regaddr == `IPR_RIFLT)
 			rifault <= 1'b1;
-		else if (state == `XFAULT || state == `S_FETCH)
+		else if (state == `XFAULT || state == `S_FETCH || e_merge)
 			rifault <= 1'b0;
 	always @(posedge clk)
 		if ((ipr_write || state == `WRITEIPR) && ipr_regaddr == `IPR_RAFLT)
 			rafault <= 1'b1;
-		else if (state == `XFAULT || state == `S_FETCH)
+		else if (state == `XFAULT || state == `S_FETCH || e_merge)
 			rafault <= 1'b0;
 	always @(posedge clk)
 		if (rst || state == `XFAULT ||
@@ -767,6 +810,18 @@ initial fpd_active = 1'b0;
 	reg		arg_rd;
 	initial arg_wd = 2'd0;
 	initial arg_rd = 1'b0;
+	/*
+	 * arg_rm: the operand's longword is in rmem_dat, for ARGEND to take
+	 * from there - a read operand of up to a longword, not indexed, not
+	 * the FPU's, whose read ended straight into ARGEND (S_READMEM2) with
+	 * no second ARG_READ to move it into OP.
+	 */
+	reg		arg_rm;
+	initial arg_rm = 1'b0;
+	/* within the clock only (blocking): the state machine uses the bus
+	   in the next clock, so no prefetch starts now (it would be waited
+	   for) */
+	reg		bus_next;
 	reg [31:0]	OA, IA, OP, OPu, OAu, OP2, OP3;
 	reg [31:0]	getbwl_OA, addto_OA, indir_OA;
 	reg		OA_isreg;
@@ -837,6 +892,22 @@ initial fpd_active = 1'b0;
 	wire isvalid, anyfault;
 	assign halted = (state == `S_HALT) || manhalt;
 	assign isvalid = (itag[31:2] == curpc[31:2]) && ivalid;
+	/*
+	 * S_FETCH takes the opcode from a branch's target read while the
+	 * branch ran (bt_word, see bt_tag) when that is where PC is and the
+	 * instruction buffer is not (f_bt): in the same clock, as from the
+	 * instruction buffer, which the target's longword becomes.
+	 */
+	wire		f_bt = !isvalid && bt_valid && bt_tag == curpc[31:2];
+	reg [7:0]	f_btb;
+	always @*
+		case (curpc[1:0])
+		2'b00: f_btb = bt_word[7:0];
+		2'b01: f_btb = bt_word[15:8];
+		2'b10: f_btb = bt_word[23:16];
+		2'b11: f_btb = bt_word[31:24];
+		endcase
+	wire [7:0]	f_byte = f_bt ? f_btb : cur_byte;
 	assign anyfault = resopflt | mcheck;
 
 	/*
@@ -891,7 +962,7 @@ initial fpd_active = 1'b0;
 			mchk_cnt <= 0;	/* a bus cycle done, or a translation fault */
 		else if (CPU_ACK_I == 0)
 			mchk_cnt <= mchk_cnt + 1;
-		if (CPU_STB_O && IO_ERR_I && !mcheck && !pf_stb) begin
+		if (CPU_STB_O && IO_ERR_I && !mcheck && !pfb_stb) begin
 			mcheck <= 1;
 			mc_hang <= 0;
 			mc_we <= cpu_write;
@@ -907,7 +978,7 @@ initial fpd_active = 1'b0;
 			   EHM entered, micro-trap vector 8 */
 			mc_ehmsts <= { ehsr[7], 1'b1, 1'b0, ehsr[4], ehsr[3:0],
 			    ehsr[31:27], ehsr[26], ehsr[25], 1'b0, 8'h08, 8'h00 };
-		end else if (CPU_STB_O && &mchk_cnt && !mcheck && !pf_stb) begin
+		end else if (CPU_STB_O && &mchk_cnt && !mcheck && !pfb_stb) begin
 			mcheck <= 1;
 			mc_hang <= 1;
 		end
@@ -968,11 +1039,7 @@ initial fpd_active = 1'b0;
 	initial xhalt = 1'b0;
 	integer		gi;
 	always @(posedge clk)
-		if (state == `S_FETCH)
-			for (gi = 0; gi < 15; gi = gi + 1)
-				gshadow[gi] <= general_reg[gi];
-	always @(posedge clk)
-		if (state == `S_FETCH)
+		if (state == `S_FETCH || e_merge)
 			ibox_dirty <= 15'd0;
 		else if (state == `S_WREG && greg_wregnum != `REG_PC &&
 		    (wregstate == `WREG_CM ||
@@ -992,6 +1059,17 @@ initial fpd_active = 1'b0;
 	wire		rf_we = state == `S_WREG || ewb_we;
 	wire [3:0]	rf_num = state == `S_WREG ? greg_wregnum : ewb_num;
 	wire [31:0]	rf_val = state == `S_WREG ? greg_wbval : ewb_val;
+	/* the shadow copy as the instruction starts: in S_FETCH, or in the
+	   ENDINST that starts it (e_merge), with what ENDINST writes back
+	   into a register in that clock */
+	always @(posedge clk)
+		if (state == `S_FETCH)
+			for (gi = 0; gi < 15; gi = gi + 1)
+				gshadow[gi] <= general_reg[gi];
+		else if (e_merge)
+			for (gi = 0; gi < 15; gi = gi + 1)
+				gshadow[gi] <= (ewb_we && ewb_num == gi[3:0]) ?
+				    ewb_val : general_reg[gi];
 	always @(posedge clk)
 		if (rf_we)
 			general_reg[rf_num] <= rf_val;
@@ -1041,10 +1119,12 @@ initial fpd_active = 1'b0;
 	wire [3:0]	s_op, s_fop, s_left, s_right;
 	wire		s_eload;
 	wire [15:0]	s_const, s_addr;
+	wire		s_nugoto;
+	wire [11:0]	s_naddr;
 	reg [11:0]	scounter, s_stepoff;
 	reg		s_enable;
 
-	assign i_enable = (state == `S_FETCH) && isvalid;
+	assign i_enable = ((state == `S_FETCH) && (isvalid || f_bt)) || e_merge;
 	assign a_enable = (state == `S_DECODE) || (state == `ARGEND) || a_quick;
 	assign a_argoff = (state == `S_DECODE) ? i_argoff :
 	    a_quick ? acounter + 9'd1 : acounter;
@@ -1058,7 +1138,9 @@ initial fpd_active = 1'b0;
 		.clk(clk),
 
 		.i_enable(i_enable),
-		.i_opcode({ ext_op, cur_byte }),
+		/* (ENDINST starting the next instruction: a one-byte opcode
+		   row, whatever the ending one was) */
+		.i_opcode({ ext_op & (state != `ENDINST), f_byte }),
 
 		.i_argoff(i_argoff),
 		.i_hasargs(i_hasargs),
@@ -1121,6 +1203,8 @@ initial fpd_active = 1'b0;
 
 		.s_const(s_const),
 		.s_addr(s_addr),
+		.s_nugoto(s_nugoto),
+		.s_naddr(s_naddr),
 
 		.a_enable(a_enable),
 		.a_argoff(a_argoff),
@@ -1239,12 +1323,14 @@ initial fpd_active = 1'b0;
 		1'b0: arg_rv = cra;
 		endcase
 
+	/* (the operand read: in OP, or still in rmem_dat, arg_rm) */
+	wire [31:0]	arg_op = arg_rm ? rmem_dat : OP;
 	always @*
 		case (a_argsz)
-		`O_BYTE: cra = { {24{OP[7]}}, OP[7:0] };
-		`O_WORD: cra = { {16{OP[15]}}, OP[15:0] };
-		`O_LONG: cra = OP;
-		`O_QUAD: cra = OP;
+		`O_BYTE: cra = { {24{arg_op[7]}}, arg_op[7:0] };
+		`O_WORD: cra = { {16{arg_op[15]}}, arg_op[15:0] };
+		`O_LONG: cra = arg_op;
+		`O_QUAD: cra = arg_op;
 		endcase
 
 	/*
@@ -1316,6 +1402,35 @@ initial fpd_active = 1'b0;
 	wire [31:0]	g_addr = g_abs ? disp_win[31:0] :
 			    g_rdef ? cur_reg_val : disp_val + g_base;
 	wire		g_done = !spec_idx && arg_last_wd == 2'd0 && !arg_aR;
+	/* a read or modify operand of up to a longword, not indexed: its
+	   read starts at once, what ARG_READ would do first (q_rd) */
+	wire		q_rd = !spec_idx && arg_last_wd == 2'd0 && arg_aR;
+	/* ... and an address or write operand, done when its address is */
+	wire		q_ad = !spec_idx && arg_last_wd == 2'd0 && !arg_aR;
+	/*
+	 * A displacement, an immediate or an absolute address that runs into
+	 * the longword the prefetch is reading waits for it (d_wait): a clock
+	 * or two, rather than a byte a clock from the instruction buffer and
+	 * an S_FILLUP for the rest.
+	 */
+	wire		d_wait = isvalid && pf_stb && pf_tag == itag + 30'd1 &&
+			    ((bcnt == 4'd1 && arg_sh[0] && disp_next) ||
+			     (curarg == 8'h9f && !a_emul && g_next) ||
+			     (curarg == 8'h8f && !a_emul && g_next && arg_aR &&
+			      !arg_aW && !arg_aA && arg_last_wd == 2'd0 &&
+			      !spec_idx));
+	/* -(Rn), (Rn)+, @(Rn)+: what the register changes by (arg_radd) */
+	wire [5:0]	q_radd = arg_adec ? { 1'b1, neg_arg_size } :
+			    arg_ainc ? { 1'b0, pos_arg_size } : 6'd4;
+	/*
+	 * A branch's or a jump's target known here (see bt_tag): the
+	 * displacement of a branch, an emulated PC-relative address operand,
+	 * or the address of a JMP or a JSB worked out at once.
+	 */
+	wire		g_bt = g_ea && g_done && arg_aA &&
+			    ((a_emul && g_pc && g_disp) ||
+			     (!a_emul && !ext_op &&
+			      (cur_inst == 8'h16 || cur_inst == 8'h17)));
 
 `ifdef DBGCNT
 `ifdef notdef
@@ -1395,6 +1510,14 @@ initial debug = 0;
 	 * All of this comes from registers, not from the ALU's result - but
 	 * for whether a conditional goto is taken, which only decides between
 	 * EXEC and PREEXEC for the next clock (u_skip, below).
+	 *
+	 * A next step that reads the argument slot this one writes (arg[],
+	 * argd[]) goes on back to back as well: it takes the ALU's result
+	 * itself (u_fwdl, u_fwdr), as the slot will hold it. What the slot
+	 * does not simply take stays out (opnd_dep): argd[1] when every EXEC
+	 * copies arg[2] into it (move2), the argument pointers (argp[] reads
+	 * as a register number when the result is one), the flags word, PSL,
+	 * an IPR, the register cur_reg_num_save selects.
 	 */
 	function opnd_dep;
 		input [3:0]	src;
@@ -1404,9 +1527,10 @@ initial debug = 0;
 		input		move2;	/* argd[1] <= arg[2] in every EXEC */
 		begin
 			casez (src)
-			4'b00??: opnd_dep = dest == { 2'b01, src[1:0] };
-			4'b010?: opnd_dep = dest == { 3'b001, src[0] } ||
-			    (src[0] && move2);
+			/* the argument slots: forwarded (opnd_fwd), but
+			   argd[1] under move2; the pointers wait */
+			4'b00??: opnd_dep = 1'b0;
+			4'b010?: opnd_dep = src[0] && move2;
 			4'b011?: opnd_dep = dest == { 3'b100, src[0] };
 			4'b1000: opnd_dep = dest == 4'd1 || dest == 4'd13;
 			/* left only (the right's 1010-1101 are fixed values):
@@ -1421,10 +1545,26 @@ initial debug = 0;
 			endcase
 		end
 	endfunction
+	/* the next step's operand is the slot this step writes (EXEC) */
+	function opnd_fwd;
+		input [3:0]	src;
+		input [3:0]	dest;
+		input		move2;
+		begin
+			casez (src)
+			4'b00??: opnd_fwd = dest == { 2'b01, src[1:0] };
+			4'b010?: opnd_fwd = dest == { 3'b001, src[0] } &&
+			    !(src[0] && move2);
+			default: opnd_fwd = 1'b0;
+			endcase
+		end
+	endfunction
 	wire		u_move2 = i_move2 && !doing_intr && !cm_inst;
 	wire		u_sav = s_savv | s_savc | s_savnz;
 	wire		u_dep = opnd_dep(s_left, 1'b1, s_dest, u_sav, u_move2) |
 			    opnd_dep(s_right, 1'b0, s_dest, u_sav, u_move2);
+	wire		u_fwdl = opnd_fwd(s_left, s_dest, u_move2);
+	wire		u_fwdr = opnd_fwd(s_right, s_dest, u_move2);
 	wire		u_multi = s_op == `ALU_MUL || s_op == `ALU_DIV ||
 			    s_fop == `ALU_MUL || s_fop == `ALU_DIV;
 	/*
@@ -1433,13 +1573,19 @@ initial debug = 0;
 	 * which does not wait for the ALU's result), and only going on in
 	 * EXEC (u_skip) waits for the condition; if the goto is taken, PREEXEC
 	 * selects the operands of the step it goes to, as before.
+	 *
+	 * An unconditional goto's target is read instead of the step after it
+	 * when the goto's own operands are selected (u_next: PREEXEC, u_spec,
+	 * u_first): its word is out of the RAM when the goto executes, and it
+	 * goes on back to back from the goto like any next step. scounter is
+	 * then the address of the word read, the target or the step after.
 	 */
 	wire		u_cond = s_zcond | s_nzcond | s_ncond | s_nncond;
+	wire [11:0]	u_next = s_nugoto ? s_naddr : scounter + 12'd1;
 	wire		u_seqok = !s_wreg && !s_wmem && !s_wipr && !s_rmem &&
-			    !s_eoi && !(s_goto && !u_cond) && s_dest != 4'd14 &&
-			    !u_multi && !u_dep;
+			    !s_eoi && s_dest != 4'd14 && !u_multi && !u_dep;
 	wire		u_spec = state == `EXEC && alu_ack && u_seqok;
-	wire		u_skip = u_spec && !(s_goto && wr_cond_ok);
+	wire		u_skip = u_spec && !(s_goto && u_cond && wr_cond_ok);
 	/*
 	 * An instruction's first step without its PREEXEC either. When the
 	 * last operand is done (ARGEND, or ASETUP doing a literal or register
@@ -1490,13 +1636,48 @@ initial debug = 0;
 			endcase
 		end
 	endfunction
+	/*
+	 * A first step that reads the slot the operand's value goes into
+	 * (arg[] or argd[], a_rargno) takes the value itself (o_fl, o_fr):
+	 * q_val in ASETUP, arg_rv in ARGEND. (Not the further slots of a
+	 * quadword or an octaword, nor the pointers: those still wait.)
+	 */
+	wire [3:0]	o_vsrc = a_rargno[2] ? { 3'b010, a_rargno[0] } :
+			    { 2'b00, a_rargno[1:0] };
+	wire		o_vok = state == `ASETUP ? arg_aR :
+			    (arg_aR | arg_aA) && !(a_fpu && arg_aR);
+	wire		o_fl = o_vok && s_left == o_vsrc;
+	wire		o_fr = o_vok && s_right == o_vsrc;
+	wire [31:0]	o_val = state == `ASETUP ? q_val : arg_rv;
 	wire		u_first = !i_emul && a_last &&
 			    (state == `ARGEND || a_quick) &&
-			    !first_dep(s_left, 1'b1, state == `ASETUP, o_argm,
-				o_argdm, o_argpm) &&
-			    !first_dep(s_right, 1'b0, state == `ASETUP, o_argm,
-				o_argdm, o_argpm);
-	assign s_eload = state == `PREEXEC || u_spec || u_first;
+			    !(first_dep(s_left, 1'b1, state == `ASETUP, o_argm,
+				o_argdm, o_argpm) && !o_fl) &&
+			    !(first_dep(s_right, 1'b0, state == `ASETUP, o_argm,
+				o_argdm, o_argpm) && !o_fr);
+	/*
+	 * And the step after a microcode register write (S_WREG): its
+	 * operands are selected in the clock the register is written, with
+	 * no PREEXEC - unless it reads a register (cur_reg_num_save may name
+	 * the one being written) or an IPR (RXDB is read once, in PREEXEC).
+	 */
+	wire		u_wreg = state == `S_WREG && wregstate == `WREG_PREEXEC &&
+			    s_left != 4'b1010 && s_left != 4'b1011;
+	/*
+	 * And the step after a microcode memory reference (S_WRITEMEM2,
+	 * S_READMEM2): its operands are selected in every clock the
+	 * reference waits - nothing changes them meanwhile (u_pwait) - and it
+	 * executes in the clock after the reference ends (u_post), with no
+	 * PREEXEC; unless it reads an IPR (RXDB is read once, in PREEXEC) or,
+	 * after a read, the longword read (rmem_dat takes it as it ends).
+	 */
+	wire		u_pwait = ((state == `S_WRITEMEM2 &&
+			    wmemstate == `WMEM_PREEXEC) ||
+			    (state == `S_READMEM2 && rmemstate == `RMEM_PREEXEC &&
+			    s_left != 4'b1100)) && s_left != 4'b1010;
+	wire		u_post = u_pwait && cpu_acki;
+	assign s_eload = state == `PREEXEC || u_spec || u_first || u_wreg ||
+			    u_pwait;
 
 	wire [3:0]	vecoff;
 	wire		intrq;
@@ -1544,22 +1725,35 @@ initial debug = 0;
 			s_enable = 1;
 		end
 		`PREEXEC: begin
-			/* the step after this one (see u_skip) */
-			s_stepoff = scounter + 12'd1;
+			/* the step after this one, or its target if it is an
+			   unconditional goto (u_next; see u_skip) */
+			s_stepoff = u_next;
 			s_enable = 1;
 		end
 		`ASETUP, `ARGEND: begin
 			/* the first step's operands now (u_first): the step
-			   after it */
-			s_stepoff = scounter + 12'd1;
+			   after it, or its target */
+			s_stepoff = u_next;
 			s_enable = u_first;
 		end
+		`S_WREG: begin
+			/* the next step's operands now (u_wreg) */
+			s_stepoff = u_next;
+			s_enable = u_wreg;
+		end
+		`S_WRITEMEM2, `S_READMEM2: begin
+			/* the reference ends, the next step executes (u_post) */
+			s_stepoff = u_next;
+			s_enable = u_post;
+		end
 		`EXEC: begin
-			/* goto, computed goto (destination jmp), or the next step;
-			   back to back (u_skip), the one after it */
+			/* a conditional goto taken, a computed goto (destination
+			   jmp), the word that is there again (an unconditional
+			   goto's target was read already), or, back to back
+			   (u_skip), the one after the next */
 			s_stepoff = s_dest == 4'd14 ? alu_res[11:0] :
-			    (wr_cond_ok && s_goto) ? s_addr[11:0] :
-			    scounter + { 11'd0, u_seqok };
+			    (wr_cond_ok && s_goto && u_cond) ? s_addr[11:0] :
+			    u_seqok ? u_next : scounter;
 			s_enable = alu_ack;
 		end
 		default: begin
@@ -1910,6 +2104,36 @@ initial debug = 0;
 	wire		ewb_more0 = writeback2 || argp_size[0] == `O_QUAD ||
 			    trapreq || intrq;
 	wire		ewb_more1 = trapreq || intrq;
+	/*
+	 * ENDINST starts the next instruction itself (e_merge), doing what
+	 * S_FETCH would in the next clock, when this one ends in this clock -
+	 * no write back left but a register's, which is written now, no
+	 * fault, trap or interrupt to take - without writing the PC (the
+	 * next opcode is then in the instruction buffer if isvalid), and
+	 * nothing S_FETCH must look at first: a console halt, single step,
+	 * a trace fault (PSL<TP>), compatibility mode. oldpsl takes the PSL
+	 * as ENDINST leaves it (e_oldpsl: the condition codes it sets now,
+	 * PSL<FPD> cleared), and the shadow copy of the registers the
+	 * register write back (gshadow).
+	 */
+	wire		e_pcw = (writeback && argp_isreg[0] &&
+			    argp_regnum[0] == `REG_PC) ||
+			    (!writeback && writeback2 && argp_isreg[1] &&
+			    argp_regnum[1] == `REG_PC);
+	wire		e_end = writeback ? (argp_isreg[0] && !ewb_more0) :
+			    writeback2 ? (argp_isreg[1] && !ewb_more1) :
+			    (!trapreq && !intrq);
+	assign		e_merge = state == `ENDINST && !resopflt && !mcheck &&
+			    e_end && !e_pcw && isvalid && !halt_pend && !step &&
+			    !psl_tp && !psl_cm && !cm_inst && !doing_intr;
+	wire		e_n = i_setnz ? Ntmp :
+			    i_setcmpnz ? argd[0][31] ^ Vtmp : psw[`PSL_N];
+	wire		e_z = (i_setnz | i_setcmpnz) ? Ztmp : psw[`PSL_Z];
+	wire		e_v = i_setv ? Vtmp : i_clv ? 1'b0 : psw[`PSL_V];
+	wire		e_c = i_setc ? Ctmp : i_clc ? 1'b0 : psw[`PSL_C];
+	assign		e_oldpsl = { psl_cm, psl_tp, 2'd0, i_fpdok ? 1'b0 : psl_fpd,
+			    psl_is, cur_mod, prv_mod, 1'b0, psl_ipl, 8'b0,
+			    psw[7:4], e_n, e_z, e_v, e_c };
 
 	/* the operands of the step in ucstep_data (PREEXEC, or EXEC back to
 	   back) */
@@ -1968,6 +2192,11 @@ initial debug = 0;
 		pf_take = 1'b0;
 		pf_newtag = 1'b0;
 		pf_ipr = 1'b0;
+		bt_set = 1'b0;
+		bt_newtag = bt_tag;
+		bt_take = 1'b0;
+		bt_wflush = 1'b0;
+		bus_next = 1'b0;
 		if (rst) begin
 			/*
 			 * Processor initialization, as the SRM defines it: PSL
@@ -1995,6 +2224,7 @@ initial debug = 0;
 			ext_op <= 0;
 			arg_wd <= 2'd0;
 			arg_rd <= 0;
+			arg_rm <= 0;
 			OA_isreg <= 0;
 			IA <= 0;
 			spec_idx <= 0;
@@ -2117,15 +2347,29 @@ initial debug = 0;
 				cm_step <= `CMS_IR;
 				rmemstate <= `RMEM_CM;
 				state <= `S_READMEM;
-			end else if (isvalid) begin
+			end else if (isvalid || f_bt) begin
 if (debug) $fdisplay(32'h80000002, "FETCH: pc %x curbyte %x inslword %x pc+1 %x\r", curpc, cur_byte, inslword, pc_plus_1);
 				/* put insbyte in decode reg */
-				cur_inst <= cur_byte;
+				cur_inst <= f_byte;
 				oldpc <= curpc;
 				oldpsl <= psl;
-				ibstep;
+				if (isvalid)
+					ibstep;
+				else begin
+					/* a branch's target (f_bt): the instruction
+					   buffer now */
+					curpc <= pc_plus_1;
+					inslword <= bt_word;
+					itag <= bt_tag;
+					ivalid <= 1;
+					bt_take = 1'b1;
+					pf_newtag = 1'b1;
+					/* the stream left the prefetched longword;
+					   the one after the target's next (pf_bt) */
+					pf_flush = 1'b1;
+				end
 				/* FD: a two-byte opcode, its second byte next */
-				if (cur_byte == 8'hFD)
+				if (f_byte == 8'hFD)
 					ext_op <= 1;
 				else
 					state <= `S_DECODE;
@@ -2134,6 +2378,7 @@ if (debug) $fdisplay(32'h80000002, "FETCH: pc %x curbyte %x inslword %x pc+1 %x\
 			end else begin
 				oldpc <= curpc;	/* for a fault on the opcode fetch */
 				oldpsl <= psl;
+				bus_next = 1'b1;
 				state <= `S_FILLUP;
 				fupstate <= `FUP_FETCH;
 			end
@@ -2250,10 +2495,11 @@ if (debug) $fdisplay(32'h80000002, "ASETUPx: isvalid %x curpc %x inslword %x\r",
 						mcodectr <= 13;
 						cur_reg_num_save <= `REG_SP;
 					end else if (u_first) begin
-						/* the first step's operands */
-						alu_left <= op_left;
-						alu_right <= op_right;
-						scounter <= scounter + 1;
+						/* the first step's operands (this
+						   operand's value: o_fl, o_fr) */
+						alu_left <= o_fl ? o_val : op_left;
+						alu_right <= o_fr ? o_val : op_right;
+						scounter <= u_next;
 						state <= `EXEC;
 					end else
 						state <= `PREEXEC;
@@ -2289,7 +2535,9 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				arg_radd <= { 1'b0, pos_arg_size };
 			if (arg_aincd)
 				arg_radd <= 6'd4;
-			if (g_imm) begin
+			if (d_wait) begin
+				/* (the prefetch is nearly there: d_wait) */
+			end else if (g_imm) begin
 				/* an immediate operand: the bytes at PC */
 				OP <= disp_win[31:0];
 				curpc <= curpc + { 29'd0, g_n };
@@ -2300,11 +2548,28 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL: pc %x arg_rdbmsk %x bcnt %x argsh
 				end
 				state <= `ARGEND;
 			end else if (g_ea) begin
-				/* the address at once (see g_ea) */
+				/* the address at once (see g_ea); a branch's
+				   target to be fetched (bt_tag) */
+				if (g_bt && !bt_stb) begin
+					bt_set = 1'b1;
+					bt_newtag = g_addr[31:2];
+				end
 				if (g_done) begin
 					OP <= g_addr;
 					OA <= g_addr;
 					state <= `ARGEND;
+				end else if (q_rd) begin
+					/* its read at once (see q_rd) */
+					indir_OA <= g_addr;
+					OA <= g_addr;
+					cpu_addr <= g_addr;
+					cpu_size <= a_argsz;
+					cpu_wint <= arg_aW;
+					rmemstate <= `RMEM_ARG_READ;
+					rd_ebox <= a_emul;
+					arg_rd <= 1;
+					bus_next = 1'b1;
+					state <= `S_READMEM;
 				end else begin
 					indir_OA <= g_addr;
 					state <= `ARG_READ;
@@ -2359,6 +2624,22 @@ if (debug)$fdisplay(32'h80000002, "ARG_GETBWL2: isvalid %x getbwl_OA %x cur_byte
 					if (bcnt[3])
 						state <= `ARG_ADDTO;
 				end
+			end else if (arg_adec | arg_ainc | arg_aincd) begin
+				/*
+				 * -(Rn), (Rn)+, @(Rn)+: the register's update
+				 * now, what ARG_ADDTO would do (the address is
+				 * Rn, or Rn minus the size), and S_WREG ends the
+				 * operand when it is not deferred.
+				 */
+				arg_indir_loop <= 0;
+				addto_OA <= cur_reg_val +
+				    (arg_adec ? { 27'h7ffffff, neg_arg_size } : 32'd0);
+				greg_wbdata <= cur_reg_val +
+				    { {26{q_radd[5]}}, q_radd };
+				greg_wregnum <= cur_reg_num_save;
+				wreg_emul <= a_emul;
+				wregstate <= `WREG_ARG_INDIR;
+				state <= `S_WREG;
 			end else
 				state <= `ARG_ADDTO;
 		end
@@ -2386,10 +2667,33 @@ if (debug)$fdisplay(32'h80000002, "ARG_INDIR: addto_OA %x indir %d", addto_OA, a
 			cpu_addr <= addto_OA;
 			cpu_size <= `O_LONG;
 			state <= `ARG_READ;
-			if (arg_indir && arg_indir_loop == 0)
+			if (arg_indir && arg_indir_loop == 0) begin
+				bus_next = 1'b1;
 				state <= `S_READMEM;
-			else if (arg_indir)
-				indir_OA <= rmem_dat;
+			end else begin
+				if (arg_indir)
+					indir_OA <= rmem_dat;
+				if (q_ad) begin
+					/* an address or write operand: done */
+					OP <= arg_indir ? rmem_dat : addto_OA;
+					OA <= arg_indir ? rmem_dat : addto_OA;
+					state <= `ARGEND;
+				end
+				if (q_rd) begin
+					/* the operand's read at once (see q_rd),
+					   at the pointer just read or the
+					   address worked out */
+					OA <= arg_indir ? rmem_dat : addto_OA;
+					cpu_addr <= arg_indir ? rmem_dat : addto_OA;
+					cpu_size <= a_argsz;
+					cpu_wint <= arg_aW;
+					rmemstate <= `RMEM_ARG_READ;
+					rd_ebox <= a_emul;
+					arg_rd <= 1;
+					bus_next = 1'b1;
+					state <= `S_READMEM;
+				end
+			end
 		end
 
 		`ARG_READ: begin
@@ -2435,6 +2739,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_READ2: arg_read_add %x indir_OA %x lit %d
 					cpu_addr <= arg_read_add;
 					cpu_wint <= arg_aW;
 					arg_rd <= 1;
+					bus_next = 1'b1;
 					state <= `S_READMEM;
 				end else begin
 					case (arg_wd)
@@ -2449,6 +2754,7 @@ if (debug)$fdisplay(32'h80000002, "ARG_READ2: arg_read_add %x indir_OA %x lit %d
 						cpu_wint <= arg_aW;
 						if (arg_wd == 2'd0)
 							OAu <= arg_read_add + 32'd4;
+						bus_next = 1'b1;
 						state <= `S_READMEM;
 					end
 				end
@@ -2518,9 +2824,9 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 				cur_reg_num_save <= `REG_SP;
 			end else if (u_first) begin
 				/* the first step's operands (see u_first) */
-				alu_left <= op_left;
-				alu_right <= op_right;
-				scounter <= scounter + 1;
+				alu_left <= o_fl ? o_val : op_left;
+				alu_right <= o_fr ? o_val : op_right;
+				scounter <= u_next;
 				state <= `EXEC;
 			end else /* if (|scounter) */ begin
 				state <= `PREEXEC;
@@ -2538,6 +2844,7 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 			end
 			arg_wd <= 2'd0;
 			arg_rd <= 0;
+			arg_rm <= 0;
 			OA_isreg <= 0;
 			IA <= 0;
 			spec_idx <= 0;
@@ -2547,7 +2854,7 @@ if (debug) $fdisplay(32'h80000002, "ARGEND: a_rargno %d a_wargno %d arg_aR %d ar
 if (debug) $fdisplay(32'h80000002, "PREEXEC: op %d sleft %d sright %d scounter %d\r", s_op, s_left, s_right, scounter);
 			alu_left <= op_left;
 			alu_right <= op_right;
-			scounter <= scounter + 1;
+			scounter <= u_next;
 			state <= `EXEC;
 		end
 
@@ -2648,6 +2955,7 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 					state <= `S_WREG;
 					wregstate <= `WREG_PREEXEC;
 				end else if (s_wmem) begin
+					bus_next = 1'b1;
 					state <= `S_WRITEMEM;
 					wmemstate <= `WMEM_PREEXEC;
 					cpu_pmem <= s_phys;
@@ -2655,6 +2963,7 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 				end else if (s_wipr) begin
 					state <= `IPRWAIT;
 				end else if (s_rmem) begin
+					bus_next = 1'b1;
 					state <= `S_READMEM;
 					cpu_pmem <= s_phys;
 					cpu_wint <= s_wint;
@@ -2668,20 +2977,23 @@ if (debug & alu_ack) $fdisplay(32'h80000002, "EXEC2: stb %d ack %d enable %d ste
 					state <= `PREEXEC;
 			end
 
-			if (wr_cond_ok && s_goto)
+			/* a conditional goto taken (an unconditional one's
+			   target is in scounter already) */
+			if (wr_cond_ok && s_goto && u_cond)
 				scounter <= s_addr[11:0];
 			/* computed goto: a microcode subroutine returns */
 			if (s_dest == 4'd14)
 				scounter <= alu_res[11:0];
 			/* back to back: the next step's operands (u_spec),
-			   and unless a conditional goto is taken it executes
-			   in the next clock (u_skip) */
+			   this step's result for the slot it writes (u_fwdl,
+			   u_fwdr), and unless a conditional goto is taken it
+			   executes in the next clock (u_skip) */
 			if (u_spec) begin
-				alu_left <= op_left;
-				alu_right <= op_right;
+				alu_left <= u_fwdl ? alu_res : op_left;
+				alu_right <= u_fwdr ? alu_res : op_right;
 			end
 			if (u_skip) begin
-				scounter <= scounter + 1;
+				scounter <= u_next;
 				state <= `EXEC;
 			end
 			if (wr_cond_ok && s_resopflt)
@@ -2761,6 +3073,7 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 					cpu_wdata <= argd[0];
 					cpu_size <= argp_size[0];
 					wb_ebox <= argp_ebox[0];
+					bus_next = 1'b1;
 					state <= `S_WRITEMEM;
 					wmemstate <= `WMEM_xENDINST;
 				end
@@ -2788,6 +3101,7 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 					cpu_wdata <= argd[1];
 					cpu_size <= argp_size[1];
 					wb_ebox <= argp_ebox[1];
+					bus_next = 1'b1;
 					state <= `S_WRITEMEM;
 					wmemstate <= `WMEM_xENDINST;
 				end
@@ -2856,8 +3170,23 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 				delay_halt <= 1;
 			arg_wd <= 2'd0;
 			arg_rd <= 0;
+			arg_rm <= 0;
 			OA_isreg <= 0;
 			IA <= 0;
+			if (e_merge) begin
+				/* the next instruction starts now (see e_merge):
+				   its opcode, as S_FETCH takes it */
+				cur_inst <= cur_byte;
+				oldpc <= curpc;
+				oldpsl <= e_oldpsl;
+				ibstep;
+				if (cur_byte == 8'hFD) begin
+					ext_op <= 1;
+					state <= `S_FETCH;
+				end else
+					state <= `S_DECODE;
+				psl_tp <= psw[`PSL_T];
+			end
 		end
 
 		/*
@@ -2899,9 +3228,23 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 				`FUP_ARG_GETBWL: state <= `ARG_GETBWL;
 				default: state <= `S_HALT;
 				endcase
-			end else if (!pf_stb) begin
+			end else if (bt_valid && bt_tag == curpc[31:2]) begin
+				/* a branch's target, read while it ran */
+				inslword <= bt_word;
+				itag <= bt_tag;
+				ivalid <= 1;
+				bt_take = 1'b1;
+				pf_newtag = 1'b1;
+				pf_flush = 1'b1;
+				case (fupstate)
+				`FUP_FETCH: state <= `S_FETCH;
+				`FUP_ASETUP: state <= `ASETUP;
+				`FUP_ARG_GETBWL: state <= `ARG_GETBWL;
+				default: state <= `S_HALT;
+				endcase
+			end else if (!pfb_stb) begin
 				/* (a prefetch on the bus ends first: it may be
-				   this longword) */
+				   this longword, or the branch target's) */
 				if (pf_valid)
 					pf_flush = 1'b1;	/* the stream left it */
 				/* Fetch new longword: a read, never with write intent */
@@ -2949,9 +3292,36 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 			end
 			case (wregstate)
 			`WREG_WRITEMEM: state <= `S_WRITEMEM;
-			`WREG_PREEXEC: state <= `PREEXEC;
+			`WREG_PREEXEC: if (u_wreg) begin
+				/* the next step's operands (see u_wreg) */
+				alu_left <= op_left;
+				alu_right <= op_right;
+				scounter <= u_next;
+				state <= `EXEC;
+			end else
+				state <= `PREEXEC;
 			`WREG_FETCH: state <= `S_FETCH;
-			`WREG_ARG_INDIR: state <= `ARG_INDIR;
+			`WREG_ARG_INDIR:
+				/* -(Rn), (Rn)+ (not deferred): the operand's
+				   read at once, or an address or write operand
+				   done (q_rd, q_ad); else ARG_INDIR */
+				if (!arg_indir && q_rd) begin
+					indir_OA <= addto_OA;
+					OA <= addto_OA;
+					cpu_addr <= addto_OA;
+					cpu_size <= a_argsz;
+					cpu_wint <= arg_aW;
+					rmemstate <= `RMEM_ARG_READ;
+					rd_ebox <= a_emul;
+					arg_rd <= 1;
+					bus_next = 1'b1;
+					state <= `S_READMEM;
+				end else if (!arg_indir && q_ad) begin
+					OP <= addto_OA;
+					OA <= addto_OA;
+					state <= `ARGEND;
+				end else
+					state <= `ARG_INDIR;
 			`WREG_xENDINST: state <= `ENDINST;
 			`WREG_CM: state <= `CM_MEM;
 			default: state <= `S_HALT;
@@ -2960,7 +3330,7 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 
 		/* an MTPR: no prefetch may be on the bus while the MMU's
 		   registers or translation buffer change (IPR_WE_O) */
-		`IPRWAIT: if (!pf_stb) state <= `WRITEIPR;
+		`IPRWAIT: if (!pfb_stb) state <= `WRITEIPR;
 
 		`WRITEIPR: begin
 			pf_flush = 1'b1;
@@ -2990,11 +3360,15 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 		`DUWAIT: if (!du_busy && !fpu_busy) state <= `PREEXEC;
 
 		/* (S_WRITEMEM and S_READMEM wait for a prefetch on the bus) */
-		`S_WRITEMEM: if (!pf_stb) begin
-			/* a write into the prefetched longword drops it */
+		`S_WRITEMEM: if (!pfb_stb) begin
+			/* a write into the prefetched longword drops it, and
+			   one into a branch's target the target */
 			if (pf_valid && (cpu_addr[31:2] == pf_tag ||
 			    cpu_addr[31:2] + 30'd1 == pf_tag))
 				pf_flush = 1'b1;
+			if (bt_valid && (cpu_addr[31:2] == bt_tag ||
+			    cpu_addr[31:2] + 30'd1 == bt_tag))
+				bt_wflush = 1'b1;
 			cpu_write <= 1;
 			cpu_stb <= 1;
 			state <= `S_WRITEMEM2;
@@ -3004,7 +3378,13 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 
 		`S_WRITEMEM2: if (CPU_MMF_I && !cpu_acki) begin
 			mmfault;
-		end else if (cpu_acki) begin
+		end else begin
+			/* the next step's operands, while it waits (u_pwait) */
+			if (u_pwait) begin
+				alu_left <= op_left;
+				alu_right <= op_right;
+			end
+			if (cpu_acki) begin
 			cpu_write <= 0;
 			cpu_stb <= 0;
 			cpu_pmem <= 0;
@@ -3012,15 +3392,20 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 //if (debug || cur_inst == 8'hed || cpu_addr == 32'h00000238 || cpu_addr == 32'h0000023c) $fdisplay(32'h80000002, "S_WRITEMEM2: addr %x dat %x pc %x size %d\r", cpu_addr, CPU_DAT_O, oldpc, cpu_size);
 			case (wmemstate)
 			`WMEM_MCODE: state <= `MCODE;
-			`WMEM_PREEXEC: state <= `PREEXEC;
+			`WMEM_PREEXEC: if (u_post) begin
+				scounter <= u_next;
+				state <= `EXEC;
+			end else
+				state <= `PREEXEC;
 			`WMEM_xENDINST: state <= `ENDINST;
 			default: state <= `S_HALT;
 			endcase
 			if (mcheck)
 				mchkfault;
+			end
 		end
 
-		`S_READMEM: if (!pf_stb) begin
+		`S_READMEM: if (!pfb_stb) begin
 			cpu_write <= 0;
 			cpu_stb <= 1;
 			state <= `S_READMEM2;
@@ -3030,7 +3415,13 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 
 		`S_READMEM2: if (CPU_MMF_I && !cpu_acki) begin
 			mmfault;
-		end else if (cpu_acki) begin
+		end else begin
+			/* the next step's operands, while it waits (u_pwait) */
+			if (u_pwait) begin
+				alu_left <= op_left;
+				alu_right <= op_right;
+			end
+			if (cpu_acki) begin
 if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", cpu_addr, CPU_DAT_I, oldpc, cpu_size);
 //if (cpu_addr > 32'h00ffffff && cpu_addr[31:4] != 28'h20001f7) $display("S_READMEM2: addr %x pc %x", cpu_addr, curpc);
 			rmem_dat <= CPU_DAT_I;
@@ -3040,8 +3431,21 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 			cpu_probe <= 0;
 			case (rmemstate)
 			`RMEM_ARG_INDIR: state <= `ARG_INDIR;
-			`RMEM_PREEXEC: state <= `PREEXEC;
-			`RMEM_ARG_READ: state <= `ARG_READ;
+			`RMEM_PREEXEC: if (u_post) begin
+				scounter <= u_next;
+				state <= `EXEC;
+			end else
+				state <= `PREEXEC;
+			`RMEM_ARG_READ:
+				/* a read operand of up to a longword, not
+				   indexed, not the FPU's: ARGEND takes it from
+				   rmem_dat (arg_rm), no second ARG_READ */
+				if (arg_wd == 2'd0 && arg_last_wd == 2'd0 &&
+				    !spec_idx && !a_fpu) begin
+					arg_rm <= 1;
+					state <= `ARGEND;
+				end else
+					state <= `ARG_READ;
 			`RMEM_xARGEND: state <= `ARGEND;
 			`RMEM_xENDINST: state <= `ENDINST;
 			`RMEM_CM: state <= `CM_MEM;
@@ -3049,6 +3453,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 			endcase
 			if (mcheck)
 				mchkfault;
+			end
 		end
 
 		/*
@@ -3070,6 +3475,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 			fpd_active <= 0;
 			arg_wd <= 2'd0;
 			arg_rd <= 0;
+			arg_rm <= 0;
 			OA_isreg <= 0;
 			IA <= 0;
 			spec_idx <= 0;
@@ -3290,11 +3696,79 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 		endcase
 
 		/* ---------------------------------------- instruction prefetch */
-		pf_start = !rst && !pf_stb && !pf_valid && !pf_fail && !pf_flush &&
-		    pf_hold == 2'd0 && ivalid && !halted && !psl_cm && !cm_inst &&
+		/* a branch's target: dropped with the prefetch, when the CPU
+		   writes into it, and when the next instruction starts */
+		bt_flush = pf_flush || bt_wflush || state == `S_DECODE;
+		/* the bus is free for a prefetch of either kind; the branch
+		   target's goes first */
+		bt_start = !rst && bt_want && !pfb_stb && !bt_flush &&
+		    !bus_next &&
+		    pf_hold == 2'd0 && !halted && !psl_cm && !cm_inst &&
 		    !cpu_stb && state != `S_FILLUP && state != `S_READMEM &&
 		    state != `S_WRITEMEM && state != `S_HALT &&
 		    state != `IPRWAIT && state != `WRITEIPR && state != `XFAULT;
+		/* (as the prefetched longword is taken, the next one starts:
+		   pf_take) */
+		pf_start = !rst && !pfb_stb && (!pf_valid || pf_take) &&
+		    !pf_fail && !pf_flush && !bus_next &&
+		    pf_hold == 2'd0 && ivalid && !halted && !psl_cm && !cm_inst &&
+		    !cpu_stb && (state != `S_FILLUP || pf_take) &&
+		    state != `S_READMEM &&
+		    state != `S_WRITEMEM && state != `S_HALT &&
+		    state != `IPRWAIT && state != `WRITEIPR && state != `XFAULT &&
+		    !bt_start;
+		/* a branch's target taken as the instruction buffer (bt_take):
+		   the prefetch of the old stream goes, and the longword after
+		   the target's is read at once */
+		pf_bt = !rst && bt_take && !pfb_stb && !bus_next &&
+		    pf_hold == 2'd0 && !halted && !psl_cm && !cm_inst &&
+		    !cpu_stb && state != `S_READMEM && state != `S_WRITEMEM &&
+		    state != `S_HALT && state != `IPRWAIT && state != `WRITEIPR &&
+		    state != `XFAULT;
+		if (rst) begin
+			bt_want <= 1'b0;
+			bt_stb <= 1'b0;
+			bt_valid <= 1'b0;
+			bt_err <= 1'b0;
+			bt_drop <= 1'b0;
+		end else begin
+			if (bt_stb) begin
+				/* as the prefetch: an error or a fault drops it */
+				if (IO_ERR_I)
+					bt_err <= 1'b1;
+				if (CPU_ACK_I || CPU_MMF_I) begin
+					bt_stb <= 1'b0;
+					bt_err <= 1'b0;
+					bt_drop <= 1'b0;
+					if (!bt_drop && !bt_flush && CPU_ACK_I &&
+					    !CPU_MMF_I && !bt_err && !IO_ERR_I) begin
+						bt_word <= CPU_DAT_I;
+						bt_valid <= 1'b1;
+					end
+				end else if (bt_flush)
+					bt_drop <= 1'b1;
+			end else if (bt_flush) begin
+				bt_valid <= 1'b0;
+				bt_want <= 1'b0;
+			end else begin
+				if (bt_take)
+					bt_valid <= 1'b0;
+				if (bt_start) begin
+					bt_stb <= 1'b1;
+					bt_want <= 1'b0;
+				end
+			end
+			/* a new target (never while a read is on the bus: its
+			   address is bt_tag) */
+			if (bt_set) begin
+				bt_tag <= bt_newtag;
+				bt_mode <= cur_mod;
+				/* (a read of an older one starting now reads
+				   this one: bt_tag is its address) */
+				bt_want <= ~bt_start;
+				bt_valid <= 1'b0;
+			end
+		end
 		if (rst) begin
 			pf_stb <= 1'b0;
 			pf_valid <= 1'b0;
@@ -3329,13 +3803,20 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 			end else if (pf_flush) begin
 				pf_valid <= 1'b0;
 				pf_fail <= 1'b0;
+				if (pf_bt) begin
+					pf_tag <= bt_tag + 30'd1;
+					pf_mode <= cur_mod;
+					pf_stb <= 1'b1;
+				end
 			end else begin
 				if (pf_take)
 					pf_valid <= 1'b0;
 				if (pf_take || pf_newtag)
 					pf_fail <= 1'b0;
 				if (pf_start) begin
-					pf_tag <= itag + 30'd1;
+					/* the longword after the buffer's (which is
+					   the one being taken, if pf_take) */
+					pf_tag <= (pf_take ? pf_tag : itag) + 30'd1;
 					pf_mode <= cur_mod;
 					pf_stb <= 1'b1;
 				end

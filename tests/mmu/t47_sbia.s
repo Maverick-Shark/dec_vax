@@ -36,13 +36,13 @@
 ; references are all the I-box's, operand specifiers and the instruction
 ; fetch, and leave it alone, as DEC's EDKAX (test 2) expects.
 ; R7 holds the address of the instruction that is expected to fail.
-; VIBASAV is where the instruction buffer is: 4 where the instruction's
-; bytes run into the next longword and the buffer has moved on to it by the
-; time of the machine check (with the prefetched longword, or taking an
-; absolute address); the 8600's I-box is ahead of the instruction too.
-; Whether it has got there depends on the memory's timing - on the core,
-; on the cache's contents, which the tests before this one leave - so the
-; log has VIBASAV<2> cleared.
+; VIBASAV is where the instruction buffer is: 4 or 8 where the
+; instruction's bytes run into the next longword or the one after and the
+; buffer has moved on to it by the time of the machine check (with the
+; prefetched longword, or taking an absolute address); the 8600's I-box is
+; ahead of the instruction too. Whether it has got there depends on the
+; memory's timing - on the core, on the cache's contents, which the tests
+; before this one leave - so the log has VIBASAV<3:2> cleared.
 ;@ noref
 ;@ rtl=18000:00000000,18004:00000000,18008:00300000,1800C:00300000,18010:00400000,18014:00400001
 ;@ rtl=18018:01F00000,1801C:01F00007,18020:02000000,18024:0200001F,18028:1FF00000,1802C:1FF0001F
@@ -96,7 +96,7 @@
 ;@ rtl=18498:00000000,1849C:00000000,184A0:00000000,184A4:00000000,184A8:B8000000,184AC:001F0008
 ;@ rtl=184B0:00000000,184B4:00000003,184B8:02000000,184BC:00000000,184C0:00000000,184C4:041F0000
 ;@ rtl=184C8:00080020,184CC:1C000000,184D0:00000058,184D4:40000800,184D8:0000DFFC,184DC:0020C004
-;@ rtl=184E0:081D0000,184E4:30000004,184E8:00000008,184EC:00000000,184F0:00000000,184F4:00000000
+;@ rtl=184E0:081D0000,184E4:30000004,184E8:00000000,184EC:00000000,184F0:00000000,184F4:00000000
 ;@ rtl=184F8:B4000000,184FC:001F0008,18500:00000000,18504:00000003,18508:30000004,1850C:00000000
 ;@ rtl=18510:00000000,18514:041F0000,18518:00080020,1851C:00000058,18520:40000800,18524:0000DFFC
 ;@ rtl=18528:0020C000,1852C:081D0000,18530:01FFFFFE,18534:00000000,18538:00000000,1853C:00000000
@@ -380,7 +380,7 @@ mchk_h:	movl	(sp)+, r3		; byte count
 	movl	32(r4), (r11)+		; IVASAV
 	bicl3	#3, r7, r5
 	subl3	r5, 36(r4), -(sp)	; VIBASAV - (instruction & ~3),
-	bicl3	#4, (sp)+, (r11)+	; 0 or 4: see above
+	bicl3	#12, (sp)+, (r11)+	; 0, 4 or 8: see above
 	subl3	r7, 40(r4), (r11)+	; ESASAV - instruction
 	subl3	r7, 44(r4), (r11)+	; ISASAV - instruction
 	subl3	r7, 48(r4), (r11)+	; CPC - instruction
