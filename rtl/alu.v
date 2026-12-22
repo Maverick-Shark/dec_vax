@@ -147,6 +147,10 @@ parameter SHIFT=1;
 		`ALU_ASR: res = asr_res;
 		`ALU_MUL: res = s_res[31:0];
 		`ALU_DIV, `ALU_EDIV: res = q;
+		`ALU_EQB: res = { 7'b0, left[31:24] == right[31:24],
+				  7'b0, left[23:16] == right[23:16],
+				  7'b0, left[15:8] == right[15:8],
+				  7'b0, left[7:0] == right[7:0] };
 		default: res = 0;
 		endcase
 

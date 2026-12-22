@@ -20,7 +20,9 @@
 // TTO=1 prints what the program sends to the console terminal (MTPR TXDB),
 // decoded from the console line, on stderr as it comes (TTOLOG=1 also as
 // "C clock hex" lines on stdout). PCSAMPLE=n prints "P clock pc psl" every
-// n clocks (long runs: where the program spends its time). TBOFF=1 turns the
+// n clocks (long runs: where the program spends its time). WATCH=hexaddr
+// prints "W clock pc opcode old new" when the memory longword at that
+// physical address changes (which instruction wrote it). TBOFF=1 turns the
 // MMU's translation buffer off (the OSD's fault finding option): every
 // reference walks the page tables, and only what TBCHK reports may change.
 //
@@ -166,13 +168,33 @@ int main(int argc, char **argv) {
 
 	int st_d = -1;
 	uint64_t t0 = cycles;
+	const char *ws = getenv("WATCH");
+	unsigned watch = ws ? (strtoul(ws, 0, 16) >> 2) & 0x7FFFFF : 0;
+	uint32_t watch_d = R->tb_cpu__DOT__mem[watch];
 	while (cycles - t0 < maxc) {
 		tick();
 		int st = CPU(state);
-		if (trace && st == 10 && st_d != 10)   // S_DECODE
+		// what cpu.v relies on without comparing (pf_drop's comment)
+		if ((CPU(pf_valid) || (CPU(pf_stb) && !CPU(pf_drop))) &&
+		    CPU(pf_tag) != ((CPU(itag) + 1) & 0x3FFFFFFF)) {
+			printf("HALT -2 %08X ASSERT pf_tag %08X itag %08X clock %llu\n",
+			       CPU(curpc), CPU(pf_tag) << 2, CPU(itag) << 2,
+			       (unsigned long long)cycles);
+			return 1;
+		}
+		if (ws && R->tb_cpu__DOT__mem[watch] != watch_d) {
+			printf("W %llu %08X %02X %08X %08X\n", (unsigned long long)cycles,
+			       CPU(oldpc), CPU(cur_inst), watch_d, R->tb_cpu__DOT__mem[watch]);
+			watch_d = R->tb_cpu__DOT__mem[watch];
+		}
+		// S_DECODE: a clock an instruction (br_load: one more to come)
+		if (trace && st == 10 && !CPU(br_load))
 			printf("T %08X %02X %llu\n", CPU(oldpc), CPU(cur_inst), (unsigned long long)cycles);
-		if (utrace && st == 20 && st_d != 20)    // PREEXEC: microcode step
-			printf("U %llu step %d psl %08X\n", (unsigned long long)cycles, CPU(scounter), CPU(psl));
+		if (utrace && (st == 20 || st == 21))    // PREEXEC, EXEC: microcode
+			printf("U %llu %s next %d left %08X right %08X res %08X psl %08X xm %d%s\n",
+			    (unsigned long long)cycles, st == 20 ? "pre " : "exec", CPU(scounter),
+			    CPU(alu_left), CPU(alu_right), CPU(alu_res), CPU(psl), CPU(xm_st),
+			    CPU(x_stall) ? " stall" : "");
 		if (strace && st != st_d)
 			printf("S %llu state %d step %d pc %08X psl %08X\n", (unsigned long long)cycles,
 			    st, CPU(scounter), CPU(curpc), CPU(psl));

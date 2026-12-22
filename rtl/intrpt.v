@@ -38,7 +38,6 @@ module intrpt(
 	wire [15:0]	x16;
 	wire [7:0]	x8;
 	wire [3:0]	x4;
-	wire [5:0]	iplsum;
 
 	/*
 	 * Combinatorial network to find highest interrupt requested.
@@ -55,10 +54,16 @@ module intrpt(
 	assign intlvl = { b4, b3, b2, b1, b0 };
 
 	/*
-	 * Higher than current IPL?
-	 * Check by adding complement and see if we get a carry out.
+	 * Is there one above the current IPL? Straight from the requests,
+	 * eight levels at a time, not from intlvl: every instruction's end
+	 * waits for this.
 	 */
-	assign iplsum = { 1'b0, (~ipl) } + { 1'b0, intlvl };
-	assign intrq = iplsum[5];
+	wire [7:0]	above = 8'hFE << ipl[2:0];
+	wire [3:0]	any = { |intl[31:24], |intl[23:16], |intl[15:8], |intl[7:0] };
+	wire [3:0]	abv = { |(intl[31:24] & above), |(intl[23:16] & above),
+			    |(intl[15:8] & above), |(intl[7:0] & above) };
+	assign intrq = ipl[4] ? (ipl[3] ? abv[3] : abv[2] | any[3]) :
+	    ipl[3] ? abv[1] | any[2] | any[3] :
+	    abv[0] | any[1] | any[2] | any[3];
 
 endmodule

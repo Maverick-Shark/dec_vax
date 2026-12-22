@@ -64,6 +64,24 @@
 #
 #	# Bit 36-39 are used to mask the psw.
 #
+# uc-step.hex is 4096 rows of 88 bits, one microcode step each: bits 0-55 as
+# in ucode.v, 56-71 the constant, and
+#	72-77	the register the left operand crv reads: 0 the one the last crn
+#		named; 1n register n (r0-r11, ap, fp, sp, pc); 20 the register
+#		mask's next (rm), which leaves the mask as the step executes
+#	78-83	the register a step writes ("wr0".."wr11", wap, wfp, wsp, wpc,
+#		wrm: crw and wreg at once; with rmem, the longword read), the
+#		same codes; the write goes on beside the next step
+#	84-85	push (1), pop (2): the reference's address is the last one's
+#		minus or plus 4, whatever the ALU does (cpuaddr is not needed)
+#	86	nw: the step does not wait for its reference (wmem, or rmem with
+#		a register); the next step that needs the bus, or eoi, does
+#	87	the left operand cpa: the address of the last reference
+# and in the first 56: 53 sync (waits for a reference in progress), 54 wdm
+# (the data stored is the longword read last), 55 maskl (the destination mask
+# with the lowest register first; mask: the highest first). zcond and nzcond
+# together are mnz, "registers are left in the mask".
+#
 function h1tod1(h, d) {
 	h = tolower(h);
 	if (h == "a") d = 10;
@@ -256,6 +274,19 @@ BEGIN {
 	leftop["savpsw"] = 13; # rightop["OPu"] = 10;
 	leftop["ures"] = 14; # rightop["OPu"] = 10;
 	leftop["opc"] = 15;	# PC of the current instruction (oldpc)
+	leftop["cpa"] = 14;	# the last reference's address (with bit 87)
+	# crv of a named register: bits 77-72
+	for (i = 0; i < 12; i++)
+		regno["r" i] = i;
+	regno["ap"] = 12;
+	regno["fp"] = 13;
+	regno["sp"] = 14;
+	regno["pc"] = 15;
+	regno["rm"] = 32;	# the register mask's
+	for (r in regno) {
+		leftop[r] = 11;
+		regcode[r] = regno[r] == 32 ? "100000" : "01" num2bit(regno[r], 4);
+	}
 	# compatibility mode (cmdecode.v): the register field's register
 	# number and that of R OR 1 (as crn takes them), what a branch or SOB
 	# adds to PC, the instruction word
@@ -290,6 +321,8 @@ BEGIN {
 	stepargs["xpush"] = 39; # wmem pushes an exception/interrupt frame
 	# 40-51 the goto address
 	stepargs["cmsz"] = 52;	# ALU at the compatibility mode operand size
+	stepargs["sync"] = 53;	# wait for the reference in progress
+	stepargs["wdm"] = 54;	# store the longword read last
 
 	# sizes
 	sizeres["byte"] = 0;
@@ -312,6 +345,8 @@ BEGIN {
 	alures["crw"] = 12;
 	alures["fpdv"] = 13;	# FPD save routine address, enables FPD faults
 	alures["jmp"] = 14;	# computed goto: the next step is the result
+	alures["mask"] = 15;	# the register mask, highest register first
+	alures["maskl"] = 15;	# ... lowest first
 
 	curargoff=0;
 	emuloff = 1;
@@ -388,6 +423,16 @@ BEGIN {
 				err("two different constants, line " lineno ": " $0);
 			shiftoff++;
 
+			# the register crv reads, the address as an operand
+			xrs = "000000"; xrd = "000000"; xam = "00";
+			xnw = "0"; xcpa = "0";
+			if ($(shiftoff-2) in regcode)
+				xrs = regcode[$(shiftoff-2)];
+			if ($(shiftoff-2) == "cpa")
+				xcpa = "1";
+			if ($(shiftoff-1) in regcode)
+				err("a register on the right, line " lineno);
+
 			# ucstep[stepoff] = substr(hval,9)
 			ucstep[stepoff] = hval "0000000000000000" \
 			    "0000000000000000000000000000" \
@@ -401,7 +446,32 @@ BEGIN {
 			for (i = shiftoff; i <= NF; i++) {
 				if ($i == "#")
 					break;
+				if ($i == "push") { xam = "01"; continue; }
+				if ($i == "pop") { xam = "10"; continue; }
+				if ($i == "nw") { xnw = "1"; continue; }
+				if ($i == "mnz") {
+					# registers left in the mask
+					ucstep[stepoff] = bitset(bitset( \
+					    ucstep[stepoff], 16, 72), 17, 72);
+					continue;
+				}
+				if (substr($i,1,1) == "w" && \
+				    substr($i,2) in regcode) {
+					# crw and wreg at once, the register named
+					xrd = regcode[substr($i,2)];
+					ucstep[stepoff] = \
+					    bitset(ucstep[stepoff], 14, 72);
+					if (substr(ucstep[stepoff],43,4) == "0000")
+						ucstep[stepoff] = \
+						    substr(ucstep[stepoff],1,42) \
+						    num2bit(12, 4) \
+						    substr(ucstep[stepoff],47);
+					continue;
+				}
 				if ($i in alures) {
+					if ($i == "maskl")
+						ucstep[stepoff] = \
+						    bitset(ucstep[stepoff], 55, 72);
 					s = ucstep[stepoff];
 					if (substr(s,43,4) != "0000")
 						err("duplicate alures");
@@ -434,6 +504,8 @@ BEGIN {
 				ucstep[stepoff] = substr(s,1,35) \
 				    "10" substr(s,38);
 			}
+			# bits 87-72
+			ucext[stepoff] = xcpa xnw xam xrd xrs;
 			stepoff++;
 			continue;
 		}
@@ -619,10 +691,10 @@ print "resolving " resolve[i] " pos " i " as " steplbl[resolve[i]];
 		err("microcode step ROM full");
 	for (i = 0; i < 4096; i++) {
 		if (i in ucstep) {
-			print line2hex(i, ucstep[i], 72) >> FN;
+			print line2hex(i, ucext[i] ucstep[i], 88) >> FN;
 			numstep++;
 		} else
-			print "000000000000000000" >> FN;
+			print "0000000000000000000000" >> FN;
 	}
 	close(FN);
 	print "microcode steps " numstep;

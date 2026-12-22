@@ -793,90 +793,160 @@ sbwc:	and psl 1	arg3		# old C
 # DFI or ESPD is taken without effect, a read of NICR (write-only) is a
 # reserved operand. STXCS and STXDB, the console block storage, are read
 # and written (rtl/mister/vax_stx.v, the console's RL02).
+#
+# The register number picks a step out of a table, here and in MFPR (an
+# MTPR to IPL is the most frequent instruction of all in 4.3BSD's kernel, a
+# sixth of a compilation's time when it went through forty comparisons).
 mtpr:
 	and savpsw 1000	nzcond goto priv_flt	# kernel mode only
-	plus arg1 0	savnz			# NZ flags
-	bic 2 psl	psl			# clear V
-	minus 7F arg2	savc			# register number above 7F?
-	and savpsw 1	nzcond goto mtpr_resop	# no such register
-	and arg2 arg2	nzcond goto mtpr_1	# KSP?
-	shr psl 1A	arg3			# IS set?
-	and arg3 1	nzcond goto mtpr_ok	# if so, fine
-# update KSP and SP
-	plus 0 0	goto mtpr_3
+	plus arg1 0	savnz savv		# NZ flags, V = 0
+	bic 7F arg2	nzcond goto mtpr_resop	# no register above 7F
+	plus arg2 @mtpr_tab	jmp
 
-mtpr_1:
-	minus 3 arg2	nncond goto mtpr_ok	# SSP, ESP, USP
-# check if ISP
-	minus arg2 4	nzcond goto mtpr_2
-	shr psl 1A	arg3
-	and arg3 1	zcond goto mtpr_ok	# not on ISP, get out
-mtpr_3:
-	and C000 C000	arg3			# create wback encoding
-	shl arg3 10	arg3
-	plus arg3 E	argp0 wback
-	and arg1 arg1	argd0 goto mtpr_ok
-mtpr_2:
-	minus arg2 8	zcond goto mtpr_p0br	# P0BR
-	minus arg2 9	zcond goto mtpr_lr	# P0LR
-	minus arg2 A	zcond goto mtpr_p1br	# P1BR
-	minus arg2 B	zcond goto mtpr_lr	# P1LR
-	minus arg2 C	zcond goto mtpr_pa	# SBR
-	minus arg2 D	zcond goto mtpr_lr	# SLR
-	minus arg2 10	zcond goto mtpr_pa	# PCBB
-	minus arg2 11	zcond goto mtpr_pa	# SCBB
-	minus arg2 13	zcond goto mtpr_ast	# ASTLVL
-	minus arg2 15	zcond goto mtpr_sisr	# SISR
+mtpr_tab:
+	plus 0 0	goto mtpr_ksp	# 00 KSP
+	plus arg2 0	crn goto mtpr_w	# 01 ESP
+	plus arg2 0	crn goto mtpr_w	# 02 SSP
+	plus arg2 0	crn goto mtpr_w	# 03 USP
+	plus 0 0	goto mtpr_isp	# 04 ISP
+	plus 0 0	goto mtpr_resop	# 05
+	plus 0 0	goto mtpr_resop	# 06
+	plus 0 0	goto mtpr_resop	# 07
+	plus 0 0	goto mtpr_p0br	# 08 P0BR
+	plus 0 0	goto mtpr_lr	# 09 P0LR
+	plus 0 0	goto mtpr_p1br	# 0A P1BR
+	plus 0 0	goto mtpr_lr	# 0B P1LR
+	plus 0 0	goto mtpr_pa	# 0C SBR
+	plus 0 0	goto mtpr_lr	# 0D SLR
+	plus 0 0	goto mtpr_resop	# 0E
+	plus 0 0	goto mtpr_resop	# 0F
+	plus 0 0	goto mtpr_pa	# 10 PCBB
+	plus 0 0	goto mtpr_pa	# 11 SCBB
+	plus arg2 0	crn goto mtpr_w	# 12 IPL
+	plus 0 0	goto mtpr_ast	# 13 ASTLVL
+	plus 0 0	goto mtpr_sirr	# 14 SIRR
+	plus 0 0	goto mtpr_sisr	# 15 SISR
+	plus 0 0	goto mtpr_resop	# 16
+	plus 0 0	goto mtpr_resop	# 17
+	plus arg2 0	crn goto mtpr_w	# 18 ICCS
+	plus arg2 0	crn goto mtpr_w	# 19 NICR
+	plus 0 0	goto mtpr_resop	# 1A ICR, read-only
+	plus arg2 0	crn goto mtpr_w	# 1B TODR
+	plus 0 0	goto mtpr_resop	# 1C
+	plus 0 0	goto mtpr_resop	# 1D
+	plus 0 0	goto mtpr_resop	# 1E
+	plus 0 0	goto mtpr_resop	# 1F
+	plus arg2 0	crn goto mtpr_w	# 20 RXCS
+	plus 0 0	goto mtpr_resop	# 21 RXDB, read-only
+	plus arg2 0	crn goto mtpr_w	# 22 TXCS
+	plus arg2 0	crn goto mtpr_w	# 23 TXDB
+	plus 0 0	goto mtpr_resop	# 24
+	plus 0 0	goto mtpr_resop	# 25
+	plus 0 0	goto mtpr_resop	# 26
+	plus 0 0	goto mtpr_resop	# 27
+	plus 0 0	goto mtpr_end	# 28 ACCS, no accelerator, ignored
+	plus 0 0	goto mtpr_resop	# 29
+	plus 0 0	goto mtpr_resop	# 2A
+	plus 0 0	goto mtpr_resop	# 2B
+	plus 0 0	goto mtpr_resop	# 2C
+	plus 0 0	goto mtpr_resop	# 2D
+	plus 0 0	goto mtpr_resop	# 2E
+	plus 0 0	goto mtpr_resop	# 2F
+	plus 0 0	goto mtpr_resop	# 30
+	plus 0 0	goto mtpr_resop	# 31
+	plus 0 0	goto mtpr_resop	# 32
+	plus 0 0	goto mtpr_resop	# 33
+	plus 0 0	goto mtpr_resop	# 34
+	plus 0 0	goto mtpr_resop	# 35
+	plus 0 0	goto mtpr_resop	# 36
+	plus 0 0	goto mtpr_resop	# 37
+	plus 0 0	goto mtpr_mapen	# 38 MAPEN
+	plus arg2 0	crn goto mtpr_w	# 39 TBIA
+	plus arg2 0	crn goto mtpr_w	# 3A TBIS
+	plus 0 0	goto mtpr_resop	# 3B
+	plus 0 0	goto mtpr_resop	# 3C
+	plus 0 0	goto mtpr_mapen	# 3D PME
+	plus 0 0	goto mtpr_resop	# 3E SID, read-only
+	plus 0 0	goto mtpr_tbchk	# 3F TBCHK
+	plus arg2 0	crn goto mtpr_w	# 40 8600 PAMACC (vax_io.v)
+	plus arg2 0	crn goto mtpr_w	# 41 8600 PAMLOC
+	plus arg2 0	crn goto mtpr_w	# 42 8600 CSWP
+	plus arg2 0	crn goto mtpr_w	# 43 8600 MDECC
+	plus arg2 0	crn goto mtpr_w	# 44 8600 MENA
+	plus arg2 0	crn goto mtpr_w	# 45 8600 MDCTL
+	plus arg2 0	crn goto mtpr_w	# 46 8600 MCCTL
+	plus arg2 0	crn goto mtpr_w	# 47 8600 MERG
+	plus arg2 0	crn goto mtpr_w	# 48 8600 CRBT: the console reboots
+	plus 0 0	goto mtpr_end	# 49 8600 DFI: no fault insertion
+	plus arg2 0	crn goto mtpr_w	# 4A 8600 EHSR
+	plus 0 0	goto mtpr_resop	# 4B
+	plus arg2 0	crn goto mtpr_w	# 4C 8600 STXCS: console RL02
+	plus arg2 0	crn goto mtpr_w	# 4D 8600 STXDB
+	plus arg2 0	crn goto mtpr_w	# 4E 8600 ESPA
+	plus 0 0	goto mtpr_end	# 4F 8600 ESPD, read-only, ignored
+	plus 0 0	goto mtpr_resop	# 50
+	plus 0 0	goto mtpr_resop	# 51
+	plus 0 0	goto mtpr_resop	# 52
+	plus 0 0	goto mtpr_resop	# 53
+	plus 0 0	goto mtpr_resop	# 54
+	plus 0 0	goto mtpr_resop	# 55
+	plus 0 0	goto mtpr_resop	# 56
+	plus 0 0	goto mtpr_resop	# 57
+	plus 0 0	goto mtpr_resop	# 58
+	plus 0 0	goto mtpr_resop	# 59
+	plus 0 0	goto mtpr_resop	# 5A
+	plus 0 0	goto mtpr_resop	# 5B
+	plus 0 0	goto mtpr_resop	# 5C
+	plus 0 0	goto mtpr_resop	# 5D
+	plus 0 0	goto mtpr_resop	# 5E
+	plus 0 0	goto mtpr_resop	# 5F
+	plus 0 0	goto mtpr_resop	# 60
+	plus 0 0	goto mtpr_resop	# 61
+	plus 0 0	goto mtpr_resop	# 62
+	plus 0 0	goto mtpr_resop	# 63
+	plus 0 0	goto mtpr_resop	# 64
+	plus 0 0	goto mtpr_resop	# 65
+	plus 0 0	goto mtpr_resop	# 66
+	plus 0 0	goto mtpr_resop	# 67
+	plus 0 0	goto mtpr_resop	# 68
+	plus 0 0	goto mtpr_resop	# 69
+	plus 0 0	goto mtpr_resop	# 6A
+	plus 0 0	goto mtpr_resop	# 6B
+	plus 0 0	goto mtpr_resop	# 6C
+	plus 0 0	goto mtpr_resop	# 6D
+	plus 0 0	goto mtpr_resop	# 6E
+	plus 0 0	goto mtpr_resop	# 6F
+	plus 0 0	goto mtpr_resop	# 70
+	plus 0 0	goto mtpr_resop	# 71
+	plus 0 0	goto mtpr_resop	# 72
+	plus 0 0	goto mtpr_resop	# 73
+	plus 0 0	goto mtpr_resop	# 74
+	plus 0 0	goto mtpr_resop	# 75
+	plus 0 0	goto mtpr_resop	# 76
+	plus 0 0	goto mtpr_resop	# 77
+	plus 0 0	goto mtpr_resop	# 78
+	plus 0 0	goto mtpr_resop	# 79
+	plus 0 0	goto mtpr_resop	# 7A
+	plus 0 0	goto mtpr_resop	# 7B
+	plus 0 0	goto mtpr_resop	# 7C
+	plus 0 0	goto mtpr_resop	# 7D
+	plus 0 0	goto mtpr_resop	# 7E
+	plus 0 0	goto mtpr_resop	# 7F
 
-	minus arg2 18	zcond goto mtpr_ok	# ICCS
-	minus arg2 19	zcond goto mtpr_ok	# NICR
-	minus arg2 1B	zcond goto mtpr_ok	# TODR
-	minus arg2 20	zcond goto mtpr_ok	# RXCS
-	minus arg2 22	zcond goto mtpr_ok	# TXCS
-	minus arg2 23	zcond goto mtpr_ok	# TXDB
-	minus arg2 28	zcond goto mtpr_end	# ACCS: no accelerator, ignored
-	minus arg2 3D	zcond goto mtpr_pme	# PME
-	minus arg2 40	zcond goto mtpr_ok	# 8600 PAMACC (vax_io.v)
-	minus arg2 41	zcond goto mtpr_ok	# 8600 PAMLOC
-	minus arg2 42	zcond goto mtpr_ok	# 8600 CSWP
-	minus arg2 45	zcond goto mtpr_ok	# 8600 MDCTL
-	minus arg2 47	zcond goto mtpr_ok	# 8600 MERG
-	minus arg2 48	zcond goto mtpr_ok	# 8600 CRBT: the console reboots
-	minus arg2 4A	zcond goto mtpr_ok	# 8600 EHSR
-
-	minus arg2 38	zcond goto mtpr_mapen	# MAPEN
-	minus arg2 39	zcond goto mtpr_ok	# TBIA
-	minus arg2 3A	zcond goto mtpr_ok	# TBIS
-	minus arg2 3F	zcond goto mtpr_tbchk	# TBCHK
-
-	minus arg2 12	nzcond goto mtpr_12	# skip if not IPRIPL
-	and 1F 1F	arg4
-	and arg4 arg1	arg1
-	shl arg4 10	arg4
-	bic arg4 psl	psl
-	shl arg1 10	arg3
-	bis arg3 psl	psl goto mtpr_ok
-
-mtpr_12:
-	minus arg2 14	nzcond goto mtpr_8600	# SIRR
+# KSP while not on the interrupt stack, ISP while on it: SP as well
+mtpr_ksp:
+	shl psl 5	ncond goto mtpr_ok	# PSL<IS>
+	plus arg1 0	wsp goto mtpr_ok
+mtpr_isp:
+	shl psl 5	nncond goto mtpr_ok
+	plus arg1 0	wsp goto mtpr_ok
+# SIRR: a bit of SISR
+mtpr_sirr:
 	and 15 15	crn			# fetch SISR
 	and arg1 F	arg1			# only soft bits
 	shl 1 arg1	arg1			# make mask
 	bic 1 arg1	arg1			# level 0 does not exist
-	bis civ arg1	crw wipr		# write back SISR
-	plus 0 0	eoi
-
-# the 8600's registers for diagnostics, after all the others so that
-# those take no more steps than before
-mtpr_8600:
-	minus arg2 43	zcond goto mtpr_ok	# 8600 MDECC
-	minus arg2 44	zcond goto mtpr_ok	# 8600 MENA
-	minus arg2 46	zcond goto mtpr_ok	# 8600 MCCTL
-	minus arg2 49	zcond goto mtpr_end	# 8600 DFI: no fault insertion
-	minus arg2 4E	zcond goto mtpr_ok	# 8600 ESPA
-	minus arg2 4F	zcond goto mtpr_end	# 8600 ESPD: read-only, ignored
-	minus arg2 4C	zcond goto mtpr_ok	# 8600 STXCS: console RL02
-	minus arg2 4D	zcond goto mtpr_ok	# 8600 STXDB
+	bis civ arg1	crw wipr eoi		# write back SISR
 mtpr_resop:
 	plus 0 0	resopflt eoi
 
@@ -915,7 +985,6 @@ mtpr_ast:
 	plus 0 0	goto mtpr_ok
 # MAPEN, PME: only bit 0
 mtpr_mapen:
-mtpr_pme:
 	and arg1 1	arg1 goto mtpr_ok
 # SISR: bits 15:1
 mtpr_sisr:
@@ -924,86 +993,171 @@ mtpr_sisr:
 mtpr_tbchk:
 	plus arg1 0	cpuaddr rmem probe phys
 	and rmemdat 1	zcond goto mtpr_end
-	bis 2 psl	psl
+	and 4000 4000	arg3
+	shl arg3 10	arg3
+	plus arg3 arg3	savv			# 2**30 + 2**30: V
 mtpr_end:
 	plus 0 0	eoi
 
-# OK to write to IPR
+# OK to write to IPR (for IPL the hardware sets PSL<20:16>)
 mtpr_ok:
 	plus arg2 0	crn		# set IPR number
-	plus arg1 0     crw wipr	# set IPR val and write
-	plus 0 0	eoi
+mtpr_w:
+	plus arg1 0     crw wipr eoi	# set IPR val and write
 
 # mfpr arg1=ipr,arg2=dest
 mfpr:
 	and savpsw 1000	nzcond goto priv_flt	# kernel mode only
-	minus 7F arg1	savc			# register number above 7F?
-	and savpsw 1	nzcond goto mfpr_12	# no such register
-	plus arg1 0	crn nzcond goto mfpr_0	# KSP?
-	shl psl 5	ncond goto mfpr_ok	# On ISP just end
-	and E E		crn
-	plus crv 0	argd0 eoi savnz		# fetch current SP
+	bic 7F arg1	nzcond goto mfpr_resop	# no register above 7F
+	plus arg1 @mfpr_tab	jmp
 
-mfpr_0:
-	minus arg1 3E	nzcond goto mfpr_1	# SID
+mfpr_tab:
+	plus 0 0	goto mfpr_ksp	# 00 KSP
+	plus arg1 0	crn goto mfpr_r	# 01 ESP
+	plus arg1 0	crn goto mfpr_r	# 02 SSP
+	plus arg1 0	crn goto mfpr_r	# 03 USP
+	plus 0 0	goto mfpr_isp	# 04 ISP
+	plus 0 0	goto mfpr_resop	# 05
+	plus 0 0	goto mfpr_resop	# 06
+	plus 0 0	goto mfpr_resop	# 07
+	plus arg1 0	crn goto mfpr_r	# 08 P0BR
+	plus arg1 0	crn goto mfpr_r	# 09 P0LR
+	plus arg1 0	crn goto mfpr_r	# 0A P1BR
+	plus arg1 0	crn goto mfpr_r	# 0B P1LR
+	plus arg1 0	crn goto mfpr_r	# 0C SBR
+	plus arg1 0	crn goto mfpr_r	# 0D SLR
+	plus 0 0	goto mfpr_resop	# 0E
+	plus 0 0	goto mfpr_resop	# 0F
+	plus arg1 0	crn goto mfpr_r	# 10 PCBB
+	plus arg1 0	crn goto mfpr_r	# 11 SCBB
+	plus arg1 0	crn goto mfpr_r	# 12 IPL
+	plus arg1 0	crn goto mfpr_r	# 13 ASTLVL
+	plus 0 0	goto mfpr_resop	# 14 SIRR, write-only
+	plus arg1 0	crn goto mfpr_r	# 15 SISR
+	plus 0 0	goto mfpr_resop	# 16
+	plus 0 0	goto mfpr_resop	# 17
+	plus arg1 0	crn goto mfpr_r	# 18 ICCS
+	plus 0 0	goto mfpr_resop	# 19 NICR, write-only
+	plus arg1 0	crn goto mfpr_r	# 1A ICR
+	plus arg1 0	crn goto mfpr_r	# 1B TODR
+	plus 0 0	goto mfpr_resop	# 1C
+	plus 0 0	goto mfpr_resop	# 1D
+	plus 0 0	goto mfpr_resop	# 1E
+	plus 0 0	goto mfpr_resop	# 1F
+	plus arg1 0	crn goto mfpr_r	# 20 RXCS
+	plus arg1 0	crn goto mfpr_r	# 21 RXDB
+	plus arg1 0	crn goto mfpr_r	# 22 TXCS
+	plus 0 0	goto mfpr_resop	# 23 TXDB, write-only
+	plus 0 0	goto mfpr_resop	# 24
+	plus 0 0	goto mfpr_resop	# 25
+	plus 0 0	goto mfpr_resop	# 26
+	plus 0 0	goto mfpr_resop	# 27
+	plus arg1 0	crn goto mfpr_r	# 28 ACCS, zero
+	plus 0 0	goto mfpr_resop	# 29
+	plus 0 0	goto mfpr_resop	# 2A
+	plus 0 0	goto mfpr_resop	# 2B
+	plus 0 0	goto mfpr_resop	# 2C
+	plus 0 0	goto mfpr_resop	# 2D
+	plus 0 0	goto mfpr_resop	# 2E
+	plus 0 0	goto mfpr_resop	# 2F
+	plus 0 0	goto mfpr_resop	# 30
+	plus 0 0	goto mfpr_resop	# 31
+	plus 0 0	goto mfpr_resop	# 32
+	plus 0 0	goto mfpr_resop	# 33
+	plus 0 0	goto mfpr_resop	# 34
+	plus 0 0	goto mfpr_resop	# 35
+	plus 0 0	goto mfpr_resop	# 36
+	plus 0 0	goto mfpr_resop	# 37
+	plus arg1 0	crn goto mfpr_r	# 38 MAPEN
+	plus 0 0	goto mfpr_resop	# 39 TBIA, write-only
+	plus 0 0	goto mfpr_resop	# 3A TBIS, write-only
+	plus 0 0	goto mfpr_resop	# 3B
+	plus 0 0	goto mfpr_resop	# 3C
+	plus arg1 0	crn goto mfpr_r	# 3D PME
+	plus 0 0	goto mfpr_sid	# 3E SID
+	plus 0 0	goto mfpr_resop	# 3F TBCHK, write-only
+	plus arg1 0	crn goto mfpr_r	# 40 8600 PAMACC (vax_io.v)
+	plus arg1 0	crn goto mfpr_r	# 41 8600 PAMLOC
+	plus arg1 0	crn goto mfpr_r	# 42 8600 CSWP
+	plus arg1 0	crn goto mfpr_r	# 43 8600 MDECC
+	plus arg1 0	crn goto mfpr_r	# 44 8600 MENA
+	plus arg1 0	crn goto mfpr_r	# 45 8600 MDCTL
+	plus arg1 0	crn goto mfpr_r	# 46 8600 MCCTL
+	plus arg1 0	crn goto mfpr_r	# 47 8600 MERG
+	plus 0 0	goto mfpr_resop	# 48 8600 CRBT, write-only
+	plus 0 0	goto mfpr_resop	# 49 8600 DFI, write-only
+	plus arg1 0	crn goto mfpr_r	# 4A 8600 EHSR
+	plus 0 0	goto mfpr_resop	# 4B
+	plus arg1 0	crn goto mfpr_r	# 4C 8600 STXCS
+	plus arg1 0	crn goto mfpr_r	# 4D 8600 STXDB
+	plus 0 0	goto mfpr_resop	# 4E 8600 ESPA, write-only
+	plus arg1 0	crn goto mfpr_r	# 4F 8600 ESPD
+	plus 0 0	goto mfpr_resop	# 50
+	plus 0 0	goto mfpr_resop	# 51
+	plus 0 0	goto mfpr_resop	# 52
+	plus 0 0	goto mfpr_resop	# 53
+	plus 0 0	goto mfpr_resop	# 54
+	plus 0 0	goto mfpr_resop	# 55
+	plus 0 0	goto mfpr_resop	# 56
+	plus 0 0	goto mfpr_resop	# 57
+	plus 0 0	goto mfpr_resop	# 58
+	plus 0 0	goto mfpr_resop	# 59
+	plus 0 0	goto mfpr_resop	# 5A
+	plus 0 0	goto mfpr_resop	# 5B
+	plus 0 0	goto mfpr_resop	# 5C
+	plus 0 0	goto mfpr_resop	# 5D
+	plus 0 0	goto mfpr_resop	# 5E
+	plus 0 0	goto mfpr_resop	# 5F
+	plus 0 0	goto mfpr_resop	# 60
+	plus 0 0	goto mfpr_resop	# 61
+	plus 0 0	goto mfpr_resop	# 62
+	plus 0 0	goto mfpr_resop	# 63
+	plus 0 0	goto mfpr_resop	# 64
+	plus 0 0	goto mfpr_resop	# 65
+	plus 0 0	goto mfpr_resop	# 66
+	plus 0 0	goto mfpr_resop	# 67
+	plus 0 0	goto mfpr_resop	# 68
+	plus 0 0	goto mfpr_resop	# 69
+	plus 0 0	goto mfpr_resop	# 6A
+	plus 0 0	goto mfpr_resop	# 6B
+	plus 0 0	goto mfpr_resop	# 6C
+	plus 0 0	goto mfpr_resop	# 6D
+	plus 0 0	goto mfpr_resop	# 6E
+	plus 0 0	goto mfpr_resop	# 6F
+	plus 0 0	goto mfpr_resop	# 70
+	plus 0 0	goto mfpr_resop	# 71
+	plus 0 0	goto mfpr_resop	# 72
+	plus 0 0	goto mfpr_resop	# 73
+	plus 0 0	goto mfpr_resop	# 74
+	plus 0 0	goto mfpr_resop	# 75
+	plus 0 0	goto mfpr_resop	# 76
+	plus 0 0	goto mfpr_resop	# 77
+	plus 0 0	goto mfpr_resop	# 78
+	plus 0 0	goto mfpr_resop	# 79
+	plus 0 0	goto mfpr_resop	# 7A
+	plus 0 0	goto mfpr_resop	# 7B
+	plus 0 0	goto mfpr_resop	# 7C
+	plus 0 0	goto mfpr_resop	# 7D
+	plus 0 0	goto mfpr_resop	# 7E
+	plus 0 0	goto mfpr_resop	# 7F
+
+# KSP while not on the interrupt stack, ISP while on it: SP
+mfpr_ksp:
+	shl psl 5	ncond goto mfpr_ok	# PSL<IS>
+	plus sp 0	argd0 eoi savnz
+mfpr_isp:
+	shl psl 5	nncond goto mfpr_ok
+	plus sp 0	argd0 eoi savnz
+mfpr_sid:
 	and 0407 0407	arg2
 	shl arg2 10	arg2
 	plus arg2 4D2	argd0 eoi savnz
-mfpr_1:
-	minus arg1 1	zcond goto mfpr_ok	# SSP
-	minus arg1 2	zcond goto mfpr_ok	# ESP
-	minus arg1 3	zcond goto mfpr_ok	# USP
-	minus arg1 4	zcond goto mfpr_isp	# ISP
-	minus arg1 8	zcond goto mfpr_ok	# P0BR
-	minus arg1 9	zcond goto mfpr_ok	# P0LR
-	minus arg1 A	zcond goto mfpr_ok	# P1BR
-	minus arg1 B	zcond goto mfpr_ok	# P1LR
-	minus arg1 C	zcond goto mfpr_ok	# SBR
-	minus arg1 D	zcond goto mfpr_ok	# SLR
-	minus arg1 10	zcond goto mfpr_ok	# PCBB
-	minus arg1 11	zcond goto mfpr_ok	# SCBB
-	minus arg1 13	zcond goto mfpr_ok	# ASTLVL
-	minus arg1 15	zcond goto mfpr_ok	# SISR
-	minus arg1 18	zcond goto mfpr_ok	# ICCS
-	minus arg1 19	zcond goto mfpr_12	# NICR: write-only
-	minus arg1 1A	zcond goto mfpr_ok	# ICR
-	minus arg1 1B	zcond goto mfpr_ok	# TODR
-	minus arg1 20	zcond goto mfpr_ok	# RXCS
-	minus arg1 21	zcond goto mfpr_ok	# RXDB
-	minus arg1 22	zcond goto mfpr_ok	# TXCS
-	minus arg1 28	zcond goto mfpr_ok	# ACCS (zero)
-	minus arg1 38	zcond goto mfpr_ok	# MAPEN
-	minus arg1 3D	zcond goto mfpr_ok	# PME
-	minus arg1 40	zcond goto mfpr_ok	# 8600 PAMACC
-	minus arg1 41	zcond goto mfpr_ok	# 8600 PAMLOC
-	minus arg1 42	zcond goto mfpr_ok	# 8600 CSWP
-	minus arg1 45	zcond goto mfpr_ok	# 8600 MDCTL
-	minus arg1 47	zcond goto mfpr_ok	# 8600 MERG
-	minus arg1 4A	zcond goto mfpr_ok	# 8600 EHSR
-
-	minus arg1 12	nzcond goto mfpr_8600	# IPL
-
-	shr psl 10	argd0
-	and argd0 1F	argd0 savnz eoi
-
-# ISP: the SP register while on the interrupt stack
-mfpr_isp:
-	shl psl 5	nncond goto mfpr_ok
-	and E E		crn
-	plus crv 0	argd0 eoi savnz
-
-# the 8600's registers for diagnostics, after all the others (as MTPR's)
-mfpr_8600:
-	minus arg1 43	zcond goto mfpr_ok	# 8600 MDECC
-	minus arg1 44	zcond goto mfpr_ok	# 8600 MENA
-	minus arg1 46	zcond goto mfpr_ok	# 8600 MCCTL
-	minus arg1 4F	zcond goto mfpr_ok	# 8600 ESPD
-	minus arg1 4C	zcond goto mfpr_ok	# 8600 STXCS: console RL02
-	minus arg1 4D	zcond goto mfpr_ok	# 8600 STXDB
-mfpr_12:
+mfpr_resop:
 	plus 0 0	resopflt eoi
 
 mfpr_ok:
+	plus arg1 0	crn
+mfpr_r:
 	plus civ 0	argd0 eoi savnz
 
 #
@@ -1695,10 +1849,19 @@ rei_bad:
 #                                          (arg1, arg2, argd0, arg3, arg4)
 # One engine for both: MOVC3 is MOVC5 with dstlen = srclen and no fill.
 #
+# What is moved is n = MIN(srclen, dstlen) bytes, by longwords once the
+# destination is aligned (its first bytes, and the last ones, singly); then
+# the rest of the destination is filled, the same way. Upwards, unless the
+# destination begins inside the source: then the move goes from the top
+# downwards (the results are the same). The references upwards are not
+# waited for (nw): the next longword is read while one is written.
+#
 # Registers while the move runs:
-#	arg1 srclen left (S), arg2 source (A1), arg3 dstlen left (D),
-#	arg4 destination (A2), argp0 fill, argp1 direction (1 = backward),
-#	argd0 MIN(srclen, dstlen) and argd1 dstlen (backward only).
+#	arg1 srclen (S), arg2 source (A1), arg3 dstlen (D), arg4 destination
+#	(A2), argp0 fill, argp1 direction (1 = downwards), argd1 the bytes
+#	left of n. Upwards the loops run argd0 from minus what they move to 0
+#	and the pointers are already at the end of it, argd1 (when filling,
+#	arg3) without it. S and D change when the n bytes have been moved.
 # A memory management fault or an interrupt in the middle saves them in
 # R0-R5 and sets PSL<FPD> (SRM 5.3: the general registers then hold an
 # implementation-specific state); the PC stays at the opcode. When the
@@ -1706,173 +1869,257 @@ rei_bad:
 # decode and starts at the step after the entry, movcN_fpd:
 #	R0 = dstlen<31:16>'srclen<15:0>    R1 = source
 #	R2 = direction<8>'fill<7:0>        R3 = destination
-#	R4 = dstlen<31:16>'min<15:0>       R5 = PC of the next instruction
-# Every loop does its memory references before it updates the counters, so
-# a resumed loop redoes exactly the iteration that faulted.
+#	R4 = bytes left of n<15:0>         R5 = PC of the next instruction
+# When a fault comes, argd0 may have been counted on past the reference that
+# faulted (the loops go on while it is made): how far the move has come is
+# the address of that reference (cpa) from the pointer it uses.
 #
 movc3:
-	plus 0 0	goto movc3_0
+	plus arg3 0	arg4 goto movc3_0	# destination
 movc3_fpd:
 	plus 0 0	goto movc_resume
 movc3_0:
-	plus arg3 0	arg4			# destination
+	and arg1 FFFF	arg1
 	plus arg1 0	arg3			# dstlen = srclen
-	and 0 0		argp0 goto movc_start	# no fill
+	and 0 0		argp0			# no fill
+	bic F psl	psl
+	bis 4 psl	psl goto movc_start	# srclen = dstlen: Z
 
 movc5:
-	plus 0 0	goto movc5_0
+	and argd0 FF	argp0 goto movc5_0	# fill
 movc5_fpd:
 	plus 0 0	goto movc_resume
 movc5_0:
-	and argd0 FF	argp0			# fill
-movc_start:
 	minus arg1 arg3	savc savnz		# srclen : dstlen (signed words)
 	bic F psl	psl
 	and savpsw D	argd1			# N Z C, V = 0
 	bis argd1 psl	psl
 	and arg1 FFFF	arg1			# ZEXT
 	and arg3 FFFF	arg3
-	minus arg4 arg2	savc			# destination below the source?
-	and savpsw 1	nzcond goto movc_fwd0
-# backward: start at the ends.  m = MIN(srclen, dstlen)
-	and 1 1		argp1
-	plus arg1 0	argd0
-	minus arg3 arg1	nncond goto movc_b0
-	plus arg3 0	argd0
-movc_b0:
+movc_start:
+	plus arg1 0	argd1			# n
+	minus arg3 arg1	nncond goto movc_n
 	plus arg3 0	argd1
-	plus arg2 argd0	arg2
-	plus arg4 arg3	arg4
-	and @movc_save @movc_save	fpdv		# from here faults save the state
-	plus 0 0	goto movc_bwd2
-movc_fwd0:
+movc_n:
+	and @movc_svc @movc_svc	fpdv		# from here faults save the state
+	minus arg4 arg2	argd0
+	minus argd0 argd1	ncond goto movc_near
+movc_fwd:
 	and 0 0		argp1
-	and 0 0		argd0
+# longwords, when there are any and the destination is aligned
+movc_c:
+	minus argd1 4	ncond goto movc_cb
+	and arg4 3	argd0 nzcond goto movc_ca
+	bic 3 argd1	argd0
+	plus arg2 argd0	arg2
+	plus arg4 argd0	arg4
+	and argd1 3	argd1
+	minus 0 argd0	argd0
+movc_cl:
+	plus arg2 argd0	cpuaddr rmem nw
+	plus arg4 argd0	cpuaddr wmem wdm nw
+	plus argd0 4	argd0 nncond goto movc_cb
+	and savpsw 2000	zcond goto movc_cl
+	plus 0 0	goto movc_int		# interrupt pending
+# up to where the destination is aligned (argd0 = its address<1:0>)
+movc_ca:
+	minus 4 argd0	argd0
+	plus arg2 argd0	arg2
+	plus arg4 argd0	arg4
+	minus argd1 argd0	argd1
+	minus 0 argd0	argd0 goto movc_cbl
+# the last bytes, none to three
+movc_cb:
+	plus argd1 0	sync zcond goto movc_cd
+	plus arg2 argd1	arg2
+	plus arg4 argd1	arg4
+	minus 0 argd1	argd0
 	and 0 0		argd1
-	and @movc_save @movc_save	fpdv
-# forward: copy while both lengths are left, then fill
-movc_fwd1:
-	and arg1 arg1	zcond goto movc_fwd2
-	and arg3 arg3	zcond goto movc_fwd2
-	and savpsw 2000	nzcond goto movc_intr	# interrupt pending
-	plus arg2 0	cpuaddr rmem byte
-	plus rmemdat 0	crw
-	plus arg4 0	cpuaddr wmem byte
-	minus arg1 1	arg1
-	plus arg2 1	arg2
-	minus arg3 1	arg3
-	plus arg4 1	arg4 goto movc_fwd1
-movc_fwd2:
-	and arg3 arg3	zcond goto movc_done
-	and savpsw 2000	nzcond goto movc_intr
-	plus argp0 0	crw
-	plus arg4 0	cpuaddr wmem byte
-	minus arg3 1	arg3
-	plus arg4 1	arg4 goto movc_fwd2
-# backward: fill the part of the destination beyond the source from the
-# top, then copy downwards
-movc_bwd2:
-	minus arg1 arg3	nncond goto movc_bwd3	# srclen >= dstlen: copy
-	and savpsw 2000	nzcond goto movc_intr
-	plus argp0 0	crw
-	minus arg4 1	cpuaddr wmem byte
-	minus arg3 1	arg3
-	minus arg4 1	arg4 goto movc_bwd2
-movc_bwd3:
-	and arg3 arg3	zcond goto movc_bwd4
-	and savpsw 2000	nzcond goto movc_intr
-	minus arg2 1	cpuaddr rmem byte
-	plus rmemdat 0	crw
-	minus arg4 1	cpuaddr wmem byte
-	minus arg1 1	arg1
-	minus arg2 1	arg2
-	minus arg3 1	arg3
-	minus arg4 1	arg4 goto movc_bwd3
-movc_bwd4:
-	plus arg2 argd0	arg2			# R1: source + min
-	plus arg4 argd1	arg4			# R3: destination + dstlen
+movc_cbl:
+	plus arg2 argd0	cpuaddr rmem nw byte
+	plus arg4 argd0	cpuaddr wmem wdm nw byte
+	plus argd0 1	argd0 ncond goto movc_cbl
+	plus argd1 0	sync nzcond goto movc_c
+# moved: S or D is used up, or both
+movc_cd:
+	minus arg3 arg1	arg3 ncond goto movc_cs
+	and 0 0		arg1
+	plus arg3 0	nzcond goto movc_fill
 # R0 = srclen left, R1, R3 as above, R2 = R4 = R5 = 0
 movc_done:
-	and 0 0		crn
-	plus arg1 0	crw wreg
-	and 1 1		crn
-	plus arg2 0	crw wreg
-	and 2 2		crn
-	and 0 0		crw wreg
-	and 3 3		crn
-	plus arg4 0	crw wreg
-	and 4 4		crn
-	and 0 0		crw wreg
-	and 5 5		crn
-	and 0 0		crw wreg
-	plus 0 0	eoi
+	plus arg1 0	wr0
+	plus arg2 0	wr1
+	and 0 0		wr2
+	plus arg4 0	wr3
+	and 0 0		wr4
+	and 0 0		wr5 eoi
+movc_cs:
+	minus 0 arg3	arg1 goto movc_done	# the source was the longer one
+#
+# fill arg3 bytes at arg4
+movc_fill:
+	and @movc_svf @movc_svf	fpdv
+	plus argp0 0	crw
+movc_f:
+	minus arg3 4	ncond goto movc_fb
+	and arg4 3	argd0 nzcond goto movc_fa
+	plus argp0 0	zcond goto movc_f0
+	shl argp0 8	argd1
+	bis argd1 argp0	argd1
+	shl argd1 10	argd0
+	bis argd0 argd1	crw
+movc_f0:
+	minus arg4 4	cpuaddr
+	bic 3 arg3	argd0
+	plus arg4 argd0	arg4
+	and arg3 3	arg3
+	minus 0 argd0	argd0
+movc_fl:
+	plus argd0 4	argd0 pop wmem nw nncond goto movc_fb
+	and savpsw 2000	zcond goto movc_fl
+	plus arg4 argd0	arg4 sync goto movc_intf
+movc_fa:
+	minus 4 argd0	argd0
+	plus arg4 argd0	arg4
+	minus arg3 argd0	arg3
+	minus 0 argd0	argd0 goto movc_fbl
+movc_fb:
+	plus arg3 0	sync zcond goto movc_done
+	plus arg4 arg3	arg4
+	minus 0 arg3	argd0
+	and 0 0		arg3
+movc_fbl:
+	plus arg4 argd0	cpuaddr wmem nw byte
+	plus argd0 1	argd0 ncond goto movc_fbl
+	plus arg3 0	sync nzcond goto movc_f
+	plus 0 0	goto movc_done
+#
+# the destination begins above the source by less than n, or anywhere below
+# it (argd0, their distance, is negative then)
+movc_near:
+	plus argd0 0	ncond goto movc_fwd
+	and 1 1		argp1
+# downwards, with the pointers at the start: argd1 bytes are left
+movc_bwd:
+	and @movc_sv1 @movc_sv1	fpdv
+movc_b:
+	plus arg4 argd1	argd0
+	and argd0 3	nzcond goto movc_bb	# not aligned
+	minus argd1 4	argd0 ncond goto movc_bb
+movc_bl:
+	plus arg2 argd0	cpuaddr rmem
+	plus arg4 argd0	cpuaddr wmem wdm	# waited for: then it counts
+	plus argd0 0	argd1
+	and savpsw 2000	nzcond goto movc_int1
+	minus argd1 4	argd0 nncond goto movc_bl
+	plus argd1 0	zcond goto movc_bd
+movc_bb:
+	minus argd1 1	argd0
+	plus arg2 argd0	cpuaddr rmem byte
+	plus arg4 argd0	cpuaddr wmem wdm byte
+	plus argd0 0	argd1 nzcond goto movc_b
+# moved: the pointers after what was moved
+movc_bd:
+	and 0 0		argp1
+	plus arg1 0	argd0
+	minus arg3 arg1	nncond goto movc_be
+	plus arg3 0	argd0
+movc_be:
+	plus arg2 argd0	arg2
+	plus arg4 argd0	arg4 goto movc_cd
 #
 # Resume with PSL<FPD> set: state from R0-R5
 movc_resume:
-	and 0 0		crn
-	and crv FFFF	arg1
-	shr crv 10	arg3
-	and 1 1		crn
-	plus crv 0	arg2
-	and 2 2		crn
-	and crv FF	argp0
-	shr crv 8	argp1
+	and r0 FFFF	arg1
+	shr r0 10	arg3
+	plus r1 0	arg2
+	and r2 FF	argp0
+	shr r2 8	argp1
 	and argp1 1	argp1
-	and 3 3		crn
-	plus crv 0	arg4
-	and 4 4		crn
-	and crv FFFF	argd0
-	shr crv 10	argd1
-	and 5 5		crn
-	plus crv 0	crw
-	and F F		crn wreg		# PC: after the instruction
-	and @movc_save @movc_save	fpdv
-	and argp1 1	nzcond goto movc_bwd2
-	plus 0 0	goto movc_fwd1
+	plus r3 0	arg4
+	and r4 FFFF	argd1
+	plus r5 0	wpc			# PC: after the instruction
+	plus argp1 0	zcond goto movc_rup
+	plus argd1 0	nzcond goto movc_bwd
+	plus 0 0	goto movc_bd		# (interrupted after the last one)
+movc_rup:
+	and @movc_svc @movc_svc	fpdv
+	plus argd1 0	nzcond goto movc_c
+	plus arg3 0	nzcond goto movc_fill
+	plus 0 0	goto movc_done
 #
 # Fault (fpd_vec) or interrupt: state into R0-R5, PSL<FPD>, PC back to the
-# opcode, then the fault or interrupt dispatch.
-# memory management fault:
-movc_save:
-	and 0 0		crn
-	shl arg3 10	arg3
-	bis arg3 arg1	crw wreg		# R0 = dstlen'srclen
-	and 0 0		arg1 goto movc_sv1	# then the fault dispatch
-# interrupt pending:
-movc_intr:
-	and 0 0		crn
-	shl arg3 10	arg3
-	bis arg3 arg1	crw wreg
-	and 1 1		arg1			# then the interrupt dispatch
+# opcode, then the fault or interrupt dispatch (fpd_end).
+# memory management fault filling: argd0 from the address
+movc_svf:
+	minus cpa arg4	argd0
+	plus arg4 argd0	arg4
+	and 0 0		argd1
+	minus arg3 argd0	arg3 goto movc_sv1
+# ... moving upwards: the reference read the source or wrote the
+# destination (the fault parameter<2>, write intent)
+movc_svc:
+	and 71 71	crn
+	and civ 4	nzcond goto movc_svw
+	minus cpa arg2	argd0 goto movc_sv0
+movc_svw:
+	minus cpa arg4	argd0
+movc_sv0:
+	plus arg2 argd0	arg2
+	plus arg4 argd0	arg4
+	minus argd1 argd0	argd1
+# ... downwards, the registers are as they should be
 movc_sv1:
-	and 1 1		crn
-	plus arg2 0	crw wreg		# R1
-	and 2 2		crn
-	shl argp1 8	arg3
-	bis argp0 arg3	crw wreg		# R2 = direction'fill
-	and 3 3		crn
-	plus arg4 0	crw wreg		# R3
-	and 4 4		crn
-	shl argd1 10	arg3
-	bis arg3 argd0	crw wreg		# R4 = dstlen'min
-	and F F		crn
-	plus crv 0	crw			# the next PC...
-	and 5 5		crn wreg		# ...into R5
-	and F F		crn
-	plus opc 0	crw wreg		# PC back to the opcode
-	and 4000 4000	arg3
 	shl arg3 10	arg3
-	bic arg3 psl	psl			# PSL<TP> cleared (SRM 5.4.4:
-	and 800 800	arg3			# an interrupt in the middle of
-	shl arg3 10	arg3			# an instruction clears it, as
-	bis arg3 psl	psl			# a fault does); PSL<FPD>
-	and arg1 arg1	nzcond goto intrq
-	plus 0 0	goto mmflt
+	bis arg3 arg1	wr0			# R0 = dstlen'srclen
+	and 0 0		arg1 goto movc_sv2	# then the fault dispatch
+# interrupt pending, moving upwards (once the last write is made); filling
+movc_int:
+	plus arg2 argd0	arg2 sync
+	plus arg4 argd0	arg4
+	minus argd1 argd0	argd1 goto movc_int1
+movc_intf:
+	and 0 0		argd1
+	minus arg3 argd0	arg3
+movc_int1:
+	shl arg3 10	arg3
+	bis arg3 arg1	wr0
+	and 1 1		arg1			# then the interrupt dispatch
+movc_sv2:
+	plus arg2 0	wr1
+	shl argp1 8	arg3
+	bis argp0 arg3	wr2			# R2 = direction'fill
+	plus arg4 0	wr3
+	plus argd1 0	wr4			# R4 = left of n
+	plus pc 0	wr5 goto fpd_end	# R5 = the next PC
 #
-# 
+# CMPC5 srclen.rw, src1addr.ab, fill.rb, src2len.rw, src2addr.ab
+#                                          (arg1, arg2, argd0, arg3, arg4)
+# CMPC3 len.rw, src1addr.ab, src2addr.ab: CMPC5 with both lengths the same.
+# By longwords while both strings have four bytes left and they are equal
+# (each read goes on beside the counting), then by bytes; what is left of
+# the longer string against the fill character.
 cmpc5:
 	and argd0 FF		argp0	# save fill byte
-	and 0 0			argd0	# two empty strings are equal
+	and arg1 FFFF		arg1
+	and arg3 FFFF		arg3 goto cmpc_l
+cmpc3:
+	plus arg3 0		arg4
+	and arg1 FFFF		arg1
+	plus arg1 0		arg3
+cmpc_l:
+	minus arg1 4		ncond goto cmpc_e
+	minus arg3 4		ncond goto cmpc_e
+	plus arg2 0		cpuaddr rmem
+	plus rmemdat 0		argd0
+	plus arg4 0		cpuaddr rmem
+	minus rmemdat argd0	nzcond goto cmpc_e	# a byte differs
+	minus arg1 4		arg1
+	minus arg3 4		arg3
+	plus arg2 4		arg2
+	plus arg4 4		arg4 goto cmpc_l
+cmpc_e:
+	and 0 0			argd0	# nothing (more) to compare: equal
 	and 0 0			argd1
 
 	# while {tmp1 NEQU 0 } and {tmp3 NEQU 0}
@@ -1884,7 +2131,7 @@ cmpc5_loop1:
 	and rmemdat FF		argd0			# mask byte
 	and arg4 arg4		cpuaddr rmem byte
 	and rmemdat FF		argd1
-	minus argd0 argd1	nzcond goto cmpc5_exit	# not equal
+	minus argd0 argd1	nzcond goto cmpc_regsave	# not equal
 	minus arg1 1	arg1
 	plus arg2 1	arg2
 	minus arg3 1	arg3
@@ -1893,198 +2140,155 @@ cmpc5_loop1:
 	# while {tmp1 NEQU 0 } and {tmp3 EQU 0}
 cmpc5_loop2:
 	and arg1 arg1	zcond goto cmpc5_loop3
-	and arg3 arg3	nzcond goto cmpc5_loop3
 
 	and arg2 arg2		cpuaddr rmem byte
 	and rmemdat FF		argd0
 	and argp0 FF		argd1
-	minus argd0 argd1	nzcond goto cmpc5_exit
+	minus argd0 argd1	nzcond goto cmpc_regsave
 	minus arg1 1		arg1
 	plus arg2 1		arg2 goto cmpc5_loop2
 
 	# while {tmp3 NEQU 0 } and {tmp1 EQU 0}
 cmpc5_loop3:
-	and arg1 arg1	nzcond goto cmpc5_exit
-	and arg3 arg3	zcond goto cmpc5_exit
+	and arg3 arg3	zcond goto cmpc_regsave
 
 	and arg4 arg4		cpuaddr rmem byte	# string 2 against the fill
 	and rmemdat FF		argd1
 	and argp0 FF		argd0
-	minus argd0 argd1	nzcond goto cmpc5_exit
+	minus argd0 argd1	nzcond goto cmpc_regsave
 	minus arg3 1		arg3
 	plus arg4 1		arg4 goto cmpc5_loop3
 
-cmpc5_exit:
-	plus 0 0		goto cmpc_regsave
+cmpc_regsave:
+	plus arg1 0	wr0
+	plus arg2 0	wr1
+	plus arg3 0	wr2
+	plus arg4 0	wr3
+# The condition codes of CMPB on the last two bytes compared (argd0 and
+# argd1, both zero if no byte was): C from the unsigned comparison, N and Z
+# from the signed one (the bytes with their sign bit flipped compare
+# unsigned as the bytes do signed).
+cmpc_cc:
+	minus argd0 argd1	savc
+	xor argd0 80	arg1
+	xor argd1 80	arg2
+	minus arg1 arg2	savnz eoi
 #
-# CALLS arg1,arg2,arg3 (numarg, dst, sp(fake))
+# CALLS numarg.rl, dst.ab (arg1, arg2); CALLG arglist.ab, dst.ab
 #
+# The frame goes onto the stack from the top down, a longword a step (push:
+# the next longword below the last one), and the steps that work out the
+# next ones run while each is written: the argument count (CALLS); then,
+# from a longword boundary, the registers the entry mask names, the highest
+# first; PC, FP and AP; SPA (SP<1:0>) in <31:30>, S (CALLS) in <29>, the
+# mask in <27:16>, PSW<15:5>; and a zero, the condition handler.
+#	argd0	SPA and S, as <15:13>
+#	arg1	AP
 calls:
-	and 2000 2000		argp0	# CALLS
-	and arg2 arg2		cpuaddr rmem word	# the entry mask first
+	plus arg2 0		cpuaddr rmem word	# the entry mask first
 	and rmemdat 3000	nzcond goto call_bad	# <13:12> must be zero
-	plus arg1 0		crw
-	minus arg3 4		cpuaddr wmem long # store numarg on stack
-	minus arg3 4		arg3		# push on stack
-	plus arg3 0		arg1 goto callg_1 # stack pos as AP
-
-#
-# CALLG arg1,arg2,arg3 (arglist, dst, sp(fake))
-#
+	plus sp 0		cpuaddr
+	and rmemdat FFF		mask
+	plus arg1 0		crw push wmem nw	# the argument count
+	and 2000 2000		argd0
+	minus sp 4		arg1 goto callg_1	# AP: it is there
 callg:
-	and 0 0			argp0	# CALLG
+	plus arg2 0		cpuaddr rmem word
+	and rmemdat 3000	nzcond goto call_bad
+	plus sp 0		cpuaddr
+	and rmemdat FFF		mask
+	and 0 0			argd0
 callg_1:
-	and arg3 3		argp1	# 527 stack align bits
-	bic 3 arg3		arg3	# arg3 now aligned stack
-	and arg2 arg2		cpuaddr rmem word # reg mask
-	and rmemdat 3000	nzcond goto call_bad	# <13:12> must be zero
-	and rmemdat FFFF	argd1	# 530 save entry word
-	shl rmemdat 14		arg4	# entry mask left shifted
-	and B B			argd0	# 11 regs
-# save regs
-callg_rloop:
-	and arg4 arg4		nncond goto callg_rloop1 # 533 skip if no save
-
-	plus argd0 0		crn	# set cur_reg_num
-	plus crv 0		crw	# put cur_reg_val in wdata
-	minus arg3 4		cpuaddr wmem long # write to stack
-	minus arg3 4		arg3 		# write to stack
-
-callg_rloop1:
-	shl arg4 1		arg4 zcond goto callg_sreg # getout if empty
-	minus argd0 1		argd0 goto callg_rloop	# sub 539 reg num
-
-# save PC/FP/AP
-callg_sreg:
-	and F F			crn	# 540 PC
-	plus crv 0		crw	# put cur_reg_val in wdata
-	minus arg3 4		cpuaddr wmem long	 # write to stack
-	and D D			crn	# FP
-	plus crv 0		crw	# 544 put cur_reg_val in wdata
-	minus arg3 8		cpuaddr wmem long	 # write to stack
-	and C C			crn	# 546 AP
-	plus crv 0		crw	# put cur_reg_val in wdata
-	minus arg3 C		cpuaddr wmem long	 # 548 write to stack
-
-# create next words to save
-	shl argp1 E		argd0	# 550 stack align in bit 15-14
-	and argd1 FFF		arg4	# only reg mask bit 0-11
-	bis argd0 arg4		argd0	# merge
-	bis argp0 argd0		argd0	# set CALLS/CALLG bit
-	shl argd0 10		argd0	# put in bit 31-16
-	and psl FFE0		arg4
-	bis arg4 argd0		crw	# mask finished
-	minus arg3 10		cpuaddr wmem long # 556
-	and 0 0			crw	# zero longword
-	minus arg3 14		cpuaddr wmem long
-#  give regs new values
-	and D D			crn	# 559
-	minus arg3 14		crw wreg # set FP to SP
-	and E E			crn
-	minus arg3 14		crw wreg # set SP to SP
-	and C C			crn
-	and arg1 arg1		crw wreg # set AP to arglist
-	bic EF psl		psl	# clear psw except T
-	and argd1 8000		zcond goto callg_2 # 566
-	bis psl 80		psl	# set DV
+	and sp 3		argd1 nzcond goto callg_al
 callg_2:
-	and argd1 4000		zcond goto callg_3
-	bis psl 20		psl	# set IV
+	plus 0 0		mnz goto callg_r
 callg_3:
-	and F F			crn
-	plus arg2 2		crw wreg # set PC
-	plus 0 0		eoi	# DONE
+	plus pc 0		crw push wmem nw
+	and rmemdat FFF		argd1
+	bis argd0 argd1		argd1
+	shl argd1 10		argd1
+	plus fp 0		crw push wmem nw
+	and psl FFE0		arg4
+	bis arg4 argd1		argd1
+	bic EF psl		psl	# clear psw except T
+	plus ap 0		crw push wmem nw
+	plus arg2 2		wpc	# the PC: the target is fetched when
+					# the bus is free
+	and rmemdat C000	nzcond goto callg_iv	# the entry's DV, IV
+callg_4:
+	plus argd1 0		crw push wmem nw
+	and 0 0			crw push wmem nw
+	plus cpa 0		wfp
+	plus cpa 0		wsp
+	plus arg1 0		wap eoi
+# a register
+callg_r:
+	plus rm 0		crw push wmem nw goto callg_2
+# the stack pointer is not at a longword: SPA
+callg_al:
+	minus cpa argd1		cpuaddr
+	shl argd1 E		argd1
+	bis argd1 argd0		argd0 goto callg_2
+callg_iv:
+	and rmemdat 4000	zcond goto callg_dv
+	bis psl 20		psl	# set IV
+callg_dv:
+	and rmemdat 8000	zcond goto callg_4
+	bis psl 80		psl goto callg_4	# set DV
 call_bad:
 	plus 0 0		resopflt eoi	# reserved operand fault
 #
-# arg1 is fp on entry
+# RET: the frame at FP, from the bottom up (pop: the next longword above the
+# last one), loaded into the registers while the next steps run.
+#	arg1 its second longword, arg2 that one's <31:16>, SPA'S'0'mask
 ret:
-	plus arg1 4	argd1		# 579 SP now in argd1
-	plus argd1 0	cpuaddr rmem
-	plus rmemdat 0	arg1		# 581 tmp1
+	plus fp 4	cpuaddr rmem
+	plus rmemdat 0	arg1
 	and arg1 FF00	nzcond goto call_bad	# saved PSW<15:8> must be zero
-
-	plus argd1 4	cpuaddr rmem	# 582 fetch AP val from stack
-	and C C		crn		# set AP as dest reg
-	plus rmemdat 0	crw wreg	# write to reg
-
-	plus argd1 8	cpuaddr rmem	# 585 fetch FP val from stack
-	and D D		crn		# set FP as dest reg
-	plus rmemdat 0	crw wreg	# write to reg
-
-	plus argd1 C	cpuaddr rmem	# 588 fetch PC val from stack
-	and F F		crn		# set PC as dest reg
-	plus rmemdat 0	crw wreg	# write to reg
-	plus argd1 10	argd1		# 591 adjust SP
-
-# restore regs
-	shr arg1 10	arg2		# 592 get reg bitmask
-	and arg2 FFF	arg2		# mask out mask
-	and 0 0		arg3		# 594 reg counter
-ret_regs:
-	and arg2 arg2	zcond goto ret_regs1	# getout if no more regs
-	and arg2 1	zcond goto ret_regs2	# more regs but not this
-
-	plus argd1 0	cpuaddr rmem	# 597 fetch val from stack
-	plus arg3 0	crn		# set next reg num
-	plus rmemdat 0	crw wreg	# write to reg
-	plus argd1 4	argd1		# 600 pop from stack
-ret_regs2:
-	plus arg3 1	arg3
-	shr arg2 1	arg2 goto ret_regs
-
-ret_regs1:
-# adjust stack alignment
-	shr arg1 1E	arg2		# 603 stack adj
-	plus argd1 arg2	argd1		# add!
-	shl arg1 2	nncond goto ret_2 # CALLS?
-	plus argd1 0	cpuaddr rmem	# 606 get nargs from stack
-	and rmemdat FF	arg4		# zero extend
-	shl arg4 2	arg4		# get bytes
-	plus argd1 arg4	argd1		# adj stack
-	plus argd1 4	argd1		# pop word
-ret_2:
-	and E E		crn		# 611
-	plus argd1 0	crw wreg
+	shr arg1 10	arg2 pop rmem nw wap
+	and arg2 FFF	maskl
+	and arg1 FF	arg4
 	bic FF psl	psl		# PSW <- the saved one: DV FU IV T, CCs
-	and arg1 FF	arg1
-	bis arg1 psl	psl eoi	# 615
+	bis arg4 psl	psl pop rmem nw wfp
+	plus 0 0	pop rmem nw wpc
+ret_1:
+	plus 0 0	mnz goto ret_r
+	and arg2 C000	nzcond goto ret_spa
+ret_2:
+	and arg2 2000	zcond goto ret_g	# not CALLS
+	plus 0 0	pop rmem		# the argument count
+	and rmemdat FF	arg4			# ... its low byte
+	shl arg4 2	arg4
+	plus cpa arg4	arg4			# past the arguments
+	plus arg4 4	wsp eoi
+ret_r:
+	plus 0 0	pop rmem nw wrm goto ret_1
+ret_g:
+	plus cpa 4	wsp eoi
+# SPA: the stack is as it was before the frame, and so is the count's place
+ret_spa:
+	shr arg2 E	arg4
+	plus cpa arg4	cpuaddr goto ret_2
 #
-# PUSHR arg1=mask, arg2=sp
+# PUSHR mask.rw (arg1): R14 first (SP as it was), R0 last
 pushr:
-	and E E		arg3		# reg count
-	shl arg1 11	arg1
-pushr_1f:
-	and arg1 arg1	zcond goto pushr_end
-	and arg1 arg1	nncond goto pushr_2
-	plus arg3 0	crn
-	minus arg2 4	arg2
-	plus crv 0	crw
-	plus arg2 0	cpuaddr wmem
-pushr_2:
-	minus arg3 1	arg3
-	shl arg1 1	arg1 goto pushr_1f
-pushr_end:
-	and E E		crn
-	plus arg2 0	crw wreg
-popr_end:
+	plus sp 0	cpuaddr
+	and arg1 7FFF	mask zcond goto pushr_e
+pushr_1:
+	plus rm 0	crw push wmem nw
+	plus 0 0	mnz goto pushr_1
+	plus cpa 0	wsp eoi
+pushr_e:
 	plus 0 0	eoi
 #
-# POPR arg1=mask, arg2=sp
+# POPR mask.rw (arg1): R0 first; an SP popped (R14) is lost
 popr:
-	and 0 0		arg3		# reg 0 first
-popr_loop:
-	and arg1 7FFF	arg1 zcond goto pushr_end # no more regs to pop
-	and arg1 1	zcond goto popr_1f	# no pop
-
-	plus arg2 0	cpuaddr rmem
-	plus arg3 0	crn
-	plus rmemdat 0	crw wreg
-	plus arg2 4	arg2
-
-popr_1f:
-	shr arg1 1	arg1
-	plus arg3 1	arg3 goto popr_loop
+	minus sp 4	cpuaddr
+	and arg1 7FFF	maskl zcond goto pushr_e
+popr_1:
+	plus 0 0	pop rmem nw wrm
+	plus 0 0	mnz goto popr_1
+	plus cpa 4	wsp eoi
 #
 # FFC/FFS	rl,rb,wb,wl (arg1,arg2,argp0,argp1)
 ffs:	bis 1 psl	psl goto ff_in
@@ -2119,10 +2323,21 @@ ff_zero:
 # LOCC, SKPC char.rb, len.rw, addr.ab (arg3, arg1, arg2): the first byte
 # equal to char (LOCC) or not equal to it (SKPC). R0 = the bytes left, that
 # one included (0 if none), R1 = its address (the end if none); N = 0,
-# Z = (R0 = 0), V = C = 0. The length is unsigned.
+# Z = (R0 = 0), V = C = 0. The length is unsigned. Four bytes at a time
+# (argd0 four times the character) up to the longword that has it.
 locc:
 	and arg3 FF	arg3	# ensure zero-extended
 	and arg1 FFFF	arg1	# the length, unsigned
+	shl arg3 8	arg4
+	bis arg3 arg4	arg4
+	shl arg4 10	argd0
+	bis arg4 argd0	argd0
+locc_l:
+	minus arg1 4	ncond goto locc_2
+	plus arg2 0	cpuaddr rmem
+	eqb rmemdat argd0	nzcond goto locc_2	# one of them is
+	minus arg1 4	arg1
+	plus arg2 4	arg2 goto locc_l
 locc_2:
 	and arg1 arg1	zcond goto locc_1	# zero len
 	plus arg2 0	cpuaddr rmem byte
@@ -2133,6 +2348,16 @@ locc_2:
 skpc:
 	and arg3 FF	arg3
 	and arg1 FFFF	arg1
+	shl arg3 8	arg4
+	bis arg3 arg4	arg4
+	shl arg4 10	argd0
+	bis arg4 argd0	argd0
+skpc_l:
+	minus arg1 4	ncond goto skpc_2
+	plus arg2 0	cpuaddr rmem
+	xor rmemdat argd0	nzcond goto skpc_2	# one of them is not
+	minus arg1 4	arg1
+	plus arg2 4	arg2 goto skpc_l
 skpc_2:
 	and arg1 arg1	zcond goto locc_1
 	plus arg2 0	cpuaddr rmem byte
@@ -2561,11 +2786,8 @@ crc_s1:
 	plus argp0 0	arg1 goto fpd_end
 
 locc_1:
-	and 0 0		crn
-	plus arg1 0	crw wreg savnz	# save final len
-	and 1 1		crn
-	plus arg2 0	crw wreg	# save final addr
-	plus 0 0	eoi
+	plus arg1 0	wr0 savnz	# save final len
+	plus arg2 0	wr1 eoi		# save final addr
 #
 # INSQUE arg1,arg2 (entry,pred). Every location written after the first
 # write is checked for write access before anything is written (the SRM's
@@ -3071,45 +3293,6 @@ bpt_1:	and 0 0		argp1		# end in scb_common
 	shl arg1 10	arg1
 	and psl FFFF	arg2
 	bis arg1 arg2	arg1 goto scb_common2
-#
-# CMPC3 len,src1,src2
-cmpc3:
-	plus arg3 0	arg4
-	and 0 0		argd0
-	and 0 0		argd1
-
-cmpc3_loop:
-	plus arg1 0	zcond goto cmpc3_done
-	plus arg2 0	cpuaddr rmem byte
-	and rmemdat FF	argd0
-	plus arg4 0	cpuaddr rmem byte
-	and rmemdat FF	argd1
-	minus argd0 argd1 nzcond goto cmpc3_done
-	minus arg1 1	arg1
-	plus arg2 1	arg2
-	plus arg4 1	arg4 goto cmpc3_loop
-
-cmpc3_done:
-	plus arg1 0	arg3 goto cmpc_regsave
-
-cmpc_regsave:
-	and 0 0		crn
-	plus arg1 0	crw wreg
-	and 1 1		crn
-	plus arg2 0	crw wreg
-	and 2 2		crn
-	plus arg3 0	crw wreg
-	and 3 3		crn
-	plus arg4 0	crw wreg
-# The condition codes of CMPB on the last two bytes compared (argd0 and
-# argd1, both zero if no byte was): C from the unsigned comparison, N and Z
-# from the signed one (the bytes with their sign bit flipped compare
-# unsigned as the bytes do signed).
-cmpc_cc:
-	minus argd0 argd1	savc
-	xor argd0 80	arg1
-	xor argd1 80	arg2
-	minus arg1 arg2	savnz eoi
 #
 # Decimal string instructions (SRM chapter 3: the results, the condition
 # codes and the registers). The decimal unit
@@ -4550,7 +4733,7 @@ NOP	rl#0,rl#0		lbl=add				# 01
 REI	rl#(sp)+,rl#(sp)+,wl#pc	lbl=rei wback			# 02
 #
 BPT	rl#0		lbl=bpt					# 03
-RET	rl#fp			lbl=ret				# 04
+RET	rl#0			lbl=ret				# 04
 RSB	rl#(sp)+,wl#pc	lbl=mov wback				# 05
 LDPCTX	rl#0		lbl=ldpctx				# 06
 SVPCTX	rl#0		lbl=svpctx				# 07
@@ -4739,8 +4922,8 @@ INCW	mw,rl#1		lbl=add setnz setc setv use16 wback intov	# b6
 DECW	mw,rl#1		lbl=sub setnz setv setc use16 wback intov	# b7
 BISPSW	rw		lbl=bispsw				# b8
 BICPSW	rw		lbl=bicpsw				# b9
-POPR	rw,rl#sp	lbl=popr				# ba
-PUSHR	rw,rl#sp	lbl=pushr				# bb
+POPR	rw		lbl=popr				# ba
+PUSHR	rw		lbl=pushr				# bb
 CHMK	rw		lbl=chmk				# bc
 CHME	rw		lbl=chme				# bd
 CHMS	rw		lbl=chms				# be
@@ -4773,7 +4956,7 @@ INCL	ml,rl#1		lbl=add setnz setc setv wback intov		# d6
 DECL	ml,rl#1		lbl=sub setnz setv setc wback intov 		# d7
 ADWC	rl,ml		lbl=adwc setnz wback intov			# d8
 SBWC	rl,ml		lbl=sbwc setnz wback intov			# d9
-MTPR	rl,rl		lbl=mtpr setnz				# da
+MTPR	rl,rl		lbl=mtpr setnz setv			# da
 MFPR	rl,wl		lbl=mfpr wback setnz clv		# db
 MOVPSL	wl		lbl=movpsl wback			# dc
 PUSHL	rl,wl#-(sp)	lbl=mov setnz clv wback			# dd
@@ -4809,8 +4992,8 @@ CVTLB	rl,wb	lbl=cvtlb setnz clc wback intov			# f6
 ASHP	0rb,1rw,2ab,3rb,4rw,5ab	lbl=ashp			# f8
 CVTLP	0rl,1rw,2ab	lbl=cvtlp				# f9
 #
-CALLG	ab,ab,rl#sp	lbl=callg 				# fa
-CALLS	rl,ab,rl#sp	lbl=calls 				# fb
+CALLG	ab,ab		lbl=callg 				# fa
+CALLS	rl,ab		lbl=calls 				# fb
 #
 XFC	rl#0	lbl=xfc						# fc
 RESIN	rl#0	lbl=resinflt					# ff

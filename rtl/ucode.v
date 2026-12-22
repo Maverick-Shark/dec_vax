@@ -121,9 +121,21 @@ module ucode(
 	output			s_probe,
 	output			s_xpush,
 	output			s_cmsz,		/* ALU at the compatibility mode operand size */
+	/* (the names below: mkucode.awk, "the microcode step ROM") */
+	output			s_sync,		/* no reference may be in progress */
+	output			s_wdm,		/* store data: the longword read */
+	output			s_mlo,		/* the register mask, lowest first */
+	output [5:0]		s_rd,		/* the register a step writes */
+	output [1:0]		s_amode,	/* the reference's address: 1 4 below, 2 4 above */
+	output			s_nw,		/* the reference is not waited for */
+	output			s_ersm,		/* its left operand: the mask's register */
 
 	output [15:0]		s_const,
 	output [15:0]		s_addr,
+	/* the word read: the register its crv reads, and whether its ures is
+	   the reference's address */
+	output [5:0]		s_rs,
+	output			s_cpa,
 	/* the word read (its operands being selected): an unconditional
 	   goto, and its target */
 	output			s_nugoto,
@@ -150,7 +162,7 @@ parameter	I_ROM_WIDTH = 64;
 parameter	I_ROM_ADDRS = 512;
 parameter	A_ROM_WIDTH = 64;
 parameter	A_ROM_ADDRS = 512;
-parameter	S_ROM_WIDTH = 72;
+parameter	S_ROM_WIDTH = 88;
 parameter	S_ROM_ADDRS = 4096;
 
 	(* ramstyle = "M10K" *)
@@ -199,11 +211,16 @@ parameter	S_ROM_ADDRS = 4096;
 	 * selected (s_eload); so while one step executes, the RAM can read the
 	 * next and the CPU select that one's operands (cpu.v, EXEC).
 	 */
-	reg [44:0]	ucstep_e;	/* bits 52:12 and 3:0 of the word */
+	reg [47:0]	ucstep_e;	/* bits 55:12 and 3:0 of the word */
+	reg [8:0]	ucstep_x;	/* bits 86:78 */
+	reg		ucstep_m;	/* crv is the register mask's (rm) */
 	always @(posedge clk)
-		if (s_eload)
-			ucstep_e <= { ucstep_data[52:12], ucstep_data[3:0] };
-	wire [52:0]	ue = { ucstep_e[44:4], 8'd0, ucstep_e[3:0] };
+		if (s_eload) begin
+			ucstep_e <= { ucstep_data[55:12], ucstep_data[3:0] };
+			ucstep_x <= ucstep_data[86:78];
+			ucstep_m <= ucstep_data[77];
+		end
+	wire [55:0]	ue = { ucstep_e[47:4], 8'd0, ucstep_e[3:0] };
 
 	assign s_op = ue[3:0];
 	assign s_fop = ucstep_data[3:0];
@@ -235,7 +252,16 @@ parameter	S_ROM_ADDRS = 4096;
 	assign s_xpush = ue[39];	// exception/interrupt frame push
 	assign s_addr = { 4'b0, ue[51:40] };	// goto: 4096 steps
 	assign s_cmsz = ue[52];		// ALU at the compat mode operand size
+	assign s_sync = ue[53];		// waits for the reference in progress
+	assign s_wdm = ue[54];		// store data: the longword read
+	assign s_mlo = ue[55];		// the register mask: lowest first
+	assign s_rd = ucstep_x[5:0];	// the register written: <5:4> 1 this one
+	assign s_amode = ucstep_x[7:6];	// 1 push, 2 pop: the address -4, +4
+	assign s_nw = ucstep_x[8];	// the reference is not waited for
+	assign s_ersm = ucstep_m;
 	assign s_const = ucstep_data[71:56];
+	assign s_rs = ucstep_data[77:72];
+	assign s_cpa = ucstep_data[87];
 	assign s_nugoto = ucstep_data[23] && !ucstep_data[16] &&
 	    !ucstep_data[17] && !ucstep_data[20] && !ucstep_data[21] &&
 	    ucstep_data[29:26] != 4'd14;

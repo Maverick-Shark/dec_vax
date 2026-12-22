@@ -201,7 +201,10 @@ static void tick() {
 	int h = R->tb_top__DOT__sys__DOT__cpu_halted;
 	if (!h) nrun++;
 	int st = R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__state;
-	if (st == 10 && state_d != 10) ninst++;
+	// S_DECODE is one clock an instruction, but for one that first takes the
+	// longword its branch displacement is in (br_load)
+	int dec = st == 10 && !R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__br_load;
+	if (dec) ninst++;
 	// EXCTRACE: every entry into the CPU's fault microcode (XFAULT): 2 reserved
 	// operand, 4 memory management, 5 kernel stack not valid, 7 reserved
 	// instruction; and every halt
@@ -277,7 +280,7 @@ static void tick() {
 		sprof_cyc[st & 0xff]++;
 		if (st != state_d) sprof_ent[st & 0xff]++;
 	}
-	if (prof_on && st == 10 && state_d != 10 && !h) {
+	if (prof_on && dec && !h) {
 		if (prof_last >= 0) {
 			prof_cyc[prof_last] += cycles - prof_t;
 			prof_cnt[prof_last]++;
@@ -293,7 +296,7 @@ static void tick() {
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__oldpc);
 	static int itr_regs = getenv("ITRACE_REGS") ? 1 : 0;
 	static int itr_cyc = getenv("ITRACE_CYC") ? 1 : 0;
-	if (itr && st == 10 && state_d != 10 && cycles >= itr_from) {
+	if (itr && dec && cycles >= itr_from) {
 		if (itr_cyc)		// ITRACE_CYC: the clock count first
 			fprintf(itr, "%llu ", (unsigned long long)cycles);
 		fprintf(itr, "%08X %08X %02X",

@@ -35,4 +35,5 @@
 `define	ALU_ASR		4'd8
 `define	ALU_MUL		4'd9
 `define	ALU_DIV		4'd10
+`define	ALU_EQB		4'd11	/* bytes equal: 1 in each byte where they are */
 `define	ALU_EDIV	4'd12	/* DIV of a quadword, its high longword in `hi' */
