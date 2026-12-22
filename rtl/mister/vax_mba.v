@@ -387,6 +387,12 @@ module vax_mba #(
 	                        sr_mappe | sr_rds | sr_istmo | ab_cr;
 	wire        abort_now = ab_imm | sr_mbexc | sr_mdpe;
 	reg         ab_flush;            // an aborting read empties its silo
+	// ... and has: a tape's record shorter than the byte count ends this
+	// way, and all of it goes to memory (what the byte counter does not
+	// take, the odd byte of a last word, stays there)
+	wire        ab_empty  = !ab_flush || ab_imm ||
+	                        (qm == 8'd0 && (sb_zero ||
+	                         (s_n == 6'd0 && rbytes == 2'd0)));
 	wire  [6:0] w_occ = {1'b0, s_n} + {5'd0, wbytes};   // write: in the
 	                                 // silo and the output buffer
 
@@ -695,7 +701,8 @@ module vax_mba #(
 					// the in-flight memory command (and a read's silo
 					// being emptied), then the drive's EBL (or its OCC
 					// down): DT END, aborted (TD 4.5.4)
-					if (!m_busy && (ebl_end || x_ebl || !x_occ)) begin
+					if (!m_busy && ab_empty &&
+					    (ebl_end || x_ebl || !x_occ)) begin
 						sr_dtabt  <= 1'b1;
 						sr_dtcomp <= 1'b1;
 						sr_dtbusy <= 1'b0;
