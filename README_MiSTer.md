@@ -611,9 +611,55 @@ core about 20 of its 20 ns clocks. So on this program the core has gone past
 the machine it is modelled on, by 40 %; how far depends on the program -
 what the 8600 does better is what its four boxes do at the same time (simple
 instructions in registers, one after the other), and floating point with its
-optional accelerator. The speed is not adjustable: a program that times
-itself by counting instructions finds something nearer an 8650 (9 433
-Dhrystones, by a posting of the time).
+optional accelerator. A program that times itself by counting instructions
+finds something nearer an 8650 (9 433 Dhrystones, by a posting of the time) -
+or an 8600, if the OSD says so:
+
+**A VAX 8600's speed.** With the OSD's *CPU Speed* at *VAX 8600* every
+instruction waits, before it is decoded, for the time it took longer on the
+real machine (the state `S_GOV` in `rtl/cpu.v`; the times are next to each
+instruction in `rtl/ucode.def`, `time=`). A clock divided down would not do:
+the core is only a little faster than an 8600 at simple instructions and
+much faster at others, so a program full of multiplications would still run
+at twice the 8600's speed, and one without them at less than it.
+
+DEC never published how long each instruction takes. But in 1986 John Mashey
+of MIPS timed [eight small integer programs](https://groups.google.com/g/net.arch/c/PnW-PqJeRaA),
+the Stanford suite, on an 8600 like this one, without the floating point
+accelerator, and Dhrystone was timed on another. The same programs, compiled
+with 4.3BSD's `cc -O` and run on the core with every instruction counted,
+give nine equations for four unknowns: what the 8600 took longer for a simple
+instruction (2 of the core's 20 ns clocks), a branch (8: the 8600 waited for
+the condition codes at the end of its pipeline), CALLS or RET (36), and a
+multiplication (100: microcode, without the accelerator). With those all
+nine take what they took on the 8600 to within 5 %:
+
+| Program | A VAX 8600, 1986 | The core, *Full* | The core, *VAX 8600* |
+|---|---|---|---|
+| Perm | 0.63 | 0.449 | 0.624 |
+| Towers | 0.63 | 0.455 | 0.614 |
+| Queens | 0.27 | 0.199 | 0.265 |
+| Intmm | 0.73 | 0.282 | 0.729 |
+| Puzzle | 2.96 | 2.389 | 2.825 |
+| Quick | 0.31 | 0.237 | 0.313 |
+| Bubble | 0.44 | 0.372 | 0.448 |
+| Tree | 0.69 | 0.475 | 0.688 |
+| Dhrystone 1.1 | 0.467 (6 423 a second) | 0.333 (9 009) | 0.485 (6 185) |
+| Mm (floating point) | 1.37 | 0.531 | 1.165 |
+| FFT (floating point) | 1.42 | 1.056 | 1.646 |
+
+(Seconds; Dhrystone's are for 3 000 passes.) The last two are floating point
+programs of the same suite. They do not agree with each other - one says the
+8600's floating point microcode was slower than the other can bear - and the
+core's figures are in between. For the instructions that none of the programs
+uses, the privileged ones for instance, the core adds what it does on
+average to the others: some 40 %. DEC gave the average itself in the
+*Digital Technical Journal*'s issue on the 8600 (August 1985): the design
+went from the 11/780's ten cycles an instruction to six, of 80 ns.
+
+Operating systems measure the processor when they boot, to know how long
+their delay loops are; that is why the option is only taken when the CPU is
+reset. The disks, the clock and the terminal always run at their own speed.
 
 ## Memory: the SDRAM module
 
@@ -857,6 +903,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Load Address | `0x00001000` (default), `0x00000000`, `0x00000200`, `0x00010000` |
 | Start Address | *Load address*, or `0x00000200` - DEC stand-alone diagnostics load at 0 and start at 200h |
 | Autostart | After a load, types `FR<start address><CR>G` into the monitor (*Boot* always starts, whatever this says) |
+| CPU Speed | *Full* (default): as fast as the core goes, from 1.2 to 2.6 times a real VAX 8600. *VAX 8600*: each instruction takes the time it took on one (see *A VAX 8600's speed*). Taken when the CPU is reset: the *Reset* entries, a *Load Program* or a *Boot* after changing it |
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
 | Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
@@ -2816,21 +2863,38 @@ unaligned stacks, PUSHR and POPR, CASE, queues, floating point of the four
 formats, packed decimal, code that changes itself before an REI, in user
 mode CHMx, in kernel mode a few processor registers, software interrupts and
 SVPCTX with LDPCTX - that write condition codes and registers into a log as
-they go. Around each one
+they go. There are pieces of PDP-11 code too, entered with an REI into
+compatibility mode and left by one of its exceptions: loops, subroutines,
+RTI and RTT, instructions changed just before they are executed, a word at an
+odd address now and then. And PROBER, PROBEW and references that the current
+mode - the program also goes to executive, supervisor and user mode for a
+while - may not be allowed to make, to 32 pages with every protection code,
+valid and not valid: the fault's parameter and the registers it put back are
+logged. Around each program
 (`fuzz.inc`) the interval timer interrupts every 40 to 500 us, at random, and
-takes some of the program's pages away - its data, its stack, its code:
-invalid or read-only -, and the fault handler gives them back. So nearly
+takes some of the program's pages away - its data, its stack (in P1), its
+code: invalid, or with any protection -, and the fault handler gives them
+back. So nearly
 every reference of every instruction faults now and then and is made again,
 and the string instructions are stopped in the middle. None of that may
 show: the program must leave the same registers, memory, stacks and log as on
 the reference simulator. A third of them run with PSL\<T\> set, a trace
 fault after every instruction.
 
+Half of them run while the disk works. The reference simulator knows nothing
+of it; on the core an RP07 is read all the time (or written, on some), a
+transfer of any length to anywhere in a buffer started by the interrupt at the
+end of the one before. What comes must be what the disk has, and two
+longwords right before and right after the transfer's memory, mostly in the
+same lines of the cache, are incremented by the timer's handler meanwhile:
+none of the increments may be lost.
+
 On the PC (and `software/fuzztest.bin` on the board, below):
 
 ```
 make -C sim cputb
 python3 tests/fuzz/fuzz.py 1 1000          # the programs of seeds 1 to 1000
+python3 tests/fuzz/fuzz.py -d 2 1 1000     # all of them with the disk read and written
 python3 tests/fuzz/fuzz.py -k string,call -t 40 -w bad 1 200
                                            # strings and calls only, an interrupt every
                                            # 40 us, the sources of what fails kept in bad/
@@ -2854,30 +2918,36 @@ test - DEC's EVKAA and EVKAB among them - had passed, on the board too:
   VAX/VMS did not boot), and a MOVC3 going downwards, interrupted after its
   very last byte, went on for ever when it was resumed (`t103_movcres`).
 
-With those fixed, some 8 000 programs - about 1 500 million clocks, half a
-minute of the board - run without a difference.
+With those fixed, some 10 000 programs - about 2 400 million clocks, three
+quarters of a minute of the board - run without a difference. PDP-11 code,
+protections and the disk came later and found nothing new.
 
 `software/fuzztest.bin` is 40 such programs for the core itself. Each is run
 100 times, the first with the interrupts it was written with, then with
 others every time; what it leaves (the log, the data, the stacks, each
 reduced to a longword) must always be what the reference simulator left. It
 tests on the FPGA what the simulation cannot: that all of this still holds
-with the real clock, the real SDRAM and the logic Quartus made.
+with the real clock, the real SDRAM and the logic Quartus made. If an image
+is mounted on *RP07 Unit 0*, any image, its first 16 sectors are read all the
+while, as above; it is never written.
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (as for `mmutest.bin`).
 2. *Load Program* -> `fuzztest.bin`. A dot for each pass over the 40
-   programs, three or four a second:
+   programs, two or three a second; with a disk about one, since each
+   program waits for its last transfer:
 
 ```
 Random VAX programs (tests/fuzz): 40, each run 100 times with other timer
 interrupts and page faults, checked against what a VAX 8600 reference
 simulator left. A dot is a pass over all of them.
+The disk on DRA0 (RP07 Unit 0) is read meanwhile, never written.
 
 ..................................................
 ..................................................
 
 Runs: 4000   Failed: 0
+Disk transfers: 5123
 All tests passed.
 End of the random programs.
 00000006
@@ -2885,9 +2955,9 @@ End of the random programs.
 ```
 
 A run that ends otherwise prints a line such as `program 23, pass 7: data
-stacks` (what differs: the log, the data, the stacks) and goes on. That line
-is what to send me; `python3 tests/fuzz/fuzz.py -n 80 23 1` runs the same
-program in simulation. `python3 tests/fuzz/mkfuzztest.py -s 1000 -c 100 -p 500
+stacks` (what differs: the log, the data, the stacks, or what came from the
+disk) and goes on. That line is what to send me; `python3 tests/fuzz/fuzz.py
+-n 80 23 1` runs the same program in simulation. `python3 tests/fuzz/mkfuzztest.py -s 1000 -c 100 -p 500
 -o software/fuzz2.bin` makes another file, with other programs and more
 passes.
 
@@ -2945,6 +3015,8 @@ make -C sim dqma                 # full system, SDRAM byte masks on A11/A12 (128
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
+CPU8600=1 python3 tests/mmu/run.py # the same at a VAX 8600's speed (the OSD's CPU Speed);
+                                 # CPU8600=1 also before sim/obj/Vtb_top and fuzz.py
 python3 tests/mmu/run_sys.py tests/mmu/t53_mbard.s tests/mmu/t54_mbawr.s
                                  # disk tests on the full system (cache, SDRAM controller)
 DISK0=rp07.dsk DISK1=pattern:ro sim/obj/Vtb_top prog.bin 0 ""   # with disk images
