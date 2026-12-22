@@ -78,6 +78,15 @@ scbfill:
 	clrl	r9
 
 ; ------------------------------------------- after initialization
+; (on the board suite an UNJAM of the test before, t51, may be only
+; milliseconds ago: its adapter init is waited for)
+	movl	#^x100000, r0
+init_w:	bicl3	#^xFFF8FFFF, @#CNFGR, r1
+	cmpl	r1, #^x00010000
+	beql	init_ok
+	sobgtr	r0, init_w
+init_ok:
+	clrq	r0
 	movl	@#CNFGR, (r11)+		; 00010028: UBIC, adapter code 28
 	movl	@#UACR, (r11)+		; 0
 	movl	@#UASR, (r11)+		; 0
