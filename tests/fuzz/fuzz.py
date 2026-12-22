@@ -7,11 +7,13 @@ simulator, compared.
         first, count    seeds (default 1, 100)
         -j n            programs at a time (default: the processors)
         -k kind[,kind]  only programs made of these: alu string call branch
-                        loop stack mem queue sys bits float dec
+                        loop stack mem queue sys bits float dec cmode prot
         -m mode         kernel, user, ktrace, utrace (default: by the seed)
         -t us           the interval timer's period, 0 none (default: by the
                         seed)
         -n items        the program's length (default 150)
+        -d n            the disk's transfers beside the programs, on the RTL:
+                        0 none, 1 read, 2 written too (default: by the seed)
         -w dir          keep the sources of the programs that fail there
         -s              write the program of seed "first" to stdout, no run
         -x              run seed "first" and show the instructions that led
@@ -59,7 +61,7 @@ S0 = 0x80000000
 SIZES = {'b': 1, 'w': 2, 'l': 4, 'q': 8, 'o': 16, 'f': 4, 'd': 8, 'g': 8,
          'h': 16}
 KINDS = ('alu', 'string', 'call', 'branch', 'loop', 'stack', 'mem', 'queue',
-         'sys', 'bits', 'float', 'dec')
+         'sys', 'bits', 'float', 'dec', 'cmode', 'prot')
 
 # name, operands: r w m a and the data type; the arithmetic of any program
 ALU = []
@@ -94,7 +96,8 @@ CC = ('bneq', 'beql', 'bgtr', 'bleq', 'bgeq', 'blss', 'bgtru', 'blequ', 'bvc',
 class Prog:
     """One random program: self.text() is its source."""
 
-    def __init__(self, seed, kinds=None, mode=None, timer=None, items=150):
+    def __init__(self, seed, kinds=None, mode=None, timer=None, items=150,
+                 dma=None):
         self.r = random.Random(seed)
         r = self.r
         self.seed = seed
@@ -116,6 +119,10 @@ class Prog:
         self.nproc = r.randint(3, 8)
         self.proclog = {}
         self.x_ok = False       # r9 holds an index
+        self.ptab = None        # there is PDP-11 code
+        # the disk at the same time, on the RTL: 1 read, 2 written too
+        self.dma = random.Random(~seed).choice((0, 0, 1, 2)) if dma is None \
+            else dma
         # packed decimal constants: the digits, the sign
         self.decs = []
         for i in range(24):
@@ -789,10 +796,10 @@ class Prog:
         r = self.r
         k = r.random()
         if k < 0.1:
-            # a page that is there (whatever the timer did to it), one that
-            # is not
-            a = '@#^x%X' % r.choice((self.addr(8), self.addr(8), 0x80100000,
-                                     0x00200000, 0xC0000000))
+            # pages that are not there (prot: some that are; what the timer
+            # may have done to the program's own would show)
+            a = '@#^x%X' % r.choice((0x80100000, 0x00200000, 0xC0000000,
+                                     0x7FFFE1F0, 0x40000000))
             self.ins('prober\t#%d, #%d, %s' % (r.randint(0, 3), r.randint(1, 9),
                                                a), 8)
         elif self.user:
@@ -1009,12 +1016,312 @@ class Prog:
             p += [r.choice((0x45, 0x46)), r.randint(1, min(chars, 20))]
         return p + [0]
 
+    # --------------------------------------------- protections, access modes
+    def paddr(self, n=1):
+        """An address in one of the pages with their own protection, n bytes
+        inside the page."""
+        r = self.r
+        a = 0x40000 + 512 * r.randint(0, 31) + r.choice((
+            0, 512 - n, r.randint(0, 512 - n)))
+        return a + (S0 if r.random() < 0.5 else 0)
+
+    def prot(self):
+        """PROBER and PROBEW of those pages, or an access to one, which the
+        current mode may not be allowed to make."""
+        r = self.r
+        if r.random() < 0.4:
+            n = r.choice((1, 1, 4, r.randint(1, 512), r.randint(1, 1500)))
+            a = min(self.paddr() & 0x7FFFFFFF, 0x44000 - n)
+            a += S0 if r.random() < 0.5 else 0
+            self.ins('probe%s\t#%d, #%d, @#^x%X' % (r.choice('rw'), r.randint(0, 3),
+                                                    n, a), 9)
+            self.psl(1.0)
+            return
+        go = self.label()
+        self.ins('movab\t%s, @#S0+resume' % go, 10)
+        op, *specs = r.choice((
+            ('movb', 'rb', 'P'), ('movw', 'rw', 'P'), ('movl', 'rl', 'P'),
+            ('movq', 'rq', 'P'), ('movl', 'P', 'wl'), ('movq', 'P', 'wq'),
+            ('movb', 'P', 'wb'), ('tstl', 'P'), ('tstw', 'P'), ('tstb', 'P'),
+            ('clrl', 'P'), ('clrb', 'P'), ('clrq', 'P'), ('incl', 'P'),
+            ('decw', 'P'), ('incb', 'P'), ('addl2', 'rl', 'P'),
+            ('bisb2', 'rb', 'P'), ('xorw2', 'rw', 'P'), ('subl3', 'rl', 'rl', 'P'),
+            ('addl3', 'P', 'rl', 'wl'), ('cmpl', 'rl', 'P'), ('cmpb', 'P', 'rb'),
+            ('mcoml', 'rl', 'P'), ('movzbl', 'P', 'wl'), ('mull2', 'rl', 'P'),
+            ('rotl', '#7', 'P', 'wl'), ('pushl', 'P'), ('bitw', 'rw', 'P')))
+        n = {'b': 1, 'w': 2, 'l': 4, 'q': 8}[
+            [c for c in op.replace('movzbl', 'b') if c in 'bwlq'][-1]]
+        used, ops = set(), []
+        for s in specs:
+            if s == 'P':
+                k = r.random()
+                a = self.paddr(n)
+                if k < 0.4 or 'r8' in used:
+                    ops.append(('@#^x%X' % a, 5))
+                else:
+                    used.add('r8')
+                    self.ins('movl\t#^x%X, r8' % a, 7)
+                    ops.append((r.choice(('(r8)', '(r8)+')), 1))
+            elif s[0] == '#':
+                ops.append((s, 1))
+            else:
+                ops.append(self.opnd(s, used))
+        self.ins('%s\t%s' % (op, ', '.join(t for t, _ in ops)),
+                 2 + sum(x for _, x in ops))
+        self.put(go)
+        if op == 'pushl':
+            # (pushed or not)
+            self.ins('movl\tr10, sp', 3)
+            self.out.insert(-3 if self.out[-3][0].startswith('\tpushl') else -3,
+                            ('\tmovl\tsp, r10', 3))
+        self.nlog += 4 * self.mult
+        self.drift = {'r6': 999, 'r7': 999}
+        self.psl(1.0)
+
+    def other_mode(self):
+        """A kernel mode program goes to another mode for a while."""
+        r = self.r
+        m = r.randint(1, 3)
+        body, ret = self.label(), self.label()
+        self.ins('mtpr\t#%s, #%d' % (('S0+^x1E400', 'S0+^x1E800', 'USTKV')[m - 1], m), 8)
+        self.ins('movab\t%s, @#S0+md_pc' % ret, 10)
+        self.ins('movpsl\t@#S0+md_psl', 6)
+        self.ins('bicl2\t#^x40000000, @#S0+md_psl', 10)
+        psl = m << 24 | r.randint(m, 3) << 22 | r.randint(0, 15)
+        if self.mode == 'ktrace':
+            psl |= 16
+        self.ins('pushl\t#^x%X' % psl, 6)
+        self.ins('pushab\t' + body, 6)
+        self.ins('rei', 1)
+        self.put(body)
+        for _ in range(r.randint(1, 6)):
+            if r.random() < 0.6:
+                self.prot()
+            else:
+                self.simple()
+                self.psl()
+        self.ins('chmk\t#^xFFFE', 4)
+        self.put(ret)
+        self.psl(1.0)
+
+    # ---------------------------------------------- PDP-11 compatibility mode
+    # R4 and R5 point into the data (P0's E000-FBFF), SP to a stack above it;
+    # R0-R3 hold any values. pdrift: how far a pointer may have gone (999: it
+    # must be set again); podd: it may be odd.
+    def pop(self, text, words):
+        self.ins(text, 2 * words)
+
+    def ppoint(self, n):
+        self.pop('mov\t#^x%X, r%d' % (self.r.randrange(0xE200, 0xFA00, 2), n), 2)
+        self.pdrift[n], self.podd[n] = 0, False
+
+    def pmem(self, byte, acc):
+        """A PDP-11 memory operand."""
+        r = self.r
+        k = r.random()
+        if k < 0.6:
+            n = r.choice((4, 5))
+            # (a word at an odd address now and then: the odd address abort)
+            if self.pdrift[n] > 120 or self.podd[n] and not byte and \
+                    r.random() < 0.97:
+                self.ppoint(n)
+            d = 1 if byte else 2
+            m = r.random()
+            if m < 0.35 or m < 0.65 and self.pdrift[n] > 100:
+                self.pdrift[n] += d * self.pmult
+                self.podd[n] ^= byte
+                return '(r%d)+' % n, 0
+            if m < 0.65:
+                self.pdrift[n] += d * self.pmult
+                self.podd[n] ^= byte
+                return '-(r%d)' % n, 0
+            if m < 0.75:
+                return '(r%d)' % n, 0
+            x = r.randint(-200, 200)
+            return '%d(r%d)' % (x if byte else x & ~1, n), 1
+        a = r.randrange(0xE100, 0xFB00)
+        a = '^x%X' % (a if byte else a & ~1)
+        if k < 0.7:
+            return '@#' + a, 1
+        if k < 0.8:
+            return a, 1
+        if k < 0.87:
+            return '@%s+%d' % (self.ptab, 2 * r.randint(0, 7)), 1
+        if k < 0.95 and 3 in self.pfree:
+            i = r.randint(1, 6)
+            self.pop('mov\t#%s+%d, r3' % (self.ptab, 2 * i), 2)
+            return r.choice(('@(r3)+', '@-(r3)', '@%d(r3)' % (
+                2 * r.randint(-1, 1)))), 1
+        if acc != 'r' and self.psubs is None:
+            return '@#' + a, 1  # (a subroutine: not over its return address)
+        return r.choice(('(sp)', '%d(sp)' % (2 * r.randint(-8, 8)))), 1
+
+    def popnd(self, byte, acc):
+        r = self.r
+        if r.random() < 0.45:
+            return 'r%d' % r.choice(self.pfree), 0
+        if acc == 'r' and r.random() < 0.3:
+            return '#^x%X' % (self.num(2) if not byte else self.num(1)), 1
+        return self.pmem(byte, acc)
+
+    def psimple(self):
+        r = self.r
+        k = r.random()
+        if k < 0.45:
+            byte = r.random() < 0.35
+            op = r.choice(('mov', 'mov', 'cmp', 'bit', 'bic', 'bis') +
+                          (() if byte else ('add', 'sub', 'add')))
+            a, n = self.popnd(byte, 'r')
+            b, m = self.popnd(byte, 'r' if op in ('cmp', 'bit') else 'm')
+            self.pop('%s%s\t%s, %s' % (op, 'b' if byte else '', a, b), 1 + n + m)
+        elif k < 0.75:
+            byte = r.random() < 0.35
+            op = r.choice(('clr', 'com', 'inc', 'dec', 'neg', 'adc', 'sbc', 'tst',
+                           'ror', 'rol', 'asr', 'asl') +
+                          (() if byte else ('swab', 'sxt')))
+            a, n = self.popnd(byte, 'r' if op == 'tst' else 'm')
+            self.pop('%s%s\t%s' % (op, 'b' if byte else '', a), 1 + n)
+        elif k < 0.88:
+            op = r.choice(('mul', 'div', 'ash', 'ashc', 'xor'))
+            # (an even register is the first of two for MUL, DIV and ASHC)
+            n = r.choice([x for x in self.pfree
+                          if op in ('ash', 'xor') or x | 1 in self.pfree and
+                          not (op == 'div' and x & 1)])
+            if op == 'xor':
+                a, m = self.popnd(False, 'm')
+                self.pop('xor\tr%d, %s' % (n, a), 1 + m)
+            else:
+                a, m = ('#%d' % r.randint(-32, 31), 1) if op[:3] == 'ash' and \
+                    r.random() < 0.7 else self.popnd(False, 'r')
+                self.pop('%s\t%s, r%d' % (op, a, n), 1 + m)
+        elif k < 0.93:
+            # a push and a pop
+            a, m = self.popnd(False, 'r')
+            self.pop('%s\t%s' % (r.choice(('mfpi', 'mfpd')), a) if
+                     r.random() < 0.5 else 'mov\t%s, -(sp)' % a, 1 + m)
+            self.pop(r.choice(('mtpi\tr%d', 'mov\t(sp)+, r%d', 'mtpd\tr%d',
+                               'cmp\t(sp)+, r%d')) % r.choice(self.pfree), 1)
+        else:
+            self.pop(r.choice(('nop', 'clc', 'clv', 'clz', 'cln', 'ccc', 'sec',
+                               'sev', 'sez', 'sen', 'scc')), 1)
+
+    def pbody(self, n):
+        for _ in range(n):
+            self.psimple()
+
+    def pdp11(self, n):
+        """n pieces of PDP-11 code."""
+        r = self.r
+        for _ in range(n):
+            k = r.random()
+            if k < 0.6:
+                self.psimple()
+            elif k < 0.78:
+                # a branch over a few instructions
+                go = self.label()
+                self.pop('%s\t%s' % (r.choice((
+                    'br', 'bne', 'beq', 'bge', 'blt', 'bgt', 'ble', 'bpl', 'bmi',
+                    'bhi', 'blos', 'bvc', 'bvs', 'bcc', 'bcs')), go), 1)
+                self.pbody(r.randint(1, 3))
+                self.put(go)
+                self.pdrift = {4: 999, 5: 999}
+            elif k < 0.84 and len(self.pfree) == 4:
+                # a loop, on R2
+                self.pop('mov\t#%d, r2' % r.randint(1, 9), 2)
+                self.ppoint(4)
+                self.ppoint(5)
+                go = self.label()
+                self.pfree.remove(2)
+                self.pmult = 9
+                self.put(go)
+                self.pbody(r.randint(1, 4))
+                self.pmult = 1
+                self.pfree = [0, 1, 2, 3]
+                self.pop('sob\tr2, ' + go, 1)
+                self.pdrift = {4: 999, 5: 999}
+            elif k < 0.90 and self.psubs is not None:
+                # a subroutine, through PC or R1
+                link = r.choice(('pc', 'pc', 'r1'))
+                name = self.label()
+                self.psubs.append((name, link))
+                self.pop('jsr\t%s, %s%s' % (link, r.choice(('', '@#')), name), 2)
+                self.pdrift = {4: 999, 5: 999}
+            elif k < 0.94:
+                go = self.label()
+                t = 16 if self.mode.endswith('trace') else 0
+                self.pop('mov\t#%d, -(sp)' % (r.randint(0, 15) + t), 2)
+                self.pop('mov\t#%s, -(sp)' % go, 2)
+                self.pop(r.choice(('rti', 'rtt')), 1)
+                self.pbody(r.randint(0, 1))
+                self.put(go)
+                self.pdrift = {4: 999, 5: 999}
+            elif k < 0.97:
+                # the next instruction changed just before it is executed
+                go = self.label()
+                self.pop('mov\t#^x%X, %s+2' % (self.num(2), go), 3)
+                self.put(go)
+                self.pop('mov\t#0, r%d' % r.choice(self.pfree), 2)
+            else:
+                go = self.label()
+                self.pop('jmp\t%s%s' % (r.choice(('', '@#')), go), 2)
+                self.pbody(1)
+                self.put(go)
+                self.pdrift = {4: 999, 5: 999}
+
+    def cmode(self):
+        """A piece of PDP-11 code, entered with an REI and left by an
+        exception, which logs its registers."""
+        r = self.r
+        cm, ret, self.ptab = self.label(), self.label(), self.label()
+        self.pfree, self.pmult, self.psubs = [0, 1, 2, 3], 1, []
+        self.pdrift, self.podd = {4: 999, 5: 999}, {4: False, 5: False}
+        self.ins('movab\t%s, @#S0+cm_pc' % ret, 10)
+        self.ins('movpsl\t@#S0+cm_psl', 6)
+        self.ins('bicl2\t#^x40000000, @#S0+cm_psl', 10)
+        for i in range(4):
+            if r.random() < 0.5:
+                self.ins('movl\t#^x%X, r%d' % (self.num(), i), 7)
+        self.ins('movl\t#^x%X, r6' % (r.getrandbits(16) << 16 |
+                                      r.randrange(0xFD00, 0xFF00, 2)), 7)
+        psl = 0x83C00000 | r.randint(0, 15)
+        if self.mode.endswith('trace'):
+            psl |= 16
+        self.ins('pushl\t#^x%X' % psl, 6)
+        self.ins('pushl\t#^x%X+%s' % (r.choice((0, 0, 0x120000)), cm), 6)
+        self.ins('rei', 1)
+        self.ins('.align\t2', 1)
+        self.put(cm)
+        self.ins('.pdp11', 0)
+        self.pdp11(r.randint(3, 25))
+        self.pop(r.choice(('bpt', 'bpt', 'bpt', 'iot', 'emt\t%d' % r.randint(0, 255),
+                           'trap\t%d' % r.randint(0, 255), 'halt', 'wait', 'reset',
+                           '.word\t^o170011', '.word\t^o000101', '.word\t^o004702',
+                           '.word\t^o076021', '.word\t^o106427', '.word\t7')), 1)
+        subs, self.psubs = self.psubs, None
+        for name, link in subs:
+            self.put(name)
+            self.pdrift = {4: 999, 5: 999}
+            if link == 'r1':
+                self.pfree = [0, 2, 3]
+            self.pdp11(r.randint(1, 4))
+            self.pfree = [0, 1, 2, 3]
+            self.pop('rts\t' + link, 1)
+        self.put(self.ptab)
+        self.ins('.word\t' + ', '.join('^x%X' % r.randrange(0xE100, 0xFB00, 2)
+                                       for _ in range(8)), 16)
+        self.ins('.vax', 0)
+        self.put(ret)
+        self.nlog += 10 * self.mult
+        self.x_ok, self.drift = self.x_ok, {'r6': 999, 'r7': 999}
+        self.ins('clrl\tr6', 2)
+        self.psl(1.0)
+
     # ------------------------------------------------------------- programs
     def item(self):
         r = self.r
         w = {'alu': 30, 'string': 14, 'call': 14, 'branch': 14, 'loop': 4,
              'stack': 8, 'mem': 3, 'queue': 2, 'sys': 5, 'bits': 5, 'float': 4,
-             'dec': 4}
+             'dec': 4, 'cmode': 4, 'prot': 6}
         kinds = [k for k in KINDS if k in self.kinds]
         k = r.choices(kinds, [w[x] for x in kinds])[0]
         if k == 'alu':
@@ -1039,6 +1346,11 @@ class Prog:
             self.dec()
         elif k == 'sys':
             self.sys_item()
+        elif k == 'cmode':
+            self.cmode()
+        elif k == 'prot':
+            self.prot() if self.mode != 'kernel' and self.mode != 'ktrace' or \
+                r.random() < 0.6 else self.other_mode()
         elif k == 'bits':
             self.bits()
             self.psl()
@@ -1052,8 +1364,8 @@ class Prog:
         psl = 0x03C00000 if self.user else 0
         if self.mode.endswith('trace'):
             psl |= 0x10
-        head = ['; written by tests/fuzz/fuzz.py, seed %d, %s, timer %d us' % (
-                    self.seed, self.mode, self.timer),
+        head = ['; written by tests/fuzz/fuzz.py, seed %d, %s, timer %d us, '
+                'dma %d' % (self.seed, self.mode, self.timer, self.dma),
                 'T_PSL\t= ^x%X' % psl, 'T_USER\t= %d' % self.user,
                 'T_NICR\t= %d' % -self.timer, 'T_SEED\t= ^x%X' % r.getrandbits(32),
                 '\t.include "fuzz.inc"', '\t.org\t^x2000']
@@ -1114,11 +1426,17 @@ class Prog:
         pages = [(DATA >> 9) + i for i in range(16)] * 2 + [
             (CONST >> 9) + i for i in range(6)]
         pages += [16 + r.randrange(code) for _ in range(18)]
-        pages += [(0x2BE00 >> 9) - 1 - i for i in range(3)] if self.user else \
+        pages += [0x1FFFFE - i for i in range(3)] if self.user else \
             [(0x1DE00 >> 9) - 1 - i for i in range(3)]
+        if self.ptab:       # PDP-11 code: its pages, and the data's, in P0
+            pages += [0x70 + r.randrange(16) for _ in range(12)]
         for i in range(64):
             p = r.choice(pages)
             t = 'P0PT' if DATA >> 9 <= p < CONST >> 9 and r.random() < 0.5 else 'SPT'
+            if self.ptab and (0x70 <= p < 0x80 or p < 0x70 and r.random() < 0.5):
+                t = 'P0PT'
+            if p >= 0x1FFFF0:
+                t, p = 'P1PT', p - 0x1FFFF0
             tail.append('\t.long\tS0+%s+^x%X' % (t, 4 * p))
         # the data, the constants
         rnd = random.Random(self.seed ^ 0x5A5A)
@@ -1179,12 +1497,15 @@ class Kept:
 
     def __init__(self, path):
         self.src = open(path).read()
+        m = re.search(r', dma (\d)', self.src[:200])
+        self.dma = int(m.group(1)) if m else 0
 
     def text(self):
         return self.src
 
 
-DUMPS = [(0x18000, 0x800), (0x1DA00, 0x100), (0x2BA00, 0x100), (0x20000, 0x1A00)]
+DUMPS = [(0x18000, 0x800), (0x1DA00, 0x100), (0x2BA00, 0x100), (0x30000, 0x800),
+         (0x20000, 0x1A00)]
 
 
 def assemble(text, binf, where=None, board=False):
@@ -1196,9 +1517,8 @@ def assemble(text, binf, where=None, board=False):
         if '.include "fuzz.inc"' in line:
             inc = open(path).read()
             if board:
-                inc = inc.replace('fz_end:\thalt\n', '\thalt\n').replace(
-                    '\thalt\n',
-                                  '\tmtpr\t#0, #MAPEN\n\tjmp\t@#^x300008\n')
+                inc = re.sub(r'\thalt\b.*\n\t\.blkb\t8\b.*\n',
+                             '\tmtpr\t#0, #MAPEN\n\tjmp\t@#^x300008\n', inc)
             lines += inc.split('\n')
         else:
             lines.append(line)
@@ -1217,6 +1537,18 @@ def assemble(text, binf, where=None, board=False):
     return lo, a.syms
 
 
+def run_rtl(p, binf, load, syms):
+    """The RTL on a program; with p.dma, the disk's transfers beside it."""
+    disks = {}
+    if p.dma:
+        img = bytearray(open(binf, 'rb').read())
+        img[syms['dma_on'] - load] = p.dma
+        binf += 'd'
+        open(binf, 'wb').write(img)
+        disks['DISK0'] = 'pattern'
+    return mmurun.run_rtl(binf, load, 0x1000, DUMPS, '6000000', disks)
+
+
 def run_refs(progs, tmp):
     """The reference simulator on programs [(file, load address)], all in one
     run (it takes a second to start): a result for each, as run.run_ref's."""
@@ -1224,7 +1556,7 @@ def run_refs(progs, tmp):
     with open(ini, 'w') as f:
         f.write('set cpu 32m\n')
         for n, (binf, load) in enumerate(progs):
-            f.write('echo === %d\nreset -p\ndep 0-2FFFC 0\n' % n)
+            f.write('echo === %d\nreset -p\ndep 0-33FFC 0\n' % n)
             f.write('dep r0-r14 0\nload -o %s %X\n' % (binf, load))
             f.write('dep pc 1000\ndep psl 041F0000\nstep 2000000\n')
             f.write('ex r0-r14\nex psl\nex pc\n')
@@ -1263,8 +1595,8 @@ def compare(p, s, r, keep, text, end):
     if not diffs and r['stop'].startswith('HALT 6') and \
             s.get('PC') == S0 + end + 1:
         return ''
-    msg = ['%s, timer %d us; ref: %s  rtl: %s' % (p.mode, p.timer, s['stop'],
-                                                  r['stop'])]
+    msg = ['%s, timer %d us, dma %d; ref: %s  rtl: %s' % (
+        p.mode, p.timer, p.dma, s['stop'], r['stop'])]
     for k, a, b in diffs[:12]:
         nm = 'LOG+%X' % (int(k[1:], 16) - 0x20000) if k.startswith('M0002') and \
             int(k[1:], 16) < 0x26800 else k
@@ -1279,12 +1611,12 @@ def compare(p, s, r, keep, text, end):
 
 def some(args):
     """A few seeds: [(seed, message, clocks)]."""
-    seeds, kinds, mode, timer, items, keep = args
+    seeds, kinds, mode, timer, items, keep, dma = args
     res = []
     with tempfile.TemporaryDirectory() as tmp:
         progs = []
         for seed in seeds:
-            p = Prog(seed, kinds, mode, timer, items)
+            p = Prog(seed, kinds, mode, timer, items, dma)
             text = p.text()
             binf = os.path.join(tmp, 'p%d.bin' % seed)
             try:
@@ -1292,13 +1624,14 @@ def some(args):
             except vasm.AsmError as e:
                 res.append((seed, 'ASM ' + str(e), 0))
                 continue
-            progs.append((p, text, binf, load, syms['fz_end']))
+            progs.append((p, text, binf, load, syms))
         try:
             refs = run_refs([(b, a) for _, _, b, a, _ in progs], tmp)
         except subprocess.TimeoutExpired:
             refs = [{'stop': 'the reference hangs in one of these'}] * len(progs)
-        for (p, text, binf, load, end), s in zip(progs, refs):
-            r, _ = mmurun.run_rtl(binf, load, 0x1000, DUMPS, '6000000')
+        for (p, text, binf, load, syms), s in zip(progs, refs):
+            end = syms['fz_end']
+            r, _ = run_rtl(p, binf, load, syms)
             res.append((p.seed, compare(p, s, r, keep, text, end),
                         r.get('clocks', 0)))
     return res
@@ -1311,10 +1644,10 @@ def explain(p, back=14):
     with tempfile.TemporaryDirectory() as tmp:
         binf = os.path.join(tmp, 'p.bin')
         where = {}
-        load, _ = assemble(src, binf, where)
+        load, syms = assemble(src, binf, where)
         s, _ = mmurun.run_ref(binf, load, 0x1000, DUMPS, tmp)
         os.environ['TRACE'] = '1'
-        r, out = mmurun.run_rtl(binf, load, 0x1000, DUMPS, '6000000')
+        r, out = run_rtl(p, binf, load, syms)
         del os.environ['TRACE']
     n = 0
     seen = []
@@ -1340,9 +1673,9 @@ def explain(p, back=14):
             k, s.get(k, 0), r.get(k, 0)))
         with tempfile.TemporaryDirectory() as tmp:
             binf = os.path.join(tmp, 'p.bin')
-            load, _ = assemble(src, binf)
+            load, syms = assemble(src, binf)
             os.environ['WATCH'] = '%X' % a
-            _, out = mmurun.run_rtl(binf, load, 0x1000, DUMPS, '6000000')
+            _, out = run_rtl(p, binf, load, syms)
             del os.environ['WATCH']
         for f in (x.split() for x in out.splitlines() if x.startswith('W ')):
             pc = int(f[2], 16) & 0x7FFFFFFF
@@ -1354,7 +1687,7 @@ def explain(p, back=14):
 def main():
     import getopt
     try:
-        opts, args = getopt.getopt(sys.argv[1:], 'j:k:m:t:n:w:f:shx')
+        opts, args = getopt.getopt(sys.argv[1:], 'j:k:m:t:n:w:f:d:shx')
     except getopt.GetoptError as e:
         sys.exit('fuzz.py: %s' % e)
     opts = dict(opts)
@@ -1366,21 +1699,22 @@ def main():
     kinds = tuple(opts['-k'].split(',')) if '-k' in opts else None
     timer = int(opts['-t']) if '-t' in opts else None
     items = int(opts.get('-n', 150))
+    dma = int(opts['-d']) if '-d' in opts else None
     if '-s' in opts:
-        print(Prog(first, kinds, opts.get('-m'), timer, items).text(), end='')
+        print(Prog(first, kinds, opts.get('-m'), timer, items, dma).text(), end='')
         return 0
     if '-f' in opts:
         explain(Kept(opts['-f']), int(args[0]) if args else 14)
         return 0
     if '-x' in opts:
-        explain(Prog(first, kinds, opts.get('-m'), timer, items),
+        explain(Prog(first, kinds, opts.get('-m'), timer, items, dma),
                 count if len(args) > 1 else 14)
         return 0
     keep = opts.get('-w')
     if keep:
         os.makedirs(keep, exist_ok=True)
     seeds = range(first, first + count)
-    jobs = [(seeds[i:i + 10], kinds, opts.get('-m'), timer, items, keep)
+    jobs = [(seeds[i:i + 10], kinds, opts.get('-m'), timer, items, keep, dma)
             for i in range(0, count, 10)]
     bad = clocks = 0
     with Pool(int(opts.get('-j', os.cpu_count() or 1))) as pool:

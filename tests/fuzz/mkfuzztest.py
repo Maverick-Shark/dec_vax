@@ -13,7 +13,8 @@ times each, checking what they leave.
 
 Every program is run on the reference simulator first; what it leaves there
 - the log, the data, the stacks, each reduced to a longword - is what the core
-must get, whatever the interrupts. A failure on the board says the program's
+must get, whatever the interrupts - and, if a disk is mounted on DRA0, while
+the disk is read. A failure on the board says the program's
 number and the pass: "python3 tests/fuzz/fuzz.py -n 80 NUMBER 1" runs the
 same program in simulation (as in pass 1; -t gives another period).
 
@@ -62,7 +63,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         progs, table = [], []
         for seed in range(first, first + count):
-            text = fuzz.Prog(seed, items=items).text()
+            text = fuzz.Prog(seed, items=items, dma=0).text()
             binf = os.path.join(tmp, 'p%d.bin' % seed)
             load, syms = fuzz.assemble(text, binf)
             end = syms['fz_end']
@@ -79,7 +80,7 @@ def main():
             def mem(a, b):
                 return [r['M%08X' % x] for x in range(a, b, 4)]
             log = reduced(mem(0x20000, end), end - 0x20000)
-            data = reduced(mem(0x18000, 0x1A000))
+            data = reduced(mem(0x30000, 0x32000), reduced(mem(0x18000, 0x1A000)))
             stk = reduced(mem(0x2BA00, 0x2BE00), reduced(mem(0x1DA00, 0x1DE00)))
             code = img[:0x18000 - load].rstrip(b'\0')
             code += bytes(-len(code) % 4)
@@ -89,7 +90,15 @@ def main():
             table.append((seed, 'code%d' % n, len(code), 'data%d' % n, len(rest),
                           syms['seed'], syms['nicr'], log, data, stk))
         with open(os.path.join(tmp, 'fsuite.inc'), 'w') as f:
-            f.write('NPROG = %d\nNPASS = %d\nptab:\n' % (count, passes))
+            f.write('NPROG = %d\nNPASS = %d\n' % (count, passes))
+            # fuzz.inc's variables for the disk: the same place in all
+            for n, v in (('V_DON', 'dma_on'), ('V_DREF', 'dma_ref'),
+                         ('V_DRND', 'dma_rnd'), ('V_DN', 'dma_n'),
+                         ('V_DERR', 'dma_err')):
+                a = {p[4][v] for p in progs}
+                assert len(a) == 1
+                f.write('%s = ^x%X\n' % (n, a.pop()))
+            f.write('ptab:\n')
             for t in table:
                 f.write('\t.long\t' + ', '.join(
                     x if isinstance(x, str) else '^x%X' % x for x in t) + '\n')

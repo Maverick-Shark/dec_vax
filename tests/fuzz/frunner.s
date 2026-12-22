@@ -5,7 +5,8 @@
 ;
 ; Memory:
 ;   00001000            each program is copied here (fuzz.inc says what it
-;   to 0002BE00         uses)
+;   to 00038200         uses)
+;   002F4000            the disk's first 16 sectors, once read
 ;   002FC000            the runner's SCB
 ;   002FE800, 002FF000  the runner's kernel and interrupt stacks (tops)
 ;   00300000            the runner (tests/mmu/boot.s copies it here)
@@ -18,11 +19,17 @@
 ; RUN+8, on some kernel mode stack at IPL 1F, with R11 at the end of its
 ; log. The log, the data and the stacks are each reduced to a longword and
 ; compared with the same made from what the reference simulator left.
+;
+; If there is a disk on DRA0, the programs run while it is read (fuzz.inc,
+; dma_on 1: never written).
 
 RUN	= ^x300000
 RSTK	= ^x2FF000
 RKSTK	= ^x2FE800
 RSCB	= ^x2FC000
+RREF	= ^x2F4000
+DREF	= ^x34000
+PROT	= ^x30000
 
 KSP	= 0
 ESP	= 1
@@ -89,6 +96,9 @@ scb2:	movl	r1, (r0)+
 	clrl	runs
 	clrl	nfail
 	movl	#^x12345678, rnd
+	movl	#1, dmode
+	clrl	haveref
+	clrl	ndma
 
 passl:	clrl	pidx
 	movab	ptab, pent
@@ -123,12 +133,18 @@ fresh:	mtpr	#^x1F, #IPL
 	movc3	PE_DLEN(r6), @PE_DATA(r6), @#^x18000
 	movc5	#0, (sp), #0, #^x400, @#^x1DA00
 	movc5	#0, (sp), #0, #^x400, @#^x2BA00
-	movl	pass, r0
+	movc5	#0, (sp), #0, #^x2000, @#PROT
+	movl	dmode, @#V_DON
+	movl	haveref, @#V_DREF
+	beql	fr1
+	movc3	#^x2000, @#RREF, @#DREF
+fr1:	movl	pass, r0
 	beql	go			; the first pass: as it was written
 	mull3	rnd, #^x19660D, r1
 	addl2	#^x3C6EF35F, r1
 	movl	r1, rnd
 	movl	r1, @PE_VS(r6)
+	movl	r1, @#V_DRND
 	bicl2	#^xFFFFFFF0, r0
 	movl	per[r0], @PE_VN(r6)
 go:	clrq	r0
@@ -147,8 +163,23 @@ done:	mtpr	#^x1F, #IPL
 	mtpr	#RSCB, #SCBB
 	movl	#RSTK, sp
 	incl	runs
-	movl	pent, r8
+	addl2	@#V_DN, ndma
+	tstl	runs1			; the first: was there a disk?
+	bneq	dn2
+	incl	runs1
+	movab	s_disk0, r1
+	movl	@#V_DON, dmode
+	beql	dn1
+	movc3	#^x2000, @#DREF, @#RREF
+	incl	haveref
+	movab	s_disk1, r1
+dn1:	jsb	puts
+dn2:	movl	pent, r8
 	clrl	r9			; what differs
+	tstl	@#V_DERR
+	beql	dn3
+	bisl2	#8, r9
+dn3:
 	bicl3	#^xC0000000, r11, r7	; the log
 	movl	#^x20000, r6
 	subl3	r6, r7, r0		; its length counts
@@ -161,6 +192,9 @@ bad1:	bisl2	#1, r9
 chk2:	movl	#^x18000, r6
 	movl	#^x1A000, r7
 	clrl	r0
+	jsb	hash
+	movl	#PROT, r6
+	movl	#PROT+^x2000, r7
 	jsb	hash
 	cmpl	r0, PE_HD(r8)
 	beql	chk3
@@ -204,7 +238,15 @@ theend:	movab	s_sum1, r1
 	jsb	putdec
 	movab	s_crlf, r1
 	jsb	puts
-	tstl	nfail
+	tstl	dmode
+	beql	end1
+	movab	s_sum3, r1
+	jsb	puts
+	movl	ndma, r0
+	jsb	putdec
+	movab	s_crlf, r1
+	jsb	puts
+end1:	tstl	nfail
 	bneq	end2
 	movab	s_allok, r1
 	jsb	puts
@@ -223,8 +265,9 @@ hash9:	rsb
 ; a run that ended otherwise: r8 its entry, r9 what differs
 report:	incl	nfail
 	cmpl	nfail, #20		; the first twenty
-	bgtr	rep9
-	movab	s_rep1, r1
+	bleq	rep1
+	rsb
+rep1:	movab	s_rep1, r1
 	jsb	puts
 	movl	PE_SEED(r8), r0
 	jsb	putdec
@@ -243,9 +286,12 @@ rep3:	bbc	#1, r9, rep4
 rep4:	bbc	#2, r9, rep5
 	movab	s_reps, r1
 	jsb	puts
-rep5:	movab	s_crlf, r1
+rep5:	bbc	#3, r9, rep6
+	movab	s_repk, r1
 	jsb	puts
-rep9:	rsb
+rep6:	movab	s_crlf, r1
+	jsb	puts
+	rsb
 
 	.align	4
 rdismiss:
@@ -299,6 +345,10 @@ pent:	.long	0
 runs:	.long	0
 nfail:	.long	0
 rnd:	.long	0
+runs1:	.long	0			; the first run is over
+dmode:	.long	0			; dma_on for the programs
+haveref: .long	0			; the disk's sectors are at RREF
+ndma:	.long	0			; transfers
 ; timer periods, microseconds: some as short as the handler allows
 per:	.long	-1009, -40, -53, -67, -89, -113, -149, -191
 	.long	-251, -331, -433, -571, -757, -43, -61, -101
@@ -306,15 +356,21 @@ s_ban1:	.asciz	"\r\nRandom VAX programs (tests/fuzz): "
 s_ban2:	.asciz	", each run "
 s_ban3:	.ascii	" times with other timer\r\ninterrupts and page faults, checked"
 	.ascii	" against what a VAX 8600 reference\r\nsimulator left. A dot is"
-	.asciz	" a pass over all of them.\r\n\r\n"
+	.asciz	" a pass over all of them.\r\n"
+s_disk0: .ascii	"No disk is mounted on DRA0 (RP07 Unit 0): nothing is read"
+	.asciz	" meanwhile.\r\n\r\n"
+s_disk1: .ascii	"The disk on DRA0 (RP07 Unit 0) is read meanwhile, never"
+	.asciz	" written.\r\n\r\n"
 s_rep1:	.asciz	"\r\nprogram "
 s_rep2:	.asciz	", pass "
 s_repl:	.asciz	" log"
 s_repd:	.asciz	" data"
 s_reps:	.asciz	" stacks"
+s_repk:	.asciz	" disk"
 s_crlf:	.asciz	"\r\n"
 s_sum1:	.asciz	"\r\n\r\nRuns: "
 s_sum2:	.asciz	"   Failed: "
+s_sum3:	.asciz	"Disk transfers: "
 s_allok:
 	.asciz	"All tests passed.\r\n"
 s_end:	.asciz	"End of the random programs.\r\n"
