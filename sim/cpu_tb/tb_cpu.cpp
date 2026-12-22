@@ -118,9 +118,11 @@ int main(int argc, char **argv) {
 	bool utrace = getenv("UTRACE") != 0;
 	bool strace = getenv("STRACE") != 0;	// every state change
 
-	hps.init(HpsPorts{{&tb->sd_lba0, &tb->sd_lba1, &tb->sd_lba2}, &tb->sd_rd, &tb->sd_wr,
+	hps.init(HpsPorts{{&tb->sd_lba0, &tb->sd_lba1, &tb->sd_lba2, &tb->sd_lba3, &tb->sd_lba4},
+	                  &tb->sd_rd, &tb->sd_wr,
 	                  &tb->sd_ack, &tb->sd_buff_addr, &tb->sd_buff_dout,
-	                  &tb->sd_buff_wr, {&tb->sd_buff_din0, &tb->sd_buff_din1, &tb->sd_buff_din2},
+	                  &tb->sd_buff_wr, {&tb->sd_buff_din0, &tb->sd_buff_din1,
+	                  &tb->sd_buff_din2, &tb->sd_buff_din3, &tb->sd_buff_din4},
 	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
 	tb->tb_off = getenv("TBOFF") ? 1 : 0;       // taken at reset
 	tb->cpu_8600 = getenv("CPU8600") ? 1 : 0;   // a VAX 8600's speed, too

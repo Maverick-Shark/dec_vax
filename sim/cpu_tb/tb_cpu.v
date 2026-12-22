@@ -39,16 +39,20 @@ module tb_cpu #(
 	output [31:0] sd_lba0,
 	output [31:0] sd_lba1,
 	output [31:0] sd_lba2,          // the console pack (vax_stx.v)
-	output  [2:0] sd_rd,
-	output  [2:0] sd_wr,
-	input   [2:0] sd_ack,
+	output [31:0] sd_lba3,          // the TU78s' tapes (vax_tm78.v)
+	output [31:0] sd_lba4,
+	output  [4:0] sd_rd,
+	output  [4:0] sd_wr,
+	input   [4:0] sd_ack,
 	input   [8:0] sd_buff_addr,
 	input   [7:0] sd_buff_dout,
 	input         sd_buff_wr,
 	output  [7:0] sd_buff_din0,
 	output  [7:0] sd_buff_din1,
 	output  [7:0] sd_buff_din2,
-	input   [2:0] img_mounted,
+	output  [7:0] sd_buff_din3,
+	output  [7:0] sd_buff_din4,
+	input   [4:0] img_mounted,
 	input         img_readonly,
 	input  [63:0] img_size
 );
@@ -263,6 +267,9 @@ module tb_cpu #(
 	assign dv_d    = (npr_own == 2'd1) ? de_d : ud_d;
 	assign dv_msyn = (npr_own == 2'd1) ? de_msyn : (npr_own == 2'd2) ? ud_msyn : 1'b0;
 
+	assign sd_lba4 = sd_lba3;
+	assign sd_buff_din4 = sd_buff_din3;
+
 	vax_io #(.CLK_HZ(50000000), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
 		.rst      (rst),
@@ -304,6 +311,12 @@ module tb_cpu #(
 		.img_readonly(img_readonly),
 		.img_size    (img_size),
 		.disk_active (),
+		.tp_lba      (sd_lba3),
+		.tp_rd       (sd_rd[4:3]),
+		.tp_wr       (sd_wr[4:3]),
+		.tp_ack      (sd_ack[4:3]),
+		.tp_buff_din (sd_buff_din3),
+		.tp_mounted  (img_mounted[4:3]),
 		.ub_a     (ub_a),
 		.ub_c     (ub_c),
 		.ub_d     (ub_d),

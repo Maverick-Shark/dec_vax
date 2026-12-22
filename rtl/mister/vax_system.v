@@ -118,6 +118,15 @@ module vax_system #(
 	input             img_mounted2,
 	input             cs_wprot,      // its WRITE PROT button (OSD)
 
+	// the tapes: hps_io block devices 3 and 4, the TU78 transports
+	// (vax_tm78.v); the other signals are the RP07s' as well
+	output     [31:0] tp_lba,
+	output      [1:0] tp_rd,
+	output      [1:0] tp_wr,
+	input       [1:0] tp_ack,
+	output      [7:0] tp_buff_din,
+	input       [1:0] tp_mounted,
+
 	// the DEUNA's frame port (vax_deuna.v)
 	input      [11:0] eth_fb_ad,
 	input       [7:0] eth_fb_wd,
@@ -419,6 +428,12 @@ module vax_system #(
 		.dk_buff_din2 (dk_buff_din2),
 		.img_mounted2 (img_mounted2),
 		.cs_wprot     (cs_wprot),
+		.tp_lba       (tp_lba),
+		.tp_rd        (tp_rd),
+		.tp_wr        (tp_wr),
+		.tp_ack       (tp_ack),
+		.tp_buff_din  (tp_buff_din),
+		.tp_mounted   (tp_mounted),
 		// the DZ11's line 0 on the MiSTer UART, a local line: carrier on
 		.dz_txd       (dz_txd),
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),

@@ -32,6 +32,8 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
                              disk2: the console pack, the console's RL02)
                              on the RTL bench: a generated disk (see
                              sim/hpsdisk.h), n sectors, read only
+    ;@ tape0=blank[:kb][@clk] a blank tape on TU78 unit 0 (tape1: unit 1), an
+                             image of kb KB (100), mounted at clock clk
 
 The program runs from PSL 041F0000 (kernel mode, interrupt stack, IPL 1F) and
 must end in HALT. Both machines are compared on R0..R14, PSL, the PC after the
@@ -148,6 +150,8 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
     env.pop('DISK0', None)
     env.pop('DISK1', None)
     env.pop('DISK2', None)
+    env.pop('TAPE0', None)
+    env.pop('TAPE1', None)
     env.update(disks or {})
     out = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,
                          timeout=600, env=env).stdout
@@ -199,6 +203,14 @@ def main():
             else:
                 s, sout = run_ref(binf, load, start, d['dump'], tmp)
             disks = {k.upper(): d[k] for k in ('disk0', 'disk1', 'disk2') if k in d}
+            for k in ('tape0', 'tape1'):
+                if k in d:
+                    m = re.match(r'^blank(?::(\d+))?(@\d+)?$', d[k])
+                    img = os.path.join(tmp, k)
+                    with open(img, 'wb') as f:
+                        f.write(b'\xff' * 4)      # the end of what is recorded
+                        f.truncate(1024 * int(m.group(1) or 100))
+                    disks[k.upper()] = img + (m.group(2) or '')
             r, rout = run_rtl(binf, load, start, d['dump'], d['clocks'], disks)
         keys = ['R%d' % i for i in range(15)] + ['PSL', 'PC']
         keys += ['M%08X' % (a + 4 * k) for a, n in d['dump'] for k in range(n)]

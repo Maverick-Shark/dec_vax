@@ -61,6 +61,7 @@
 //               test, as if a previous program had left it there
 //   MEMDUMP=a:n,... at the end, print n longwords of memory from hex a
 //               (as "M addr value" lines, like the CPU bench)
+//   TAPETRACE=1 the TM78's commands as they end, with their codes (octal)
 //   MBATRACE=1  the RH780's register accesses, interrupt request and DMA
 //               references (from clock MBATRACE_FROM on)
 //   DISK0/DISK1 the images of RP07 units 0 and 1 (an image file or a
@@ -68,6 +69,7 @@
 //               after the SDRAM is ready, before the HPS's reset
 //   DISK2       the console pack's image (the console's RL02, vax_stx.v),
 //               mounted the same way
+//   TAPE0/TAPE1 the tapes of TU78 units 0 and 1 (vax_tm78.v, .tap images)
 //   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
 //               ethpeer.h: a host 10.0.2.2 that answers ARP and ping;
 //               ETHLOG=1 prints the frames; DETRACE=1 its register
@@ -225,6 +227,30 @@ static void tick() {
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__oldpc,
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__cur_inst,
 		       R->tb_top__DOT__sys__DOT__core__DOT__cpu__DOT__psl);
+	// TAPETRACE: the TM78's commands as they end: the function, the
+	// transport, the interrupt and failure codes, where the tape is then
+	static int tapetrace = getenv("TAPETRACE") ? 1 : 0;
+	if (tapetrace) {
+#define TM(x) R->tb_top__DOT__sys__DOT__core__DOT__io__DOT__tm0__DOT__##x
+		static int occ_d = 0, ata_d = 0;
+		if (!TM(x_occ) && occ_d)
+			printf("\n[%llu] TAPE %02o unit %d: %02o fail %02o, count %d, at %u\n",
+			       (unsigned long long)cycles, TM(d_fn) * 2 + 1, TM(r_unit),
+			       TM(er_c), TM(er_f), TM(r_bc),
+			       (unsigned)(TM(r_unit) & 1 ? TM(pos1) : TM(pos0)));
+		occ_d = TM(x_occ);
+		if (TM(ata) && !ata_d) {
+			int f[4] = { TM(n_fn0), TM(n_fn1), TM(n_fn2), TM(n_fn3) };
+			int n[4] = { TM(n_cnt0), TM(n_cnt1), TM(n_cnt2), TM(n_cnt3) };
+			int u = TM(ne_u);
+			printf("\n[%llu] TAPE %02o unit %d: %02o fail %02o, %d left, at %u%s\n",
+			       (unsigned long long)cycles, f[u] * 2 + 1, u, TM(ne_c), TM(ne_f),
+			       n[u], (unsigned)(u & 1 ? TM(pos1) : TM(pos0)),
+			       TM(po_s) ? " (sense)" : "");
+		}
+		ata_d = TM(ata);
+#undef TM
+	}
 	// DETRACE: the DEUNA's register references, port commands, interrupt
 	// bits, states and interrupts
 	static int detrace = getenv("DETRACE") ? 1 : 0;
@@ -418,6 +444,15 @@ static int scancode(char c, int *shift) {
 	case ']': return 0x5B;
 	case '<': *shift = 1; return 0x41;
 	case '>': *shift = 1; return 0x49;
+	case '\'': return 0x52;
+	case '"': *shift = 1; return 0x52;
+	case '\\': return 0x5D;
+	}
+	// over the digits (US layout): ) ! @ # $ % ^ & * (
+	static const char *over = ")!@#$%^&*(";
+	if (const char *p = c ? strchr(over, c) : 0) {
+		*shift = 1;
+		return dig[p - over];
 	}
 	return -1;
 }
@@ -799,9 +834,11 @@ int main(int argc, char **argv) {
 	tb->diag = getenv("DIAG") ? atoi(getenv("DIAG")) & 3 : 0;
 	tb->cpu_8600 = getenv("CPU8600") ? 1 : 0;	// the OSD's CPU Speed: VAX 8600
 	tb->sdram_sz = 0;                       // the HPS reports it later
-	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2}, &tb->dk_rd, &tb->dk_wr,
+	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2, &tb->dk_lba3, &tb->dk_lba4},
+	                  &tb->dk_rd, &tb->dk_wr,
 	                  &tb->dk_ack, &tb->dk_buff_addr, &tb->dk_buff_dout,
-	                  &tb->dk_buff_wr, {&tb->dk_buff_din0, &tb->dk_buff_din1, &tb->dk_buff_din2},
+	                  &tb->dk_buff_wr, {&tb->dk_buff_din0, &tb->dk_buff_din1,
+	                  &tb->dk_buff_din2, &tb->dk_buff_din3, &tb->dk_buff_din4},
 	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
 	run(20);
 #ifdef SAVABLE

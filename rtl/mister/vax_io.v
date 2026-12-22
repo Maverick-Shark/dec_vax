@@ -6,7 +6,8 @@
 //
 //        MMU ---+--- PAMM code 00-07: memory array slot 0-7 (the cache and
 //               |    SDRAM, or the test bench's memory array)
-//               +--- PAMM code 18: SBIA 0 --- SBI --- TR 3 DW780, TR 8 RH780
+//               +--- PAMM code 18: SBIA 0 --- SBI --- TR 3 DW780,
+//               |                                     TR 8, 9 RH780s
 //               +--- anything else: non-existent memory (machine check)
 //
 //        SBIA 0 DMA ---- PAMM ---- memory arrays (or aborted: not memory)
@@ -67,8 +68,11 @@
 //  there);
 //  the RH780 Massbus adapter at TR 8 (vax_mba.v, interrupts on BR5) with two
 //  RP07 drives, units 0 and 1 (vax_rp07.v), whose disks are the images the
-//  HPS serves. Both adapters are SBI masters: the SBI's arbitration gives
-//  the lower TR the bus first, so the DW780 goes before the RH780.
+//  HPS serves; and another RH780 at TR 9 (BR5 too) with a TM78 tape
+//  formatter, unit 0, and its two TU78 transports (vax_tm78.v), whose tapes
+//  are images as well. The adapters are SBI masters: the SBI's arbitration
+//  gives the lower TR the bus first, so the DW780 goes before the RH780s,
+//  and the disks before the tapes.
 //
 //  Used by vax_core.v and by the CPU test bench (sim/cpu_tb/tb_cpu.v), so
 //  that both see the same machine.
@@ -139,6 +143,15 @@ module vax_io #(
 	input             img_readonly,
 	input      [63:0] img_size,
 	output            disk_active,
+
+	// tape images (two more block devices): TU78 transports 0 and 1; the
+	// block's data come and go on the lines above
+	output     [31:0] tp_lba,        // for both
+	output      [1:0] tp_rd,
+	output      [1:0] tp_wr,
+	input       [1:0] tp_ack,
+	output      [7:0] tp_buff_din,   // for both
+	input       [1:0] tp_mounted,
 
 	// the DW780's Unibus (see vax_uba.v): devices attach here
 	output     [17:0] ub_a,
@@ -341,13 +354,13 @@ module vax_io #(
 	wire        sb_unjam;
 	wire        sb_fault, sb_pe, sb_wsq, sb_mxt, sb_urd;   // SBI faults
 	wire  [4:0] sb_mid;
-	wire        uba_flt, mba_flt;
+	wire        uba_flt, mba_flt, mbb_flt;
 	wire        dm_req;
 	wire  [3:0] dm_fn, dm_msk, dm_msk2;
 	wire [27:0] dm_adr;
 	wire [63:0] dm_wdat;
 	wire  [4:0] dm_id;
-	wire        mba_req;
+	wire        mba_req, mbb_req;
 	wire  [3:0] uba_req;            // REQ4-REQ7 from the DW780
 
 	vax_sbi #(.CLK_HZ(CLK_HZ), .MEMMB(MEMMB)) sbia0 (
@@ -382,7 +395,7 @@ module vax_io #(
 		.sbi_mxt  (sb_mxt),
 		.sbi_urd  (sb_urd),
 		.sbi_mid  (sb_mid),
-		.nx_flt   (uba_flt | mba_flt),
+		.nx_flt   (uba_flt | mba_flt | mbb_flt),
 		.dm_req   (dm_req),
 		.dm_fn    (dm_fn),
 		.dm_adr   (dm_adr),
@@ -405,41 +418,44 @@ module vax_io #(
 		.dma_ack  (dma_mack),
 		.dma_nxm  (d_nxm_q),
 		.req4     ({12'd0, uba_req[0], 3'd0}),
-		.req5     ({7'd0, mba_req, 4'd0, uba_req[1], 3'd0}),
+		.req5     ({6'd0, mbb_req, mba_req, 4'd0, uba_req[1], 3'd0}),
 		.req6     ({12'd0, uba_req[2], 3'd0}),
 		.req7     ({12'd0, uba_req[3], 3'd0})
 	);
 
 	/* --------------------------------- SBI arbitration among masters */
-	// The masters are the DW780 (TR 3) and the RH780 (TR 8); the lower TR
-	// wins. A master keeps the SBI from its request to the receiver's
-	// answer (done, no response or busy); a request withdrawn before the
-	// receiver took it gives the SBI back at once.
-	wire        uba_dm_req, mba_dm_req;
+	// The masters are the DW780 (TR 3) and the RH780s (TR 8, TR 9); the
+	// lower TR wins. A master keeps the SBI from its request to the
+	// receiver's answer (done, no response or busy); a request withdrawn
+	// before the receiver took it gives the SBI back at once.
+	wire        uba_dm_req, mba_dm_req, mbb_dm_req;
 	wire  [3:0] uba_dm_fn, uba_dm_msk, uba_dm_msk2;
 	wire  [3:0] mba_dm_fn, mba_dm_msk, mba_dm_msk2;
-	wire [27:0] uba_dm_adr, mba_dm_adr;
-	wire [63:0] uba_dm_wdat, mba_dm_wdat;
-	wire  [4:0] uba_dm_id, mba_dm_id;
-	reg   [1:0] dmo;                // 0 none, 1 DW780, 2 RH780
+	wire  [3:0] mbb_dm_fn, mbb_dm_msk, mbb_dm_msk2;
+	wire [27:0] uba_dm_adr, mba_dm_adr, mbb_dm_adr;
+	wire [63:0] uba_dm_wdat, mba_dm_wdat, mbb_dm_wdat;
+	wire  [4:0] uba_dm_id, mba_dm_id, mbb_dm_id;
+	reg   [1:0] dmo;                // 0 none, 1 DW780, 2 and 3 the RH780s
 	initial dmo = 2'd0;
 	wire        own_req = (dmo == 2'd1) ? uba_dm_req :
-	                      (dmo == 2'd2) ? mba_dm_req : 1'b0;
+	                      (dmo == 2'd2) ? mba_dm_req :
+	                      (dmo == 2'd3) ? mbb_dm_req : 1'b0;
 	always @(posedge clk)
 		if (rst)
 			dmo <= 2'd0;
 		else if (dmo == 2'd0)
-			dmo <= uba_dm_req ? 2'd1 : mba_dm_req ? 2'd2 : 2'd0;
+			dmo <= uba_dm_req ? 2'd1 : mba_dm_req ? 2'd2 :
+			       mbb_dm_req ? 2'd3 : 2'd0;
 		else if (dm_done || dm_nr || dm_busy || (!own_req && dm_idle))
 			dmo <= 2'd0;
 
 	assign dm_req  = own_req;
-	assign dm_fn   = (dmo == 2'd1) ? uba_dm_fn   : mba_dm_fn;
-	assign dm_adr  = (dmo == 2'd1) ? uba_dm_adr  : mba_dm_adr;
-	assign dm_msk  = (dmo == 2'd1) ? uba_dm_msk  : mba_dm_msk;
-	assign dm_msk2 = (dmo == 2'd1) ? uba_dm_msk2 : mba_dm_msk2;
-	assign dm_wdat = (dmo == 2'd1) ? uba_dm_wdat : mba_dm_wdat;
-	assign dm_id   = (dmo == 2'd1) ? uba_dm_id   : mba_dm_id;
+	assign dm_fn   = (dmo == 2'd1) ? uba_dm_fn   : dmo[0] ? mbb_dm_fn   : mba_dm_fn;
+	assign dm_adr  = (dmo == 2'd1) ? uba_dm_adr  : dmo[0] ? mbb_dm_adr  : mba_dm_adr;
+	assign dm_msk  = (dmo == 2'd1) ? uba_dm_msk  : dmo[0] ? mbb_dm_msk  : mba_dm_msk;
+	assign dm_msk2 = (dmo == 2'd1) ? uba_dm_msk2 : dmo[0] ? mbb_dm_msk2 : mba_dm_msk2;
+	assign dm_wdat = (dmo == 2'd1) ? uba_dm_wdat : dmo[0] ? mbb_dm_wdat : mba_dm_wdat;
+	assign dm_id   = (dmo == 2'd1) ? uba_dm_id   : dmo[0] ? mbb_dm_id   : mba_dm_id;
 
 	/* ------------------------------------- TR 3: the DW780 and its Unibus */
 	wire        uba_ack, uba_busy, uba_err, uba_rds;
@@ -634,13 +650,110 @@ module vax_io #(
 		.active       (d_act[1])
 	);
 
-	assign disk_active = |d_act;
+	// TR 9: the second RH780, the tapes' Massbus
+	wire        mbb_ack, mbb_busy, mbb_err;
+	wire [31:0] mbb_rdat;
+	wire        tb_dem, tb_ctod, tb_init, tb_run, tb_exco, tb_wclk;
+	wire  [2:0] tb_ds;
+	wire  [4:0] tb_rs;
+	wire [15:0] tb_cw, tb_dw, t_cr, t_dr;
+	wire        t_tra, t_attn, t_occ, t_sclk, t_ebl, t_exc, t_act;
 
-	assign nx_ack  = uba_ack | mba_ack;
-	assign nx_busy = uba_busy | mba_busy;
-	assign nx_err  = uba_err | mba_err;
+	vax_mba #(.CLK_HZ(CLK_HZ), .TR(4'd9)) mba1 (
+		.clk      (clk),
+		.rst      (rst),
+		.sbi_cmd  (sb_cmd),
+		.sbi_fn   (sb_fn),
+		.sbi_adr  (sb_adr),
+		.sbi_msk  (sb_msk),
+		.sbi_wdat (sb_wdat),
+		.nx_ack   (mbb_ack),
+		.nx_busy  (mbb_busy),
+		.nx_err   (mbb_err),
+		.nx_rdat  (mbb_rdat),
+		.sbi_unjam(sb_unjam),
+		.sbi_fault(sb_fault),
+		.sbi_pe   (sb_pe),
+		.sbi_wsq  (sb_wsq),
+		.sbi_mxt  (sb_mxt),
+		.sbi_urd  (sb_urd),
+		.sbi_mid  (sb_mid),
+		.flt      (mbb_flt),
+		.dm_req   (mbb_dm_req),
+		.dm_fn    (mbb_dm_fn),
+		.dm_adr   (mbb_dm_adr),
+		.dm_msk   (mbb_dm_msk),
+		.dm_msk2  (mbb_dm_msk2),
+		.dm_wdat  (mbb_dm_wdat),
+		.dm_id    (mbb_dm_id),
+		.dm_done  (dm_done && dmo == 2'd3),
+		.dm_nr    (dm_nr && dmo == 2'd3),
+		.dm_busy  (dm_busy && dmo == 2'd3),
+		.dm_rds   (dm_rds),
+		.dm_rdat  (dm_rdat),
+		.req      (mbb_req),
+		.mb_dem   (tb_dem),
+		.mb_ctod  (tb_ctod),
+		.mb_ds    (tb_ds),
+		.mb_rs    (tb_rs),
+		.mb_cw    (tb_cw),
+		.mb_init  (tb_init),
+		.mb_tra   (t_tra),
+		.mb_cr    (t_cr),
+		.mb_attn  (t_attn),
+		.mb_run   (tb_run),
+		.mb_exco  (tb_exco),
+		.mb_wclk  (tb_wclk),
+		.mb_dw    (tb_dw),
+		.mb_occ   (t_occ),
+		.mb_sclk  (t_sclk),
+		.mb_dr    (t_dr),
+		.mb_ebl   (t_ebl),
+		.mb_exc   (t_exc)
+	);
+
+	vax_tm78 #(.CLK_HZ(CLK_HZ), .UNIT(3'd0), .TSCALE(TSCALE)) tm0 (
+		.clk          (clk),
+		.rst          (rst),
+		.mb_dem       (tb_dem),
+		.mb_ctod      (tb_ctod),
+		.mb_ds        (tb_ds),
+		.mb_rs        (tb_rs),
+		.mb_cw        (tb_cw),
+		.mb_init      (tb_init),
+		.mb_tra       (t_tra),
+		.mb_cr        (t_cr),
+		.mb_attn      (t_attn),
+		.mb_run       (tb_run),
+		.mb_exci      (tb_exco),
+		.mb_wclk      (tb_wclk),
+		.mb_dw        (tb_dw),
+		.mb_occ       (t_occ),
+		.mb_sclk      (t_sclk),
+		.mb_dr        (t_dr),
+		.mb_ebl       (t_ebl),
+		.mb_exc       (t_exc),
+		.sd_lba       (tp_lba),
+		.sd_rd        (tp_rd),
+		.sd_wr        (tp_wr),
+		.sd_ack       (tp_ack),
+		.sd_buff_addr (sd_buff_addr),
+		.sd_buff_dout (sd_buff_dout),
+		.sd_buff_wr   (sd_buff_wr),
+		.sd_buff_din  (tp_buff_din),
+		.img_mounted  (tp_mounted),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.active       (t_act)
+	);
+
+	assign disk_active = (|d_act) | t_act;
+
+	assign nx_ack  = uba_ack | mba_ack | mbb_ack;
+	assign nx_busy = uba_busy | mba_busy | mbb_busy;
+	assign nx_err  = uba_err | mba_err | mbb_err;
 	assign nx_rds  = uba_ack & uba_rds;
-	assign nx_rdat = uba_ack ? uba_rdat : mba_rdat;
+	assign nx_rdat = uba_ack ? uba_rdat : mba_ack ? mba_rdat : mbb_rdat;
 
 	/* ---------------------------------------------- non-existent memory */
 	reg nxm_q;

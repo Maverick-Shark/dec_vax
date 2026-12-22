@@ -1,9 +1,11 @@
 // hpsdisk.h - the HPS's side of hps_io's block device interface, for the
 // Verilator benches (tb.cpp, cpu_tb/tb_cpu.cpp): the RP07 units' disk
-// images and the console pack (the console's RL02, block device 2), served
-// one 512-byte block at a time the way MiSTer's Main does.
+// images, the console pack (the console's RL02, block device 2) and the
+// TU78s' tapes (3 and 4), served one 512-byte block at a time the way
+// MiSTer's Main does.
 //
-// Images (environment DISK0, DISK1 the RP07s', DISK2 the console pack's):
+// Images (environment DISK0, DISK1 the RP07s', DISK2 the console pack's,
+// TAPE0, TAPE1 the TU78s'):
 //
 //   file.img[:ro]           an image file, written back on writes (unless
 //                           :ro, which also tells the core it is read only)
@@ -12,6 +14,9 @@
 //                           2k of the sector at LBA L is k, byte 2k+1 is
 //                           L ^ L>>8 ^ L>>16 (low bytes); writes are kept in
 //                           memory
+//
+// Either with @clock behind it: chosen in the OSD at that clock, not when
+// the core starts.
 //
 // SDLAT (clocks, default 2000) is the HPS's latency before it answers a
 // request; SDTRACE=1 prints every block request.
@@ -26,10 +31,10 @@
 #include <vector>
 
 struct HpsPorts {
-	uint32_t *lba[3];
+	uint32_t *lba[5];
 	uint8_t  *rd, *wr, *ack;
 	uint16_t *buff_addr;
-	uint8_t  *buff_dout, *buff_wr, *din[3];
+	uint8_t  *buff_dout, *buff_wr, *din[5];
 	uint8_t  *mounted, *readonly;
 	uint64_t *size;
 };
@@ -38,14 +43,15 @@ class HpsDisk {
 public:
 	struct Disk {
 		bool mounted = false, ro = false, pattern = false;
-		uint64_t size = 0;
+		uint64_t size = 0, at = 0;
 		FILE *f = nullptr;
 		std::map<uint32_t, std::vector<uint8_t>> written;
 	};
-	static const int NU = 3;
+	static const int NU = 5;
 	Disk disk[NU];
 	static const char *envname(int u) {
-		return u == 0 ? "DISK0" : u == 1 ? "DISK1" : "DISK2";
+		static const char *n[NU] = { "DISK0", "DISK1", "DISK2", "TAPE0", "TAPE1" };
+		return n[u];
 	}
 
 	void init(const HpsPorts &p) {
@@ -58,15 +64,19 @@ public:
 				open(u, spec);
 	}
 
-	bool any() const { return disk[0].mounted || disk[1].mounted || disk[2].mounted; }
+	bool any() const {
+		for (int u = 0; u < NU; u++)
+			if (disk[u].mounted) return true;
+		return false;
+	}
 
 	// no block request in flight (for a checkpoint)
-	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 7) && !*P.ack; }
+	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 31) && !*P.ack; }
 
 	// the img_mounted pulse for unit u: call with step = 0, 1, 2 on
 	// three consecutive clocks
 	void mount_step(int u, int step) {
-		if (!disk[u].mounted) return;
+		if (!disk[u].mounted || disk[u].at) return;
 		if (step == 0) {
 			*P.size = disk[u].size;
 			*P.readonly = disk[u].ro;
@@ -81,6 +91,20 @@ public:
 
 	// before every clock edge
 	void step(uint64_t cycles) {
+		if (late) {                             // images chosen meanwhile
+			*P.mounted = 0;
+			for (int u = 0; u < NU; u++)
+				if (disk[u].at && cycles >= disk[u].at) {
+					*P.size = disk[u].size;
+					*P.readonly = disk[u].ro;
+					*P.mounted = 1 << u;
+					disk[u].at = 0;
+					return;
+				}
+			late = false;
+			for (int u = 0; u < NU; u++)
+				late |= disk[u].at != 0;
+		}
 		switch (st) {
 		case 0:                                 // idle: a request?
 			for (int u = 0; u < NU; u++)
@@ -144,11 +168,17 @@ private:
 	uint64_t t = 0, lat = 2000;
 	uint32_t blk = 0;
 	uint8_t buf[512];
-	bool trace = false;
+	bool trace = false, late = false;
 
 	void open(int u, const char *spec) {
 		Disk &d = disk[u];
 		std::string s(spec);
+		size_t k = s.rfind('@');
+		if (k != std::string::npos && s.find_first_not_of("0123456789", k + 1) == std::string::npos) {
+			d.at = strtoull(s.c_str() + k + 1, 0, 10);
+			late = true;
+			s.resize(k);
+		}
 		if (s.size() > 3 && s.compare(s.size() - 3, 3, ":ro") == 0) {
 			d.ro = true;
 			s.resize(s.size() - 3);

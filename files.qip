@@ -21,6 +21,7 @@ set_global_assignment -name VERILOG_FILE rtl/mister/vax_dz11.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_deuna.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_mba.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_rp07.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_tm78.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_io.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_stx.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_toy.v

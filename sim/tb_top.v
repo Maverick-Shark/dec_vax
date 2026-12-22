@@ -56,16 +56,20 @@ module tb_top #(
 	output [31:0] dk_lba0,
 	output [31:0] dk_lba1,
 	output [31:0] dk_lba2,          // the console pack (vax_stx.v)
-	output  [2:0] dk_rd,
-	output  [2:0] dk_wr,
-	input   [2:0] dk_ack,
+	output [31:0] dk_lba3,          // the TU78s' tapes (vax_tm78.v)
+	output [31:0] dk_lba4,
+	output  [4:0] dk_rd,
+	output  [4:0] dk_wr,
+	input   [4:0] dk_ack,
 	input   [8:0] dk_buff_addr,
 	input   [7:0] dk_buff_dout,
 	input         dk_buff_wr,
 	output  [7:0] dk_buff_din0,
 	output  [7:0] dk_buff_din1,
 	output  [7:0] dk_buff_din2,
-	input   [2:0] img_mounted,
+	output  [7:0] dk_buff_din3,
+	output  [7:0] dk_buff_din4,
+	input   [4:0] img_mounted,
 	input         cs_wprot,         // the console RL02's WRITE PROT button
 	input         img_readonly,
 	input  [63:0] img_size,
@@ -122,6 +126,9 @@ module tb_top #(
 		.dk_lba2(dk_lba2), .dk_rd2(dk_rd[2]), .dk_wr2(dk_wr[2]),
 		.dk_ack2(dk_ack[2]), .dk_buff_din2(dk_buff_din2),
 		.img_mounted2(img_mounted[2]), .cs_wprot(cs_wprot),
+		.tp_lba(dk_lba3), .tp_rd(dk_rd[4:3]), .tp_wr(dk_wr[4:3]),
+		.tp_ack(dk_ack[4:3]), .tp_buff_din(dk_buff_din3),
+		.tp_mounted(img_mounted[4:3]),
 		.eth_fb_ad(eth_fb_ad), .eth_fb_wd(eth_fb_wd), .eth_fb_we(eth_fb_we),
 		.eth_fb_rd(eth_fb_rd), .eth_tx_req(eth_tx_req), .eth_tx_len(eth_tx_len),
 		.eth_tx_ack(eth_tx_ack), .eth_tx_fail(eth_tx_fail),
@@ -145,6 +152,9 @@ module tb_top #(
 	always @(negedge clk)
 		if (m_drive && sd_dq_oe)
 			$display("tb_top: SDRAM DQ bus contention");
+
+	assign dk_lba4 = dk_lba3;       // both transports have the same lines
+	assign dk_buff_din4 = dk_buff_din3;
 
 endmodule
 
