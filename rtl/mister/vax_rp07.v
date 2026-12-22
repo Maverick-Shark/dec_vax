@@ -65,10 +65,11 @@
 //  without an error clears ATA (EK-RP056-MM-01 3.12.1). An error sets ATA
 //  at once, or at the end of a data transfer, and so does writing a
 //  register while the error is there (EK-RP056-MM-01 3.3.1: "a composite
-//  error exists and an interface register is about to be written"). VV is set by pack
-//  acknowledge and read-in preset, and, the RP07's media being fixed, by
-//  drive clear when the drive is on line (DEC's EVRHA clears a drive whose
-//  VV is clear and wants it set then).
+//  error exists and an interface register is about to be written"), unless
+//  that write is what clears it (ER1 := 0, as NetBSD's interrupt routine
+//  does). VV is set by pack acknowledge and read-in preset, and, the
+//  RP07's media being fixed, by drive clear when the drive is on line
+//  (DEC's EVRHA clears a drive whose VV is clear and wants it set then).
 //
 //  Commands (function code with GO, octal; the RP07's, as DEC's EVRHA
 //  decodes CS1):
@@ -237,6 +238,10 @@ module vax_rp07 #(
 	reg   [9:0] dc, cc;
 	reg  [15:0] of_r;
 	wire        err = (er1 != 16'd0) || (er2[15:8] != 8'd0) || (er3 != 16'd0);
+	// ... and as the register write on the bus leaves it
+	wire        err_w = ((mb_rs == 5'o02) ? mb_cw != 16'd0 : er1 != 16'd0) ||
+	                    ((mb_rs == 5'o14) ? mb_cw[15:8] != 8'd0 : er2[15:8] != 8'd0) ||
+	                    ((mb_rs == 5'o15) ? mb_cw != 16'd0 : er3 != 16'd0);
 	reg         wrl;                 // the image is read only
 	wire        dry = !go;
 	reg   [6:0] rot_sec;             // the sector under the heads
@@ -479,9 +484,12 @@ module vax_rp07 #(
 					// a register written while a composite error
 					// exists: ATA (EK-RP056-MM-01 3.3.1, drawing
 					// RP04-0-28; EVRHA test 27 writes CS1 after
-					// clearing AS and wants ATA back) - drive clear,
-					// below, clears it again
-					if (err)
+					// clearing AS and wants ATA back) - but not when
+					// this write takes the last error away: NetBSD's
+					// interrupt routine clears AS and then ER1, and
+					// an attention after that finds nothing queued.
+					// Drive clear, below, clears it again
+					if (go ? err : err_w)
 						ata <= 1'b1;
 					if (go && mb_rs != 5'o03) begin
 						set_err(16'o000004);        // RMR

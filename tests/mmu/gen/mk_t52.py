@@ -58,9 +58,12 @@ L.put(0x081D, MOL | DPR | VV, SR_ATTN | ATA | MOL | DPR | DRY | VV,
 # unit 1, no image: UNS; its AS bit; drive clear
 L.put(DPR | DRY, SR_ATTN | 0x4000, SR_ATTN | ATA | ERR | DPR | DRY,
       SR_ATTN | 2, 0)
-# unload: an illegal function on the RP07 (EVRHA's decode of CS1); INIT
+# unload: an illegal function on the RP07 (EVRHA's decode of CS1); ER1
+# written 0 clears the error and sets no ATA, written 8000 it is an error
+# with its ATA; INIT
 L.put(SR_ATTN | 0x0001, SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV,
-      MOL | DPR | DRY | VV, 0)
+      MOL | DPR | DRY | VV, SR_ATTN | ATA | ERR | MOL | DPR | DRY | VV,
+      SR_ATTN | 0x8000, MOL | DPR | DRY | VV, 0)
 L.put(0)                                    # R9: nothing unexpected
 
 if __name__ == '__main__':

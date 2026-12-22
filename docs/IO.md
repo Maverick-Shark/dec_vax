@@ -452,9 +452,12 @@ with ERR set ignores every command but drive clear (RH780 TD 3.3), so a data
 transfer to it becomes a missed transfer in the adapter. Writing CS1 without
 an error clears ATA. An error sets ATA at once, or at the end of a data
 transfer, and writing a register while the error is there sets it again
-(EK-RP056-MM-01 3.3.1: EVRHA test 27 clears AS and then writes CS1);
-positioning commands set it when they are over; so does the drive coming
-on or off line (an image mounted or removed).
+(EK-RP056-MM-01 3.3.1: EVRHA test 27 clears AS and then writes CS1), unless
+that write is the one that clears the error: NetBSD's interrupt routine
+clears AS and then writes ER1 with 0, and has no transfer queued for an
+attention that came from there (the manual says only that the register "is
+about to be written"). Positioning commands set ATA when they are over; so
+does the drive coming on or off line (an image mounted or removed).
 
 ### Commands
 
@@ -1155,7 +1158,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t96_sbiflt.s` | SBI faults forced by MAINT, as EDKAX and EDCLA force them: P0 and P1 reversed (parity fault in the DW780, the RH780 and the SBIA, SBI timeout), write sequence (the DW780 writes nothing), unexpected read data (IDs 3, 8, 10000), multiple transmitter (read data timeout), forced read data timeout; FS, the nexus' bits and the interrupt at SCB 5C, all clearing with the fault latch; byte and word writes to the DW780's CNFGR (error confirmation); an interrupt summary read with reversed parity (TR 0 vector; timeout when the SBIA answers it itself); loopback through DCR<2>. 112 longwords |
 | `tests/mmu/t49_mchk2.s` | a second machine check with EHSR<05> set: halt 5 at the failing instruction, registers put back |
 | `tests/mmu/t51_mba.s` | the RH780's registers after initialization and what each keeps, the map registers and SMR, the drive register space of an RP07 with no image (DT, DS, CS1, SN, DA, DC, OF; ILR, ATA and SR<16>, drive clear), a drive that is not there (NED), references the adapter does not take (error confirmation for a word and a byte, no response for three addresses: machine checks), its interrupt at SCB 160 on IPL 15, INIT and UNJAM; maintenance mode left with INIT (CR = 1), as the Diagnostic Supervisor leaves it. 96 longwords |
-| `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, drive clear (VV), pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF, ATA back when a register is written with the error there; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; diagnostic mode and the maintenance cylinders; microdiagnostics (GO, ATA, the error code in ER2, the communication wrapback); no image (UNS); unload, illegal. 63 longwords |
+| `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, drive clear (VV), pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF, ATA back when a register is written with the error there; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; diagnostic mode and the maintenance cylinders; microdiagnostics (GO, ATA, the error code in ER2, the communication wrapback); no image (UNS); unload, illegal; ER1 written 0 (the error goes, no ATA) and 8000 (an error, ATA). 66 longwords |
 | `tests/mmu/t53_mbard.s` | reads: one sector (DT COMP, VAR, BCR, DA), three sectors across a head switch into pages mapped apart, seven bytes to an odd address (masked writes, VAR eight past, the Massbus counter past 0), read header and data, a mid-transfer seek, the disk's last sector (AOE, LST), a page not valid (INVMAP), FMT clear (FER), the interrupt at the end of a transfer |
 | `tests/mmu/t54_mbawr.s` | writes read back and compared, write checks (equal, upper byte, lower byte), three bytes (the sector completed with zeros), five bytes from an odd address, write header and data, write check header and data, program errors during a transfer, missed transfers (no drive, an illegal function, a read only image), CR<1> (aborts with the Massbus exception of the adapter's own EXC) |
 | `tests/mmu/t99_mbamm.s` | maintenance mode: INIT clearing DR<16:8>; a drive register write and read with no drive answering; SCLK echoed as WCLK; RUN, OCC, an abort and EBL; a write of 8 bytes with the MDIB taking each word back; a read receiving the last word sent; the SBI byte counter 24 bytes ahead; data parity inverted (the silo emptied into memory), control parity, map parity; read reverse; ATTN; a missed transfer; a new command clearing the last transfer's status but NRCONF (a write from memory nothing answers). 41 longwords |

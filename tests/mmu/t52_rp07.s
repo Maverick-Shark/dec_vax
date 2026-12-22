@@ -25,7 +25,9 @@
 ;     wrapback (routine 7E) returns its parameter (EVRHA test 25), a
 ;     routine run on a drive with no faults returns 0;
 ;   - a drive with no image: UNS; unload (03): an illegal function on the
-;     RP07, whose disks are fixed (DEC's EVRHA decodes it so).
+;     RP07, whose disks are fixed (DEC's EVRHA decodes it so);
+;   - an error cleared by writing ER1, after AS cleared ATA: no ATA (what
+;     NetBSD's interrupt routine does); an error written into ER1: ATA.
 ;
 ; Drive register reads return SR<31:16> too: SR<16> (attention) is the
 ; Massbus ATTN line, there while a drive's ATA is set. Expected values:
@@ -41,7 +43,7 @@
 ;@ rtl=180A8:00010278,180AC:00010400,180B0:00000000,180B4:00010400,180B8:0000081D,180BC:00001140
 ;@ rtl=180C0:000191C0,180C4:0001005A,180C8:000100A5,180CC:00010000,180D0:00002400,180D4:00000180
 ;@ rtl=180D8:00014000,180DC:0001C180,180E0:00010002,180E4:00000000,180E8:00010001,180EC:0001D1C0
-;@ rtl=180F0:000011C0,180F4:00000000,180F8:00000000
+;@ rtl=180F0:000011C0,180F4:0001D1C0,180F8:00018000,180FC:000011C0,18100:00000000,18104:00000000
 ;@ board=skip
 ;@ disk0=pattern
 ;@ clocks=8000000
@@ -243,6 +245,12 @@ scbfill:
 	movl	#^x03, CS1(r10)		; unload (03): illegal
 	movl	ER1(r10), (r11)+	; 00010001: ILF
 	movl	DS(r10), (r11)+		; 0001D1C0: still on line
+	jsb	clra			; ATA off
+	clrl	ER1(r10)		; and the error
+	movl	DS(r10), (r11)+		; 000011C0: no ATA, no ERR
+	movl	#^x8000, ER1(r10)	; an error written (DCK)
+	movl	DS(r10), (r11)+		; 0001D1C0
+	movl	ER1(r10), (r11)+	; 00018000
 	movl	#1, @#CR		; INIT
 	movl	DS(r10), (r11)+		; 000011C0
 	movl	@#SR, (r11)+		; 0
