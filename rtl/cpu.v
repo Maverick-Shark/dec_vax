@@ -268,6 +268,9 @@ module cpu #(
 	 * interrupts), when the CPU writes into it, at an MTPR (which waits,
 	 * IPRWAIT, until no prefetch is in flight: the MMU's registers and
 	 * translation buffer change only between references) and at a halt.
+	 * None starts while an exception or interrupt is being initiated: the
+	 * frame's parameters are read from the MMU's fault registers, where a
+	 * prefetch that faulted meanwhile would leave its own address.
 	 */
 	reg [31:2]	pf_tag;		/* the longword (virtual address) */
 	reg [31:0]	pf_word;
@@ -3702,7 +3705,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 		/* the bus is free for a prefetch of either kind; the branch
 		   target's goes first */
 		bt_start = !rst && bt_want && !pfb_stb && !bt_flush &&
-		    !bus_next &&
+		    !bus_next && !doing_intr &&
 		    pf_hold == 2'd0 && !halted && !psl_cm && !cm_inst &&
 		    !cpu_stb && state != `S_FILLUP && state != `S_READMEM &&
 		    state != `S_WRITEMEM && state != `S_HALT &&
@@ -3710,7 +3713,7 @@ if (debug) $fdisplay(32'h80000002, "S_READMEM2: addr %x dat %x pc %x size %d", c
 		/* (as the prefetched longword is taken, the next one starts:
 		   pf_take) */
 		pf_start = !rst && !pfb_stb && (!pf_valid || pf_take) &&
-		    !pf_fail && !pf_flush && !bus_next &&
+		    !pf_fail && !pf_flush && !bus_next && !doing_intr &&
 		    pf_hold == 2'd0 && ivalid && !halted && !psl_cm && !cm_inst &&
 		    !cpu_stb && (state != `S_FILLUP || pf_take) &&
 		    state != `S_READMEM &&
