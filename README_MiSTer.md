@@ -35,7 +35,8 @@ November all 74 tests of `mmutest.bin`.
 The 8600's **I/O side** is there too: the physical address memory map,
 SBIA 0 with its interrupts and DMA, the 8600's machine checks, an **RH780
 Massbus adapter with two RP07 disks** whose contents are disk images on the
-SD card, mounted from the OSD, and a **DW780 Unibus adapter** with a DZ11
+SD card, mounted from the OSD, another one with **two TU78 tape drives**,
+their tapes images too, and a **DW780 Unibus adapter** with a DZ11
 and a DEUNA on its Unibus ([docs/IO.md](docs/IO.md)); DEC's repair
 diagnostics for the adapters and the devices pass on them, but where they
 need what a disk image or the DEUNA's processor does not hold (*Running
@@ -71,6 +72,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Memory | `rtl/mister/vax_sdram.v` | 32 MB on the MiSTer SDRAM module |
 | MBox and SBIA | `rtl/mister/vax_io.v`, `vax_sbi.v` | Physical address memory map, SBIA 0, machine checks, DMA ([docs/IO.md](docs/IO.md)) |
 | Massbus | `rtl/mister/vax_mba.v`, `vax_rp07.v` | RH780 at TR 8, two RP07 disks on SD card images |
+| Tapes | `rtl/mister/vax_mba.v`, `vax_tm78.v` | A second RH780, at TR 9: a TM78 and two TU78 tape drives on SD card images |
 | Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
 | Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
 | Ethernet | `rtl/mister/vax_deuna.v` | DEUNA on the Unibus (774510), on with the OSD; its frames do not leave the FPGA yet |
@@ -210,6 +212,8 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
      (aligner)                          │       ^ DMA
                                         ├── SBIA 0 ── SBI ──┬── TR 8: RH780 ── Massbus ── RP07 0, 1
                                         │                   │                  (images on the SD card)
+                                        │                   ├── TR 9: RH780 ── Massbus ── TM78 ── TU78 0, 1
+                                        │                   │                  (images on the SD card)
                                         │                   └── TR 3: DW780 ── Unibus ──┬── DZ11
                                         │                                               └── DEUNA
                                         └── nothing: non-existent memory (machine check)
@@ -238,7 +242,8 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
 
 * **`vax_mba.v`** is the RH780 Massbus adapter at TR 8, interrupting on BR5
   (SCB 160); **`vax_rp07.v`** an RP07 drive, units 0 and 1. See *Disks*
-  below.
+  below. A second RH780 at TR 9 (SCB 164) has **`vax_tm78.v`**, a TM78 tape
+  formatter with two TU78 transports. See *Tapes*.
 
 * **`vax_cache.v`** is the real cache, added by this port (see below).
 
@@ -896,6 +901,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | RP07 Unit 0, RP07 Unit 1 | Mount a disk image (`.dsk`, `.img`) on the RP07 at Massbus unit 0 or 1 (see *Disks*) |
 | Console RL02 (CSA1) | Mount the console pack's image on the console's RL02, which the CPU reaches through STXCS and STXDB: VMS's `CSA1:`, the Diagnostic Supervisor's `CSA0:` (see *The console RL02*) |
 | Console RL02 Write Protect | The RL02's WRITE PROT button: *On*, the console refuses writes to the pack (EDKAX's test 17 asks for it) |
+| TU78 Unit 0, TU78 Unit 1 | Put a tape on a TU78: a tape image, `.tap` (see *Tapes*) |
 | Boot (VMB.EXE) | Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
 | Boot Device | What *Boot* starts from: DBA0 (RP07 unit 0, default), DBA1, or CSA1, the console RL02, as the 8600 console's `BOOT CS1` (*The console RL02*) |
 | Boot Flags | R5 for VMB: `0` VMS (default), `10` the Diagnostic Supervisor, `1` conversational (VMS's `SYSBOOT>`), `8` the disk's boot block |
@@ -943,6 +949,86 @@ with *RP07 Unit 0* / *RP07 Unit 1* in the OSD:
 * Software waits for the RP07 as for a real one: 3633 rpm, 330 us a sector,
   5 to 46 ms a seek. If the SD card is slower than the platter, a sector
   waits for its data.
+
+### Tapes
+
+A second RH780, at TR 9 (2001 2000), has a TM78 tape formatter with two TU78
+drives: nine-track tape at 125 inches a second, 1600 or 6250 bits per inch,
+the big tape drive of the 8600's time. VMS calls them MFA0 and MFA1,
+4.3BSD `mu0` and `mu1`. Each tape is an image file on the SD
+card, mounted with *TU78 Unit 0* / *TU78 Unit 1* in the OSD:
+
+* The images are the usual `.tap` files, each record between two copies of
+  its length, that DEC's software distributions are archived in and that the
+  simulators use.
+* Mounting an image puts the tape on the drive, on line and at its
+  beginning. When software unloads it (VMS's DISMOUNT does, unless it is told
+  `/NOUNLOAD`; `mt offline`), the drive is off line until the image is chosen
+  again: somebody has to put the tape back.
+* A tape to be read can be of any length. One to be written needs room: MiSTer
+  cannot make a file longer, so a blank tape is an image as long as the reel
+  - 169 MB for the 2400 feet - or as much of it as is needed. Whatever is
+  written ends the tape there, as on a real one: what it had further on is
+  lost.
+* A read-only file has no write ring.
+* It takes the time it took: 781 KB a second at 6250 bits per inch, 200 at
+  1600, and 65 seconds to rewind a full reel.
+
+`tools/tape.py` makes blank tapes, tapes with files of the PC on them, and
+gets files off a tape:
+
+```
+python3 tools/tape.py new blank.tap -s 40            # a blank tape, 40 MB (169 without -s)
+python3 tools/tape.py make files.tap src.tar         # a tar archive, in tar's 10240-byte records
+python3 tools/tape.py list files.tap                 # the files on a tape
+python3 tools/tape.py get back.tap 1 back.tar        # the first one, as a file
+```
+
+**4.3BSD** finds them when it boots (`mt0 at mba1 drive 0`, `mu0 at mt0 slave
+0`, `mu1 at mt0 slave 1`). The tape device files of the image made by
+`tools/bsd43` are the installation's, for a TU77; these make the TU78's:
+
+```
+# cd /dev; rm -f *mt*; sh MAKEDEV mt0; cd /
+```
+
+`/dev/rmt8`, the one `tar` and `dump` use if nobody says otherwise, is unit 0
+at 6250 bits per inch, rewound when it is closed; `/dev/rmt12` is not
+rewound; `rmt0` and `rmt4` are the same at 1600. So files go from the PC to
+4.3BSD and back like this:
+
+```
+PC:   python3 tools/tape.py make src.tap src.tar       TU78 Unit 0 = src.tap
+VAX:  tar xvf /dev/rmt8
+
+PC:   python3 tools/tape.py new etc.tap -s 20          TU78 Unit 0 = etc.tap
+VAX:  tar cvf /dev/rmt8 /etc
+PC:   python3 tools/tape.py get etc.tap 1 etc.tar
+```
+
+<a id="tapes-vms"></a>**Under VMS** (V4.6 here) SYSGEN's AUTOCONFIGURE loads
+the TU78's driver, TFDRIVER, and there are MFA0: and MFA1: like any other
+tape drives:
+
+```
+$ INITIALIZE/DENSITY=6250 MFA0: MYTAPE
+$ MOUNT MFA0: MYTAPE
+$ COPY SYS$MANAGER:*.COM MFA0:
+$ DIRECTORY MFA0:
+$ DISMOUNT MFA0:
+
+$ MOUNT/FOREIGN MFA0:
+$ BACKUP SYS$SYSROOT:[SYSMGR...] MFA0:SYSMGR.BCK/SAVE
+$ BACKUP/LIST/REWIND MFA0:SYSMGR.BCK/SAVE
+$ DISMOUNT/NOUNLOAD MFA0:
+```
+
+Without `/DENSITY` VMS writes at 1600. INITIALIZE looks at the tape's label
+first, and on a blank tape finds none: that is the one error `SHOW DEVICE`
+counts then. `tools/ansitap.py` gets files off a tape with VMS's labels.
+
+DEC's own exerciser for magnetic tapes, EVMAA, passes on them (*Running the
+I/O diagnostics*).
 
 ### The console RL02
 
@@ -1150,7 +1236,11 @@ cleared, so it stayed set after AS was cleared and interrupted again with
 no transfer queued, which NetBSD does not expect. The RH780's technical
 description (table 3-6) gives SR<16> no way to clear but the ATTN line
 going down; now SR<16> is the ATTN line, the drives' ATA bits
-(`rtl/mister/vax_mba.v`, `docs/IO.md`; t51 and t52 expect it).
+(`rtl/mister/vax_mba.v`, `docs/IO.md`; t51 and t52 expect it). (The same
+interrupt came back later, from the other side: DEC's EVRHA wants ATA set
+again when a register is written with the error still there, and the RP07
+did that also for the write of ER1 with which NetBSD's routine clears the
+error. That write leaves no error, and sets nothing now.)
 
 Then the kernel stopped after "WARNING: system needs entropy": the
 CPU went round the 24-round loop of `keccakf1600`, the hash of the entropy
@@ -2442,7 +2532,8 @@ FPGA's memories do not need, there only to be broken on purpose).
 The same tapes carry DEC's repair diagnostics for the adapters and the
 devices behind them, and `mkdiagdisk.py` puts them on `diag86.dsk`:
 EVCAA (the RH780), EVCBA (the DW780), EVRHA (the RP07's front end), EVDAA
-(the DZ11) and EVDWA (the DEUNA), with their help files. Boot the
+(the DZ11), EVDWA (the DEUNA) and EVMAA (magnetic tapes), with their help
+files. Boot the
 supervisor and attach the adapters as for EDKAX (*Running the 8600
 diagnostics*), turn memory management off (EVCAA's and EVCBA's help files
 ask for it: they are level 3 programs, run stand-alone with memory
@@ -2482,6 +2573,25 @@ DS> START/TEST:1:9
 DS> START/TEST:14:14
 ```
 
+EVMAA is DEC's reliability test for tapes, and needs one that can be
+written, a blank tape on *TU78 Unit 0* (`tools/tape.py new`): what was on it
+is lost. The TM78 is on the second RH780, at TR 9:
+
+```
+DS> ATTACH RH780 SI0 RH1 9 5
+DS> ATTACH TM78 RH1 MFA 0
+DS> ATTACH TU78 MFA MFA0
+DS> SELECT MFA0
+DS> LOAD EVMAA
+DS> START/SEC:QUALIFICATION       tests 1 and 2: every command, a few records
+DS> START/SEC:MEDIA               test 3: the whole tape, at both densities
+```
+
+(with `ATTACH TU78 MFA MFA1` and `SELECT MFA0,MFA1`, and a tape on both,
+`START/SEC:MULTI` is test 4, the two at the same time). Test 3 goes on to the
+end of tape marker writing, reading in both directions and comparing, so a
+tape of 5 MB takes some three minutes and a full reel most of an hour.
+
 `SET FLAGS TRACE` before `START` names each test as it begins. What they
 give in the full-system simulation, booted and loaded from the disk:
 
@@ -2498,6 +2608,9 @@ give in the full-system simulation, booted and loaded from the disk:
 | | 10 | baud rate timing: minutes of VAX time, for the board |
 | EVDWA, DEUNA | 1-9, 14 | pass |
 | | 10-13, 15-19 | errors: they load and run their own code in the DEUNA's processor (the ROM dumped and its CRC checked, the writable control store, the micromonitor and its partitions 3-7 testing the link memory, the DMA engine and the address RAM); the core's DEUNA is the port its User's Guide describes, which refuses the internal memory functions (a function error), and the tests wait for a done bit that does not come - 12 s each time |
+| EVMAA, TM78 and TU78 | 1-3 | pass, 0 errors, at 1600 and 6250 bits per inch: write, read, read reverse, write check forward and reverse |
+| | 4 | pass, 0 errors: both transports at the same time |
+| | 5, 6 | the conversation (the operator types the functions) and the TU80's test |
 
 What it took, all after DEC's manuals, with the diagnostics telling where
 the core had them wrong (`docs/IO.md` has the details):
@@ -2527,6 +2640,9 @@ the core had them wrong (`docs/IO.md` has the details):
   diagnostic mode reaching the three maintenance cylinders; writing a
   register while an error is there sets ATA again; unload is an illegal
   function on the RP07, as EVRHA's table of its commands has it.
+- The tapes (EVMAA) took nothing, but the RH780 did, before it: a read that
+  the drive ends early with EXC, what every record shorter than the byte
+  count is, lost its last bytes.
 
 On the board, run the programs with plain `START` (EVDWA by the tests
 above): EVCBA's test 12 and EVDAA's test 10 take seconds there.
@@ -3015,11 +3131,13 @@ make -C sim dqma                 # full system, SDRAM byte masks on A11/A12 (128
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
+python3 tests/tape/tapetest.py 1 100 # random tape commands, compared with a model of the TM78
 CPU8600=1 python3 tests/mmu/run.py # the same at a VAX 8600's speed (the OSD's CPU Speed);
                                  # CPU8600=1 also before sim/obj/Vtb_top and fuzz.py
 python3 tests/mmu/run_sys.py tests/mmu/t53_mbard.s tests/mmu/t54_mbawr.s
                                  # disk tests on the full system (cache, SDRAM controller)
 DISK0=rp07.dsk DISK1=pattern:ro sim/obj/Vtb_top prog.bin 0 ""   # with disk images
+TAPE0=blank.tap TAPETRACE=1 sim/obj/Vtb_top prog.bin 0 ""       # with a tape; its commands printed
 NOTEST=1 UNTIL="00000004" BUDGET=600000000 TTOLOG=mmu.txt \
     sim/obj/Vtb_top software/mmutest.bin 0 ""         # the same tests on the full system
 NOTEST=1 UNTIL="End of the floating point test" BUDGET=400000000 TTOLOG=fp.txt \

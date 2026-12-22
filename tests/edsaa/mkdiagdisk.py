@@ -24,6 +24,8 @@ in its first blocks, as it does VAX_MINIMUM_DIAGS.dsk. Its [SYSMAINT]:
     EVRHA                   the RP07 front end diagnostic
     EVDAA                   the DZ11
     EVDWA                   the DEUNA
+    EVMAA                   the tapes: TU78s and the others, with EVQTF, the
+                            driver it uses for the TM78
     EVKAM                   memory
 
 each .EXE with its .HLP where the tape has one, the images in fixed 512-byte
@@ -54,7 +56,8 @@ FILES = ['DIAGBOOT.EXE', 'EDSAA.EXE',
          'EVKAB.EXE', 'EVKAB.HLP', 'EVKAC.EXE', 'EVKAC.HLP', 'EVKAD.EXE', 'EVKAD.HLP',
          'EVKAE.EXE', 'EVKAE.HLP', 'EDKAX.EXE', 'EDKAX.HLP', 'EDCLA.EXE', 'EDCLA.HLP',
          'EVCAA.EXE', 'EVCAA.HLP', 'EVCBA.EXE', 'EVCBA.HLP', 'EVRHA.EXE', 'EVRHA.HLP',
-         'EVDAA.EXE', 'EVDAA.HLP', 'EVDWA.EXE', 'EVDWA.HLP', 'EVKAM.EXE', 'EVKAM.HLP']
+         'EVDAA.EXE', 'EVDAA.HLP', 'EVDWA.EXE', 'EVDWA.HLP', 'EVMAA.EXE', 'EVMAA.HLP',
+         'EVQTF.EXE', 'EVKAM.EXE', 'EVKAM.HLP']
 
 
 def main():

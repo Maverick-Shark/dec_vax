@@ -5,7 +5,8 @@ the MBox's physical address map, the SBI adapter (SBIA 0) and its registers,
 what happens to a reference nothing can answer (the 8600's machine check),
 how adapter interrupts reach the EBox, how the SBI's DMA reaches memory,
 the RH780 Massbus adapter with its two RP07 disks, whose contents are disk
-images on the SD card, and the DW780 Unibus adapter. It is milestone 8 of
+images on the SD card, a second one with a TM78 and two TU78 tape drives,
+whose tapes are images too, and the DW780 Unibus adapter. It is milestone 8 of
 [ROADMAP.md](../ROADMAP.md).
 
 The rule is the project's: whatever software can observe behaves like a
@@ -26,8 +27,10 @@ t47 to t59, the whole regression, the board suite and EVKAE):
   Massbus, their disks served by the HPS from image files;
 - 8.4: the DW780 at TR 3: its registers, software references to the
   Unibus, the map, the direct and buffered data paths, Unibus interrupts,
-  the adapter's initialization and the Unibus power fail sequence. No
-  devices on the Unibus yet.
+  the adapter's initialization and the Unibus power fail sequence. (Its
+  devices, a DZ11 and a DEUNA, came later);
+- later: the RH780's maintenance mode (EVCAA), the console's block storage,
+  and a second RH780 at TR 9 with a TM78 tape formatter and two TU78s.
 
 ## Sources
 
@@ -43,6 +46,9 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 | *VAX Hardware Handbook*, Volume 1 (1986) | The 8600's Unibus subsystem: the DW780 on SBIA 0 |
 | *RP04/RP05/RP06 Device Control Logic Maintenance Manual*, EK-RP056-MM-01 (1975) | The Massbus drive registers bit by bit (2.4.1.3), the commands and what DRY, PIP and ATA do for each (2.3, table 2-1), the sector format and the header words (2.4.4, 3.6, 3.9), seeks, implied and mid-transfer seeks (3.4), error classes (3.12) |
 | *RP07 Service Manual*, ER-ORP07-SV (1980), *RP07 User Guide*, ER-ORP07-UG (1980) and *RP07 Pathfinder*, ER-ORP07-TM (1981) | The RP07: 630 cylinders, 32 tracks, 50 sectors of 512 bytes, 3633 rpm, seek times (table 1-2); serial number, interleave and dual port options (2.5.2); its drive registers as the microdiagnostics test them |
+| *TM78 Magnetic Tape Formatter User's Guide*, EK-0TM78-UG, *TU78 Pocket Service Guide*, EK-0TU78-PS, and *TU78 Magnetic Tape Transport User's Guide*, EK-0TU78-UG (1981) | The TM78's registers (figure 2-9), its commands and where each leaves the tape (table 2-1 and its notes), the interrupt codes and failure codes (tables 2-2, 2-5, 2-8, 2-9; the service guide's table 2-4 and its register figures A-2 to A-9), extended sense (appendix A; the service guide's appendix B); 125 and 440 inches a second, 1600 and 6250 bits per inch |
+| DEC's magtape reliability diagnostic, EVMAA, and its TU78 driver, EVQTF | The bits of every register, by the names EVMAA prints them with; what a driver of DEC's expects of them |
+| 4.3BSD's TU78 driver (`vaxmba/mt.c`, `mtreg.h`) | The failure codes' meanings one by one; the counts left after a tape mark |
 | *DZ11 User's Guide*, EK-DZ110-UG-002 (1979), and *DZ11 Asynchronous Multiplexer Technical Manual*, EK-DZ110-TM-002 (1978) | The DZ11's registers bit by bit, what CLR and INIT clear, the master clear's 15 us, the silo (64 characters, the alarm at 16, RDONE for each character at its output, overrun), the line parameters and speeds, the transmitter scanner (TRDY, TLINE, a new line 1.9 us after at the soonest), maintenance mode, the interrupts (BR5, vectors 300 and 304), the byte and word rules for each register |
 | DEC's TOPS-20 RP07 support (`rp07.mac`) | What the RP07 changes in the Massbus registers: drive type 042, DA's sector field <6:0> and track field <13:8>, the look-ahead sector count <12:6>, no offset magnitude in OF; MR's diagnostic mode <15>, routine number <14:8> and parameter <7:0>; ER2's error code <7:0> |
 | DEC's RP07 basic device diagnostic for the KL10, DFRPN (its help file, AH-T102C-DD) | Diagnostic mode cleared by INIT and drive clear (test 12); the three maintenance cylinders past the last, reached in diagnostic mode (3.23); the communication wrapback that every error code goes through (test 29) |
@@ -55,9 +61,12 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── PAMM 00-07: va
                                         │       │ DMA (PAMM 00-07 only; CPU and DMA take turns)
                                         │       │
                                         ├── PAMM 18: vax_sbi (SBIA 0) ── SBI ──┬── TR 3 vax_uba (DW780) ── Unibus: vax_dz11 (DZ11)
-                                        │                                      └── TR 8 vax_mba (RH780)
-                                        │                                           └── Massbus ── vax_rp07 units 0, 1
-                                        │                                                          (images: hps_io)
+                                        │                                      ├── TR 8 vax_mba (RH780)
+                                        │                                      │    └── Massbus ── vax_rp07 units 0, 1
+                                        │                                      │                   (images: hps_io)
+                                        │                                      └── TR 9 vax_mba (RH780)
+                                        │                                           └── Massbus ── vax_tm78 unit 0
+                                        │                                                          (TU78 0, 1; images)
                                         └── anything else: non-existent memory (machine check)
 ```
 
@@ -526,6 +535,116 @@ fetched from the SD card while the current one goes out, and a written
 sector goes back to the card while the next one comes in; when the card is
 slower than the platter, a sector waits for its data. The simulation benches
 divide the mechanical times (TSCALE 16), not the data rate.
+
+## The tapes: a TM78 and two TU78s (TR 9)
+
+The core has a second RH780, at TR 9 (registers at 2001 2000, IPL 15, SCB
+164), the same module as the first. On its Massbus, unit 0, is a TM78
+magnetic tape formatter with two TU78 transports, 0 and 1:
+`rtl/mister/vax_tm78.v`. (An 8600's tape: DEC sold them with it, on a Massbus
+of its own.) Their tapes are images on the SD card, mounted in the OSD
+(*TU78 Unit 0*, *TU78 Unit 1*).
+
+A TM78 is not like the other Massbus drives. It is a microprocessor (an 8085)
+that shares a small memory with the host, the CAS, sixteen of whose words are
+the Massbus registers. The host leaves a command there; the formatter does
+it, with whatever retries it needs, and leaves an interrupt code that says
+what came out and what to do next. There are no error bits and no drive
+clear.
+
+### Registers
+
+| Reg (octal) | Register | Bits |
+|---|---|---|
+| 00 | CS | the data transfer command: <11> DVA, <5:1> function, <0> GO |
+| 01 | ER | its status: <15:10> failure code, <8> DPR, <5:0> interrupt code |
+| 02 | CA | <15> SER (suppress error repositioning), <14:12> format, <11:8> skip count, <7:2> record count, <1:0> the transport |
+| 04 | AS | attention summary: the TM78's ATN on bit 0; writing 1 there clears it |
+| 05 | BC | byte count of a record, 0 for 65536; after a long, short or unreadable record its real length |
+| 06 | DT | 142101: not sector addressed, tape, on a single Massbus, TM78 |
+| 07 | DS | a transport's status, from the last SENSE: RDY PRES ONL REW PE BOT EOT FPT AVAIL SHR MAINT DSE (<15>-<4>) |
+| 10 | SN | its serial number, BCD, from the same SENSE: 2001 and 2002 |
+| 13 | NER | a non-data command's status: <15:10> failure code, <9:8> the transport, <5:0> interrupt code |
+| 14-17 | NCS | a non-data command for transport 0, 1, 2 or 3: <15:8> count (0 the same as 1), <5:1> function, <0> GO; afterwards the count is what was not done |
+| 21 | ID | <15> TM RDY, <14> TM CLR (write only), <12> ILR, <9> HLDA, <8> HOLD |
+| 03, 11, 12, 20 | | maintenance registers and the internal address: 0 |
+| 22-37 | | no such register: ILR in ID |
+
+A data transfer command ends as the adapter's transfer ends, with DT COMP;
+any code but 01 (done) comes with the Massbus's EXC, so SR has MBEXC and DT
+ABORTED too, and a record shorter than the byte count is one of those: what
+it had is in memory. A non-data command ends with ATN, and NER belongs to it
+until the host clears ATN: the next command's end waits for that. A Massbus
+INIT or TM CLR gives up whatever is going on, and TM RDY comes back 10 ms
+later (DEC does not say how long the TM78's initialization takes); a record
+being written then is not on the tape.
+
+### Commands and where they leave the tape
+
+| Code (octal, with GO) | Command | |
+|---|---|---|
+| 03, 11 | no-op, sense | code 06; 01 with DS and SN, also for a transport that is not there (DS 0) or has no tape |
+| 05 | unload | 01 at once; the transport is off line until the image is chosen again in the OSD or the machine is initialized |
+| 07 | rewind | 01 if it is at its beginning; otherwise 07 (rewinding) at once and 01 when it is there |
+| 13 | data security erase | the rest of the tape, to 10 feet after the end of tape marker, and rewind |
+| 15, 17 | write tape mark, PE and GCR | count of them |
+| 21, 23 | space record, forward and reverse | count records; a tape mark ends it (02), the tape behind it as it moves |
+| 25, 27 | space file | to count tape marks, behind the last one |
+| 31, 33 | space either | count records and tape marks |
+| 35, 37 | erase gap | 3 inches, count times: here the end of what is recorded |
+| 41, 43 | close file | two tape marks, the tape between them |
+| 45 | space to logical end of tape | to two tape marks, the tape between them |
+| 47 | space file, stop at the logical end of tape | as 25, but a tape mark right after another is 05 |
+| 51, 57 | write check forward, reverse | the adapter compares |
+| 61, 63 | write, PE and GCR | the density counts at the beginning of the tape only |
+| 71, 77 | read forward, reverse | record after record while there is a record count (0: any number) and the adapter wants more |
+| 73 | extended sense | 60 bytes: command, interrupt code and failure code of the last transfer that failed (1-3), the transport's status, port switch and serial number (49-54), the microprogram's notes (57-59); of the formatter's hardware registers only what is always there, like the power being good (30, 32, 33, 48): the rest is 0 |
+
+Rewinds and security erases go on beside anything else; the rest is done in
+turn, whatever the transport, since there is one data path. A transfer for a
+transport whose last command is not over is TM fault A (30, failure code 02).
+Nothing recorded from where the tape is: 15 (not capable, failure code 01) at
+its beginning, 27 (bad tape) further on. Formats: 0, the VAX's (*normal*, the
+first character of a word in its low byte), and 1, with the bytes the other
+way round; the others are for machines with 36-bit words, and so is the skip
+count, which is not used. The failures a model has no reason for never come:
+errors to be retried (22 only when the adapter itself stops a transfer),
+read opposite (23), faults of the TU78 or of the hardware.
+
+DEC's repair diagnostic for the TM78, EVMAE, reads the formatter's memory and
+microcode through IA and ID; there is no 8085 here for it to test.
+
+### The image
+
+The usual container of tapes, records one after the other: the length in 4
+bytes, the lowest first; the data, and a byte more if the length is odd; the
+length again. A length of 0 is a tape mark. FFFFFFFF ends what is recorded,
+and so does the end of the file; FFFFFFFE is an erased gap, passed over;
+80000000 plus the length a record that could not be read properly, which
+gives its data with code 24 (unreadable). Whatever is written ends with
+FFFFFFFF, and what a tape had behind it is lost, as on a real one.
+
+MiSTer cannot make an image longer, so a tape to be written needs one with
+room (`tools/tape.py new`). Where the tape is, in feet, follows from what has
+passed under the heads: the end of tape marker (EOT, 04 instead of 01) comes
+after 2360 feet, and on a shorter image that is being written also 256 KB
+before its end; beyond that end a write fails with 26 (end of tape error),
+a tape mark with 27. A write is on the SD card before its interrupt comes. An
+image does not say which density it has: a tape just loaded counts as GCR. A
+read-only file has no write ring (FPT, 10).
+
+Mounting an image is putting a tape on: the transport comes on line at the
+beginning of it (code 17, with ATN), whatever it was doing. After a power-up
+or a processor initialization the tapes are on line at their beginning too.
+
+### Timing
+
+125 inches a second: a character every 1.28 us in GCR (781 KB/s), every 5 us
+in PE (200 KB/s), gaps of 0.3 and 0.6 inches before each record or tape mark;
+rewinding at 440 inches a second, 65 s for a full reel; an erase gap 24 ms.
+Two sectors of buffer, as in the disks: when the SD card is slower than the
+tape, the tape waits. TSCALE divides all of it but the data rate in the
+simulation benches.
 
 ## The DW780 Unibus adapter (TR 3)
 
@@ -1161,6 +1280,9 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t52_rp07.s` | an RP07 with an image: DS, drive clear (VV), pack acknowledge, read-in preset; a seek (PIP, GO, ATA, CC, AS); RMR during a seek, a command ignored while ERR is set, drive clear; IAE, ILF, ATA back when a register is written with the error there; search and LA; recalibrate, offset, return to centerline, a seek in offset mode, a seek to where the heads are; diagnostic mode and the maintenance cylinders; microdiagnostics (GO, ATA, the error code in ER2, the communication wrapback); no image (UNS); unload, illegal; ER1 written 0 (the error goes, no ATA) and 8000 (an error, ATA). 66 longwords |
 | `tests/mmu/t53_mbard.s` | reads: one sector (DT COMP, VAR, BCR, DA), three sectors across a head switch into pages mapped apart, seven bytes to an odd address (masked writes, VAR eight past, the Massbus counter past 0), read header and data, a mid-transfer seek, the disk's last sector (AOE, LST), a page not valid (INVMAP), FMT clear (FER), the interrupt at the end of a transfer |
 | `tests/mmu/t54_mbawr.s` | writes read back and compared, write checks (equal, upper byte, lower byte), three bytes (the sector completed with zeros), five bytes from an odd address, write header and data, write check header and data, program errors during a transfer, missed transfers (no drive, an illegal function, a read only image), CR<1> (aborts with the Massbus exception of the adapter's own EXC) |
+| `tests/mmu/t105_tu78.s` | the TM78: a tape put on while the program runs (code 17, its interrupt), SENSE on three transports, ILR, HOLD, a record of 65536 characters, reads and writes the adapter stops, commands out of place |
+| `tests/mmu/t106_twombas.s` | the RP07 and the TU78 transferring at once, each on its RH780: 64 KB from the disk while 32 KB go to the tape, and while they come back; no data late, both interrupts, TR 8's first |
+| `tests/tape/tapetest.py` | random programs of commands for the TM78, on a blank tape and on one with random records, some bad: what the registers of the TM78 and the RH780, the memory and the tape images have afterwards, against a model of them written after the User's Guide |
 | `tests/mmu/t99_mbamm.s` | maintenance mode: INIT clearing DR<16:8>; a drive register write and read with no drive answering; SCLK echoed as WCLK; RUN, OCC, an abort and EBL; a write of 8 bytes with the MDIB taking each word back; a read receiving the last word sent; the SBI byte counter 24 bytes ahead; data parity inverted (the silo emptied into memory), control parity, map parity; read reverse; ATTN; a missed transfer; a new command clearing the last transfer's status but NRCONF (a write from memory nothing answers). 41 longwords |
 | `tests/mmu/t50_dma.s` | read lengths and write masks in ERRSUM<27:26> (odd and even words, a byte, address errors, an SBI timeout); quadclear clearing memory, the buffers A, B, C in turn and their registers; quadclears nobody takes (beyond the memory separator, CSR<29> clear, every buffer forced busy: timeout with busy status); a DMA the MBox aborts (MBox detected error, the buffer's registers frozen, the adapter error interrupt at IPL 1C); CPU references to SBI memory space (a read marked bad, a write that completes). 96 longwords |
 | `tests/mmu/t55_uba.s` | the DW780's registers after initialization and what each keeps (map registers all 32 bits, BRSVR, DCR, CR); references it does not take (a longword or an unaligned word in Unibus space, writes to FMER, FUBAR and BRRVR, an extended function: error confirmations; reserved offsets: no response) and the machine checks they make; the I/O page with nothing in it (slave sync timeouts for reads, writes and bytes, FUBAR, zeros read); SUEFIE and CNFIE, BRRVR<31>, the adapter's interrupt at SCB 10C on IPL 14. 117 longwords |

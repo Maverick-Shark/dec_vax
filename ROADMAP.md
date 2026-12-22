@@ -533,6 +533,15 @@ and passes `mmutest.bin`'s 74 tests there.
   Unibus cycle, its own registers written by DMA, its purges and
   initialization timing, and the RP07's microdiagnostics, diagnostic mode
   and maintenance cylinders.
+- Tapes - done in simulation, the board next: a second RH780 (TR 9) with a
+  TM78 formatter and two TU78 drives (`rtl/mister/vax_tm78.v`), after DEC's
+  TM78 User's Guide, their tapes `.tap` images on the SD card. 4.3BSD
+  (`mu0`: dd, tar), VMS V4.6 (`MFA0:`: INITIALIZE, COPY, BACKUP) and DEC's
+  magtape reliability diagnostic EVMAA (at 1600 and 6250 bits per inch, no
+  errors) use them; `tools/tape.py` makes blank tapes and tapes with files of
+  the PC, and gets files off them. The simulator has no TM78 to compare with:
+  `tests/tape` gives it random commands and compares with a model of it, and
+  `t105` is about what those leave out.
 - A DZ11 on the Unibus - done in simulation, the board next
   (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
@@ -633,8 +642,9 @@ and passes `mmutest.bin`'s 74 tests there.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (105 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), compared with the reference simulator | pass now |
+| `tests/mmu` (107 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), the TM78 (t105) and both Massbuses transferring at once (t106), compared with the reference simulator | pass now |
 | `tests/fuzz` | random programs: any instruction, any operands, any addressing mode, PDP-11 code, access modes and protections, with timer interrupts that take their pages away and the disk transferring meanwhile, compared with the reference simulator | some 10 000 programs pass |
+| `tests/tape` | random commands for the TM78 and its two TU78s: every function, both directions, records of any length, bad records, short tapes, transfers with other byte counts; registers, memory and the tape images compared with a model written after DEC's guide | some 230 programs of 60 commands pass |
 | `software/fuzztest.bin` | 40 of them on the core itself, 100 times each with other interrupts, while a disk is read if there is one | passes on the full-system model, and on the board without the disk (bundle 30's) |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
