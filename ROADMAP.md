@@ -591,7 +591,7 @@ and passes `mmutest.bin`'s 74 tests there.
   step has no PREEXEC, and a conditional microcode goto is taken to be not
   taken; 12 % on 4.3BSD's boot (157.0 to 140.2 million clocks, CPI 26.0 to
   22.5). Results passed on, branch targets fetched early, fewer states
-  around the references - done in simulation, the board next: a step's
+  around the references - done (bundle 29, the board next): a step's
   result straight into the next step's operands, an unconditional goto's
   target read ahead, the step after a microcode reference with no PREEXEC,
   a branch's or a jump's target read while the branch runs and decoded
@@ -601,19 +601,36 @@ and passes `mmutest.bin`'s 74 tests there.
   to 113.6 million clocks, CPI 22.5 to 17.3), 19 % on VAX/VMS V4.6's (481.0
   to 389.4 million clocks to the first `job terminated`), `bench.bin` 2.40
   to 3.12 MIPS. (On the way, the memory port's turn for DMA, which a CPU
-  this busy could keep from it: *docs/IO.md*.) Next: S_DECODE, a clock every instruction (the instruction ROM read
-  ahead, for the opcode after the current instruction), a result written
-  to memory without its first ENDINST, the references themselves (three
-  clocks or more in the MBox, more across a longword). r-vax needs about
-  17 clocks per instruction now; a real 8600 is about 4 VUPs. The ALU's
-  bit-serial shifter is already a barrel shifter.
+  this busy could keep from it: *docs/IO.md*.) References not waited for,
+  branches without microcode, strings by longwords - done (bundle 30, the
+  board next), chosen by measuring with Dhrystone 1.1, which real 8600s
+  were measured with: CALLS and RET push and pop beside their microcode,
+  MOVC, CMPC, LOCC and SKPC work by longwords, a branch ends in S_DECODE,
+  the opcode comes from any longword at hand, MTPR and MFPR go through a
+  table, EDIV uses the divider; 20 % on 4.3BSD's boot (113.6 to 91.1
+  million clocks, CPI 17.3 to 14.1), 18 % on VAX/VMS V4.6's (389.4 to
+  321.0 million), Dhrystone 5 291 to 9 009 a second, where an 8600 had 6 423.
+  **That is the goal reached**: the core is not slower than the machine it
+  is modelled on any more. More is there to be had (S_DECODE's clock, the
+  bit field and bit branch microcode, unaligned references), but it would
+  only take the core further from an 8600. What would bring it nearer is
+  the opposite: an OSD option that holds it back to the 8600's speed, for
+  software and people that care.
+- Tests nobody thought of - done: random programs with interrupts and page
+  faults at random, against the reference simulator (`tests/fuzz`), and a
+  board version (`software/fuzztest.bin`). They found two mistakes of
+  r-vax's microcode that DEC's exercisers pass (EDIV, INSQUE) and two of
+  this core's own before they reached the board. Next: PDP-11
+  compatibility mode, access modes and protections, DMA at the same time.
 
 ## Test programs along the way
 
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (92 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), compared with the reference simulator | pass now |
+| `tests/mmu` (105 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), compared with the reference simulator | pass now |
+| `tests/fuzz` | random programs: any instruction, any operands, any addressing mode, with timer interrupts that take their pages away, compared with the reference simulator | some 8 000 programs pass |
+| `software/fuzztest.bin` | 40 of them on the core itself, 100 times each with other interrupts | passes on the full-system model; the board next |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |
 | EVKAC (Floating Point Instructions Exerciser) | every floating point instruction of the four formats, with every addressing mode, page faults on the operands and timer interrupts | all 98 tests pass under the Diagnostic Supervisor image, with the QUICK flag and without it (page faults on the operands), and loaded from the RP07 (QUICK in simulation, in full on the board) |

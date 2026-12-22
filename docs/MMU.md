@@ -192,10 +192,18 @@ copy of R0-R14**, taken in one clock when each instruction starts and copied
 back in one clock on a fault. The register file is already in flip-flops,
 so this is 15 x 32 more flip-flops and no extra time.
 
+A reference the microcode does not wait for (`xm_st` in `cpu.v`: CALLS, RET,
+PUSHR, POPR and the character strings go on with their next steps while it is
+made) can fault while a later step runs, but never once the instruction has
+ended: its last step waits for them all. The fault stops whatever step is
+running, and the instruction is put back as for any other.
+
 Instructions that can run long and write memory keep their progress in
 registers, as the architecture defines:
 
-* **MOVC3 and MOVC5** run on one engine that keeps its state in R0-R5. On a
+* **MOVC3 and MOVC5** run on one engine that keeps its state in R0-R5 (it
+  moves longwords; how far it had come when a reference faults is worked out
+  from that reference's address). On a
   fault part way through, the shadow copy is not used: the CPU sets
   PSL\<FPD\>, leaves PC at the MOVC, and takes the fault. After the REI the
   instruction sees FPD set, skips the operand decode and carries on from
@@ -425,6 +433,26 @@ Found by VMS (README_MiSTer.md, *Booting OpenVMS*), and fixed:
   (pull request #3, t70: 4096 software interrupts with the clock at a
   different moment each time; this core failed at pass 1857 before).
 
+Found by the random programs (README_MiSTer.md, *Random programs against
+the reference simulator*), and fixed:
+
+* EDIV of a negative dividend whose low longword was between 1 and 7FFFFFFF
+  negated the high longword without the borrow, and so divided a number
+  2\*\*32 off; and a quotient of -2\*\*31 set V (t101). r-vax's microcode.
+* INSQUE took the overflow flag of an instruction before it into N (t104).
+  r-vax's microcode.
+
+And found while looking at what the CPU does in every clock:
+
+* The frame of a memory management fault could name another address than the
+  one that faulted: the instruction prefetch went on while the exception was
+  being initiated, and if it met a page of its own that was not valid - the
+  code's next page, with the faulting instruction near the end of its page -
+  the MMU's fault registers held the prefetch's address when the microcode
+  read them. No prefetch starts now while an exception or an interrupt is
+  being initiated (t100). The core had this since the prefetch came
+  (bundle 15).
+
 ## How it was checked
 
 `tests/mmu/` holds test programs in VAX assembler (those of this
@@ -499,6 +527,11 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t86_dz_maint | The DZ11's maintenance loop: character formats, the silo alarm, a full silo and an overrun |
 | t87_dz_intr | The DZ11's receiver and transmitter interrupts, one for each character and each TRDY |
 | t88_dz_line0 | The DZ11's line 0 through the bench's null modem: carrier, characters, a break (bench only) |
+| t100_pfva | A data fault in the last instruction of a page whose next page is missing: the frame has the data's address, not the prefetch's |
+| t101_ediv | EDIV with every combination of 22 divisors and 22 x 22 dividends around the signs, the carry and the overflow |
+| t102_calls | CALLS, CALLG and RET at every stack alignment with several entry masks, the frame, IV and DV; PUSHR and POPR with SP and with nothing |
+| t103_movcres | MOVC3 upwards and downwards and MOVC5 filling, interrupted once at every point, 160 runs each |
+| t104_insqcc | INSQUE's condition codes after an instruction that overflowed |
 
 ```
 make -C sim cputb                 # the CPU test bench

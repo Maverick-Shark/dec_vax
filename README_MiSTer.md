@@ -62,7 +62,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Block | File | Notes |
 |---|---|---|
 | VAX CPU | `rtl/cpu.v` + `rtl/*.v` (r-vax) | Microcoded base instruction set |
-| Microcode ROMs | `rtl/uc-*.hex`, `rtl/ucode.v` | 352 Kbit, forced into M10K block RAM |
+| Microcode ROMs | `rtl/uc-*.hex`, `rtl/ucode.v` | 416 Kbit, forced into M10K block RAM |
 | Memory management | `rtl/mmu.v` | 8600 translation buffer, page table walk, protection ([docs/MMU.md](docs/MMU.md)) |
 | Decimal unit | `rtl/decunit.v` | Packed decimal arithmetic for the decimal string instructions ([docs/CIS.md](docs/CIS.md)) |
 | Floating point unit | `rtl/fpunit.v` | F, D, G and H floating point, exactly rounded ([docs/FPU.md](docs/FPU.md)) |
@@ -264,8 +264,8 @@ All of it is described, with the DEC documents it follows, in
 
 Both now live in Cyclone V M10K block RAM, as you asked.
 
-**Microcode.** The three ROMs in `ucode.v` are 512x64, 512x64 and 4096x72
-bits, 352 Kbit in total (in r-vax the instruction table had 256 rows, the
+**Microcode.** The three ROMs in `ucode.v` are 512x64, 512x64 and 4096x88
+bits, 416 Kbit in total (in r-vax the instruction table had 256 rows, the
 argument store 256 and the step store 1024 words; memory management, the
 decimal and string instructions, and then the two-byte opcodes and the
 floating point instructions needed more). `tools/patch_rvax.py` marks them
@@ -300,11 +300,11 @@ Measured on the core, in a full simulation of the MiSTer system:
 (`bench.bin` measures itself with the VAX interval clock and prints these
 numbers on the console; the simulation runs it with 10 000 passes, the copy in
 `software/` does 1 000 000, about 3 seconds.) The cache is worth **2.1x** on
-that loop, and its hit rate on EVKAA is 99.4 %. What is left
-is the CPU itself: r-vax is a multicycle design that walks a long state machine
-for every operand specifier, so about 40 clocks per instruction is its natural
-speed, not a memory problem. For scale, a real VAX-11/780 is 1 VUP, roughly
-0.5 MIPS, so the core already runs at about 2.4 times the machine it imitates.
+that loop, and its hit rate on EVKAA is 99.4 %. What was left
+was the CPU itself: r-vax is a multicycle design that walks a long state machine
+for every operand specifier, some 40 clocks per instruction. The rest of this
+section is what has been done about that since; *How fast it is next to an
+8600*, at its end, compares the result with the real machine.
 
 The cache size is the `CACHEIDX` macro in `files.qip` (10 = 1024 lines = 16 KB).
 The device has 553 M10K blocks and the whole core uses about 70, so there is
@@ -526,6 +526,95 @@ of the clocks, the operand specifiers' states and the references, which
 take three clocks or more in the MBox - and two clocks an instruction for
 S_DECODE and S_FETCH or ENDINST.)
 
+**References not waited for, branches without microcode, strings by
+longwords.** What came next was chosen by a program real 8600s have been
+measured with (*How fast it is next to an 8600*, below). The Dhrystone
+benchmark spent 40 % of its clocks in CALLS and RET and 27 % in the
+character string instructions:
+
+* A microcode step that stored something (CALLS pushing a register, MOVC3 a
+  byte) or loaded a register (RET) took the reference's clocks as well. The
+  8600's E-box goes on with its microcode while the M-box writes; now a step
+  can hand its reference over (`nw` in `ucode.def`, `xm_st` in `cpu.v`) and
+  the next ones run while it is made. A step that needs the bus, its address
+  or the longword read waits for it, and so does the instruction's last one,
+  so a fault or a machine check on any of them still puts the instruction
+  back. Steps can also name a register (R0-R11, AP, FP, SP, PC) to read or
+  to write beside the next step, where every register went through a step to
+  select it and an S_WREG to write it; push or pop, the address a longword
+  below or above the last one; and the register mask of CALLS, CALLG, RET,
+  PUSHR and POPR is a register that gives its highest or lowest one and drops
+  it, one a step, where the microcode tested the mask bit after bit.
+* MOVC3 and MOVC5 moved and filled a byte at a time, reading and writing
+  memory for each; CMPC3, CMPC5, LOCC and SKPC compared one. They work by
+  longwords now, from the destination's first longword boundary, with the
+  bytes at the ends one by one, and a move reads the next longword while it
+  writes one. (Overlapping strings come out as the SRM says: a move whose
+  destination begins inside its source goes from the top downwards.)
+* BRB, BRW and the conditional branches have no microcode any more. The
+  8600's I-box works a branch's target out by itself; here the condition
+  codes are in PSW when S_DECODE has the opcode, so with the displacement in
+  the instruction buffer the branch ends there, a clock if it is not taken -
+  the next opcode is decoded in the same clock - and if it is, the target's
+  fetch after it. An interrupt, a console halt, trace, single step and
+  PSL\<FPD\> are looked at first, as at the end of any instruction.
+* The next opcode is taken from any longword at hand - the prefetched one, a
+  branch's target, the one the cache is just giving - without an S_FETCH
+  after it.
+* MTPR and MFPR went through a chain of comparisons for the register's
+  number, and each MTPR waited for the prefetch and dropped it. 4.3BSD
+  changes IPL with MTPR all the time (18 % of the clocks of a C compilation).
+  They go through a table now, and only the registers that change what a
+  reference does - the MMU's, the PAMM's - wait for the prefetch.
+* EDIV divided bit by bit in microcode, some 870 clocks; it uses DIVL's
+  divider, some 70. (And it was wrong for some negative dividends: *Random
+  programs against the reference simulator*.)
+* And it all has to fit in 20 ns. The longest path of the CPU, an internal
+  register's value on its way into the ALU, ends in a register of its own now
+  (a clock more for each one the microcode reads); the prefetched longword's
+  address is not compared with the buffer's any more, in front of nearly
+  everything the CPU decodes (it is always the next one, or dropped; the
+  bench checks that in every clock); and an interrupt is seen without
+  waiting for the encoder that says which. `tools/ysta.py` (*Building*)
+  gives the CPU's longest path as 18.0 ns, where it gives 19.6 for
+  bundle 28, which met its timing with 3.2 ns to spare.
+
+| | Clocks | CPI |
+|---|---|---|
+| `bench.bin` loop (20 000 passes), as above | 1 328 593 | 16.2 |
+| the same, with all of this | 1 277 866 | 15.5 |
+| 4.3BSD's boot to `Changing root device`, as above | 113.6 million | 17.3 |
+| the same, with all of this | 91.1 million | 14.1 |
+| VAX/VMS V4.6's boot to the first `job terminated`, as above | 389.4 million | |
+| the same, with all of this | 321.0 million | |
+| 4.3BSD compiling Dhrystone (`cc -O`, waiting for the disk included), as above | 162.4 million | |
+| the same, with all of this | 130.2 million | |
+| Dhrystone 1.1, 3000 passes, as above | 28.4 million | |
+| the same, with all of this | 16.7 million | |
+
+**How fast it is next to an 8600.** The Dhrystone benchmark, version 1.1,
+was measured on nearly every machine of its time, compiled with 4.3BSD's or
+Ultrix's `cc` (Rick Richardson's list, 1986, posted with the program). The
+same source, compiled with 4.3BSD's `cc -O` on 4.3BSD itself and run alone on
+the core, against that list:
+
+| | Dhrystones a second |
+|---|---|
+| VAX-11/780, 4.3BSD | 1 441 |
+| VAX 8600, 4.3BSD | 6 423 |
+| this core, before the changes above | 5 291 |
+| this core now | 9 009 |
+
+(With register variables; without them the list has 1 417 and 6 329.) An 8600
+takes about 7 of its 80 ns cycles for an instruction of this program, the
+core about 20 of its 20 ns clocks. So on this program the core has gone past
+the machine it is modelled on, by 40 %; how far depends on the program -
+what the 8600 does better is what its four boxes do at the same time (simple
+instructions in registers, one after the other), and floating point with its
+optional accelerator. The speed is not adjustable: a program that times
+itself by counting instructions finds something nearer an 8650 (9 433
+Dhrystones, by a posting of the time).
+
 ## Memory: the SDRAM module
 
 The controller drives one 32 MB window and **works on every MiSTer SDRAM
@@ -536,8 +625,7 @@ the chip selected by `SDRAM_nCS = 0`, which is exactly the 32 MB the core uses.
 A 64 MB module has a larger chip with a 10th column bit; a 128 MB module is two
 such chips whose chip selects are wired in opposite polarity, so `nCS` picks
 between them. Using more than 32 MB would mean driving that extra column bit,
-or toggling `nCS` per access, and a VAX-11/780 could not address more than
-32 MB of physical memory anyway, so the core deliberately stays inside chip 0's
+or toggling `nCS` per access; the core deliberately stays inside chip 0's
 first 32 MB.
 
 The banner line `== SDRAM module:` is what the MiSTer main program reports
@@ -736,6 +824,13 @@ clk_sys: timing MET at every operating condition.
 Netlist, translation buffer RAM: each bit of tb_wd drives one data input.
 Netlist, registers removed for lost fan-out: only the expected ones.
 ```
+
+Without Quartus, `python3 tools/ysta.py` says in two minutes how long the
+CPU's paths are, with yosys and its cell delays for the Cyclone V and a guess
+for the wires. Its nanoseconds are not Quartus', but they compare: a change
+that makes the longest path longer than that of a build that met its timing
+(`python3 tools/ysta.py COMMIT` measures that one) will be hard on Quartus
+too.
 
 ## Using it
 
@@ -2425,8 +2520,12 @@ console's `?Console Reboot Initiated` between the test's dots and its
 a machine check puts back (`t93`), PAMACC writing the PAMM entry it
 names (`t94`), and SBI faults forced through SBIA 0's maintenance register
 as DEC's EDKAX and EDCLA force them, with the SBIA's, the DW780's and the
-RH780's fault bits, the fault interrupt and loopback (`t96`), and the
-RH780's maintenance mode (`t99`).
+RH780's fault bits, the fault interrupt and loopback (`t96`), the
+RH780's maintenance mode (`t99`), the fault address of a reference while
+the instruction prefetch meets a bad page of its own (`t100`), and what the
+random programs found (`t101`-`t104`: EDIV with every combination of 22
+hard values, CALLS, CALLG and RET at every stack alignment, MOVC3 and MOVC5
+interrupted at every point, INSQUE's condition codes).
 (The programs that end in a processor halt other than t16's, `t22`-`t24`
 and `t49`, those that need generated disks, `t52`-`t54`, `t59`, `t83` and
 `t95`, which need the test bench's Unibus device - `t83` is a vector read
@@ -2469,8 +2568,13 @@ t93_evmqsav....... PASS
 t94_pamacc........ PASS
 t96_sbiflt........ PASS
 t99_mbamm......... PASS
+t100_pfva......... PASS
+t101_ediv......... PASS
+t102_calls........ PASS
+t103_movcres...... PASS
+t104_insqcc....... PASS
 
-Passed: 83   Failed: 00
+Passed: 88   Failed: 00
 All tests passed.
 
 Last, t16_isnv: the CPU must halt here with code 00000004.
@@ -2596,8 +2700,9 @@ zeros a simulator gives every register: `make -C sim cputbx sysx` builds
 the two benches so that registers without an initial value start with
 random contents (run them with `+verilator+rand+reset+2 +verilator+seed+n`
 after the other arguments; `RTLARGS` passes them through
-`tests/mmu/run.py`). All tests must pass from any seed: nothing may depend
-on a register that processor initialization leaves undefined.
+`tests/mmu/run.py` and `tests/fuzz/fuzz.py`). All tests must pass from any
+seed: nothing may depend on a register that processor initialization leaves
+undefined.
 
 ## Testing the floating point instructions with your own random cases
 
@@ -2701,6 +2806,91 @@ DIVH3, CVTHF, CVTRHL and ACBH all pass (some 330 000 cases); the reference
 simulator gives the expected values for seeds 1 to 31 and that seed 200 set
 (some 670 000 cases).
 
+## Random programs against the reference simulator
+
+A test knows what its author thought of. `tests/fuzz/fuzz.py` writes VAX
+programs nobody would: some hundreds of instructions with random operands in
+every addressing mode - arithmetic, bit fields, character strings, branches,
+loops, subroutines, CALLS and CALLG of procedures with random entry masks and
+unaligned stacks, PUSHR and POPR, CASE, queues, floating point of the four
+formats, packed decimal, code that changes itself before an REI, in user
+mode CHMx, in kernel mode a few processor registers, software interrupts and
+SVPCTX with LDPCTX - that write condition codes and registers into a log as
+they go. Around each one
+(`fuzz.inc`) the interval timer interrupts every 40 to 500 us, at random, and
+takes some of the program's pages away - its data, its stack, its code:
+invalid or read-only -, and the fault handler gives them back. So nearly
+every reference of every instruction faults now and then and is made again,
+and the string instructions are stopped in the middle. None of that may
+show: the program must leave the same registers, memory, stacks and log as on
+the reference simulator. A third of them run with PSL\<T\> set, a trace
+fault after every instruction.
+
+On the PC (and `software/fuzztest.bin` on the board, below):
+
+```
+make -C sim cputb
+python3 tests/fuzz/fuzz.py 1 1000          # the programs of seeds 1 to 1000
+python3 tests/fuzz/fuzz.py -k string,call -t 40 -w bad 1 200
+                                           # strings and calls only, an interrupt every
+                                           # 40 us, the sources of what fails kept in bad/
+python3 tests/fuzz/fuzz.py -x 51           # one program: the instructions before the first
+                                           # difference, or who wrote the wrong longword
+```
+
+What the first few hundred programs found, in instructions that every other
+test - DEC's EVKAA and EVKAB among them - had passed, on the board too:
+
+* **EDIV** with a negative dividend whose low longword was between 1 and
+  7FFFFFFF: the high longword was negated without the borrow, so -8589934556
+  divided by 112 gave -115043766 and not -76695844 (r-vax's microcode).
+  And a quotient of -2\*\*31, which fits, set V. `t101_ediv`.
+* **INSQUE**'s N came out wrong when the instruction before it had
+  overflowed: it took the saved overflow flag of whatever ran before
+  (r-vax's microcode). `t104_insqcc`.
+* And, before they ever got to the board, two mistakes in the new
+  microcode of *References not waited for* above: RET took the argument
+  count from the stack before putting its alignment back (`t102_calls`;
+  VAX/VMS did not boot), and a MOVC3 going downwards, interrupted after its
+  very last byte, went on for ever when it was resumed (`t103_movcres`).
+
+With those fixed, some 8 000 programs - about 1 500 million clocks, half a
+minute of the board - run without a difference.
+
+`software/fuzztest.bin` is 40 such programs for the core itself. Each is run
+100 times, the first with the interrupts it was written with, then with
+others every time; what it leaves (the log, the data, the stacks, each
+reduced to a longword) must always be what the reference simulator left. It
+tests on the FPGA what the simulation cannot: that all of this still holds
+with the real clock, the real SDRAM and the logic Quartus made.
+
+1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
+   *Autostart* = Yes (as for `mmutest.bin`).
+2. *Load Program* -> `fuzztest.bin`. A dot for each pass over the 40
+   programs, three or four a second:
+
+```
+Random VAX programs (tests/fuzz): 40, each run 100 times with other timer
+interrupts and page faults, checked against what a VAX 8600 reference
+simulator left. A dot is a pass over all of them.
+
+..................................................
+..................................................
+
+Runs: 4000   Failed: 0
+All tests passed.
+End of the random programs.
+00000006
+>
+```
+
+A run that ends otherwise prints a line such as `program 23, pass 7: data
+stacks` (what differs: the log, the data, the stacks) and goes on. That line
+is what to send me; `python3 tests/fuzz/fuzz.py -n 80 23 1` runs the same
+program in simulation. `python3 tests/fuzz/mkfuzztest.py -s 1000 -c 100 -p 500
+-o software/fuzz2.bin` makes another file, with other programs and more
+passes.
+
 ## What is missing
 
 The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
@@ -2730,22 +2920,12 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
-- **Speed.** About 22 clocks per instruction is r-vax's microarchitecture,
-  not the memory. The instruction buffer prefetches and takes displacements
-  at once (*The instruction buffer*), a reference that hits the cache is
-  three clocks, microcode steps run back to back where they can, a literal
-  or register operand is one clock and a register write back none of its
-  own (*References in three clocks*, *Microcode steps back to back*,
-  *Operand specifiers and write backs in fewer clocks*, *The instruction
-  stream and the microcode, more of it at once*); what is left is mostly
-  the state machine's clock per state: a microcode step is still two after
-  a taken goto or when it needs the result of the step before, an operand
-  in memory takes its read through ARG_READ, S_READMEM and S_READMEM2, a
-  jump the fetch of its target, and every instruction S_FETCH and
-  S_DECODE. (The ALU's shifter,
-  which r-vax built bit-serial, one clock per bit, is a one-clock barrel
-  shifter: REI and CHMK take about half the clocks they did, CASE and the
-  bit branches about a third less.)
+- **The 8600's own speed.** The core is faster than an 8600 now, on the
+  program the two can be compared with (*How fast it is next to an 8600*).
+  What takes how long is not the
+  8600's, though: its four boxes overlap the simple instructions, the core
+  does one after the other, and gains on the long ones. Nothing holds the
+  core back to the real machine's speed.
 
 ## Simulation (Verilator 5)
 
@@ -2764,6 +2944,7 @@ make -C sim fputb && python3 sim/fpu_tb/vaxfp.py v.txt 20000 && sim/obj_fpu/Vfpu
 make -C sim dqma                 # full system, SDRAM byte masks on A11/A12 (128 MB modules)
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
+python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
 python3 tests/mmu/run_sys.py tests/mmu/t53_mbard.s tests/mmu/t54_mbawr.s
                                  # disk tests on the full system (cache, SDRAM controller)
 DISK0=rp07.dsk DISK1=pattern:ro sim/obj/Vtb_top prog.bin 0 ""   # with disk images
@@ -2901,6 +3082,8 @@ them.
   the reference simulator to size their logs).
 - `software/fptest.bin`: `python3 tests/fp/mkfptest.py` (see *Testing the
   floating point instructions with your own random cases*).
+- `software/fuzztest.bin`: `python3 tests/fuzz/mkfuzztest.py` (see *Random
+  programs against the reference simulator*).
 - Font ROM: `python3 tools/mkfont.py spleen-8x16.bdf rtl/mister/vt_font.v`.
 - Self-test text: `python3 tools/mkmsg.py rtl/mister/vax_msg.v`.
 - r-vax source fixes: `python3 tools/patch_rvax.py` (idempotent) - four
