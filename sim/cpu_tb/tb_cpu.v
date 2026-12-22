@@ -33,6 +33,7 @@ module tb_cpu #(
 	input         rst,
 	output        halted,
 	input         tb_off,           // the MMU's translation buffer off (taken at reset)
+	input         cpu_8600,         // a VAX 8600's speed (taken at reset)
 
 	// the disk images, played by the C++ driver as the HPS would
 	output [31:0] sd_lba0,
@@ -102,6 +103,7 @@ module tb_cpu #(
 		.con_boot   (1'b0),
 		.TODR_LD_I  (1'b0),
 		.TODR_I     (32'd0),
+		.SPEED_I    (cpu_8600),
 		.cpu_halted (halted),
 		.cpu_reboot (),
 		.cpu_mcheck (mcheck),

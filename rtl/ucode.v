@@ -83,6 +83,7 @@ module ucode(
 	output			i_wback2,
 
 	output			i_fpdok,
+	output [9:0]		i_time,		/* a VAX 8600's speed (cpu.v, gov_on) */
 
 	output [11:0]		i_stepoff,
 
@@ -288,6 +289,7 @@ parameter	S_ROM_ADDRS = 4096;
 
 	assign i_fpdok = ucinsn_data[`FPDOK];
 	assign i_stepoff = ucinsn_data[58:47];
+	assign i_time = ucinsn_data[46:37];
 
 	assign a_argcode = ucargs_data[2:0];
 	assign a_argsz = ucargs_data[4:3];

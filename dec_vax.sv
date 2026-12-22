@@ -98,6 +98,7 @@ localparam CONF_STR = {
 	"O[2:1],Load Address,0x00001000,0x00000000,0x00000200,0x00010000;",
 	"O[3],Start Address,Load address,0x00000200;",
 	"O[4],Autostart,Yes,No;",
+	"O[29],CPU Speed,Full,VAX 8600;",
 	"-;",
 	"O[6:5],Text Color,Green,Amber,White;",
 	"O[7],Keyboard,US,ES;",
@@ -301,6 +302,7 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.selftest_go    (st_go),
 	.rdphase_sel    (status[13:11]),
 	.diag           (status[18:17]),
+	.cpu_8600       (status[29]),
 	.sdram_sz       (sdram_sz),
 	.rtc            (rtc),
 

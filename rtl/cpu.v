@@ -45,6 +45,7 @@
 `define S_READMEM2	6
 `define S_WRITEMEM	7
 `define S_WRITEMEM2	8
+`define S_GOV		9	/* a VAX 8600's speed: the instruction waits (gov_on) */
 `define S_DECODE	10
 `define WRITEIPR	11
 `define IPRWAIT		12	/* an MTPR waits for the prefetch to end */
@@ -174,6 +175,8 @@ module cpu #(
 	input		con_boot,	/* the console begins a bootstrap (cons86.v) */
 	input		TODR_LD_I,	/* TODR <- TODR_I: the time of year at */
 	input [31:0]	TODR_I,		/* power-up (rtl/mister/vax_toy.v) */
+	input		SPEED_I,	/* 0 as fast as it goes, 1 a VAX 8600's
+					   speed (gov_on); taken at reset */
 	output		cpu_halted,
 	output		cpu_reboot,	/* the logical console's CPU reboot
 					   request (cons86.v), one clock */
@@ -1223,6 +1226,7 @@ initial fpd_active = 1'b0;
 	wire		s_wint, s_probe, s_xpush, i_fpdok;
 	wire		s_cmsz;		/* the ALU at the compatibility mode operand size */
 	wire		s_sync, s_wdm, s_mlo, s_nw, s_ersm, s_cpa;
+	wire [9:0]	i_time;		/* a VAX 8600's speed, see gov_on */
 	wire [5:0]	s_rd, s_rs;
 	wire [1:0]	s_amode;
 	wire [3:0]	s_dest;
@@ -1272,6 +1276,7 @@ initial fpd_active = 1'b0;
 
 
 		.i_fpdok(i_fpdok),
+		.i_time(i_time),
 		.i_stepoff(i_stepoff),
 
 		.i_move2(i_move2),
@@ -1490,6 +1495,34 @@ initial fpd_active = 1'b0;
 	wire [31:0]	disp_val = arg_rdbmsk[3] ? disp_win[31:0] :
 	    arg_rdbmsk[1] ? { {16{disp_win[15]}}, disp_win[15:0] } :
 	    { {24{disp_win[7]}}, disp_win[7:0] };
+
+	/*
+	 * The speed of a real VAX 8600 (the OSD's CPU Speed). The core takes
+	 * less time than an 8600 did for most instructions, for some of them
+	 * much less. With gov_on every instruction waits in S_GOV, before its
+	 * S_DECODE, for the difference: i_time, half clocks, from the
+	 * instruction ROM ("time=" in ucode.def, which says where the figures
+	 * come from). gov_debt is what is owed: an odd half clock is the next
+	 * instruction's, and an interrupt's or an exception's (GOV_INT) is
+	 * paid by the handler's first. The prefetch goes on meanwhile, as the
+	 * 8600's did.
+	 *
+	 * SPEED_I is taken by processor initialization: operating systems
+	 * measure the processor when they boot, for their delay loops.
+	 */
+	localparam [9:0] GOV_CM = 10'd20;	/* a compatibility mode instruction */
+	localparam [10:0] GOV_INT = 11'd60;	/* an interrupt or an exception */
+	reg		gov_on;
+	reg		gov_new;	/* the first clock in S_GOV */
+	reg		gov_cm;		/* S_GOV for a compatibility mode one */
+	reg		gov_di;		/* doing_intr a clock ago */
+	reg [10:0]	gov_debt;	/* half clocks */
+	initial begin
+		gov_on = 1'b0; gov_new = 1'b0; gov_cm = 1'b0; gov_di = 1'b0;
+		gov_debt = 11'd0;
+	end
+	wire [10:0]	gov_sum = gov_debt + (gov_new ?
+			    { 1'b0, gov_cm ? GOV_CM : i_time } : 11'd0);
 
 	/*
 	 * BRB, BRW and the conditional branches (11-15, 18-1F, 31) in S_DECODE.
@@ -2481,6 +2514,10 @@ initial debug = 0;
 		bt_take = 1'b0;
 		bt_wflush = 1'b0;
 		bus_next = 1'b0;
+		gov_new <= state != `S_GOV;
+		gov_di <= doing_intr;
+		if (gov_on && doing_intr && !gov_di)
+			gov_debt <= GOV_INT;
 		/* a register written beside a step: done now (see rf_we); the PC,
 		   as S_WREG writes it for the microcode: the instruction stream
 		   starts afresh there, and its first longword is read at once, as
@@ -2574,6 +2611,9 @@ initial debug = 0;
 			psl_ipl <= 5'h1f;
 			psw <= 8'd0;
 			{ tx_intack, rx_intack, stx_intack } <= 3'b000;
+			gov_on <= SPEED_I;
+			gov_cm <= 0;
+			gov_debt <= 11'd0;
 		end else
 		case (state)
 		`S_HALT: begin
@@ -2627,6 +2667,7 @@ initial debug = 0;
 		/* get next instruction from input stream */
 		`S_FETCH: begin
 			manhalt <= 0;
+			gov_cm <= 0;
 			if (CPU_ACK_I)
 				cpu_stb <= 0;
 			if (ext_op) begin
@@ -2638,7 +2679,7 @@ initial debug = 0;
 				if (isvalid) begin
 					cur_inst <= cur_byte;
 					ibstep;
-					state <= `S_DECODE;
+					state <= gov_on ? `S_GOV : `S_DECODE;
 				end else begin
 					state <= `S_FILLUP;
 					fupstate <= `FUP_FETCH;
@@ -2662,6 +2703,10 @@ initial debug = 0;
 				doing_intr <= 1;
 				scounter <= 12'd10;
 				state <= `PREEXEC;
+			end else if (psl_cm && gov_on && !gov_cm) begin
+				/* a VAX 8600's speed: the wait first */
+				gov_cm <= 1;
+				state <= `S_GOV;
 			end else if (psl_cm) begin
 				/*
 				 * A compatibility mode instruction: its word at
@@ -2688,7 +2733,7 @@ if (debug) $fdisplay(32'h80000002, "FETCH: pc %x curbyte %x inslword %x pc+1 %x\
 				if (f_byte == 8'hFD)
 					ext_op <= 1;
 				else
-					state <= `S_DECODE;
+					state <= gov_on ? `S_GOV : `S_DECODE;
 				/* the instruction starts: TP <- T */
 				psl_tp <= psw[`PSL_T];
 			end else begin
@@ -2698,6 +2743,17 @@ if (debug) $fdisplay(32'h80000002, "FETCH: pc %x curbyte %x inslword %x pc+1 %x\
 				state <= `S_FILLUP;
 				fupstate <= `FUP_FETCH;
 			end
+		end
+
+		/*
+		 * A VAX 8600's speed (gov_on): what this instruction takes
+		 * longer there, and what is still owed, is waited for.
+		 */
+		`S_GOV: begin
+			gov_debt <= gov_sum[10:1] == 10'd0 ? 11'd0 :
+			    gov_sum - 11'd2;
+			if (gov_sum < 11'd4)
+				state <= gov_cm ? `S_FETCH : `S_DECODE;
 		end
 
 		/*
@@ -2729,7 +2785,8 @@ if (debug) $fdisplay(32'h80000002, "S_DECODE: i_hasargs %d i_emul %d pc %x\r", i
 						if (br_nbyte == 8'hFD)
 							ext_op <= 1;
 						else
-							state <= `S_DECODE;
+							state <= gov_on ? `S_GOV :
+							    `S_DECODE;
 					end
 					if (br_pf && (br_noff[2] || (br_next &&
 					    br_noff[1:0] == 2'b11))) begin
@@ -3578,7 +3635,7 @@ if (debug) $fdisplay(32'h80000002, "ENDINST: pc %x argd[1] %x argpsz[1] %d arg2p
 					ext_op <= 1;
 					state <= `S_FETCH;
 				end else
-					state <= `S_DECODE;
+					state <= gov_on ? `S_GOV : `S_DECODE;
 				psl_tp <= psw[`PSL_T];
 			end
 		end
@@ -3623,7 +3680,7 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 					ext_op <= 1;
 					state <= `S_FETCH;
 				end else
-					state <= `S_DECODE;
+					state <= gov_on ? `S_GOV : `S_DECODE;
 			end else if (pf_valid && pf_tag == curpc[31:2]) begin
 				/* the prefetched longword: one clock */
 				inslword <= pf_word;
@@ -3677,7 +3734,7 @@ if (debug) $fdisplay(32'h80000002, "MCODE: ctr %d mc_rv %x\r", mcodectr, mc_rv);
 					end
 					case (fupstate)
 					`FUP_FETCH: if (f_fill && f_byte != 8'hFD)
-						state <= `S_DECODE;
+						state <= gov_on ? `S_GOV : `S_DECODE;
 					else begin
 						state <= `S_FETCH;
 						if (f_fill)

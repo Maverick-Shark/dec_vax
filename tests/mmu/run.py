@@ -41,6 +41,9 @@ Needs: the reference simulator (REFSIM environment variable; by default the
 open-simh vax8600 binary in ../open-simh/BIN) and the RTL
 bench (make -C sim cputb).
 
+Speed: CPU8600=1 runs them with the OSD's CPU Speed at VAX 8600; only the
+clocks may change.
+
 Power-up state: RTLBIN=sim/obj_cpux/Vtb_cpu (make -C sim cputbx) with
 RTLARGS="+verilator+rand+reset+2 +verilator+seed+7" runs the tests with every
 register that has no initial value starting at random (reset+1: all ones)
@@ -134,6 +137,8 @@ def run_ref(binf, load, start, dumps, tmp):
 
 
 def run_rtl(binf, load, start, dumps, clocks, disks=None):
+    if os.environ.get('CPU8600'):       # a VAX 8600's speed takes longer
+        clocks = str(3 * int(clocks))
     args = [RTL, binf, '%X' % load, '%X' % start, clocks]
     args += ['%X:%X' % (a, n) for a, n in dumps]
     # RTLARGS: more arguments for the bench, e.g. the power-up state of

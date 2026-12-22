@@ -36,6 +36,9 @@
 #	0-7	offset into uc-args (bit 8 of it in bit 15)
 #	8	instruction has args
 #	9	instruction is emulated (calling macrocode)
+#	37-46	time=n: how many 20 ns clocks longer a VAX 8600 takes for
+#		the instruction than the core does, in half clocks (2
+#		clocks where the list does not say); cpu.v, gov_on
 #
 # uc-args.hex is 512 rows of 64 (72) bits each.
 # Each row has bit 0-4 for each arg.
@@ -529,6 +532,7 @@ BEGIN {
 
 		if (gotnum >= 512)
 			err("argument ROM full");
+		instime = 2;
 		inslist[insnr] = "0000000000000000000000000000000000000000" \
 		    "00000000" (gotnum >= 256 ? "1" : "0") "000000" \
 		    ($2 != "-" ? "1" : "0") num2bit(gotnum % 256,8);
@@ -623,6 +627,8 @@ BEGIN {
 				} else
 					err("bad label " lbl);
 
+			} else if (substr($i,1,5) == "time=") {
+				instime = substr($i,6) + 0;
 			} else if ($i in legalbits) {
 				inslist[insnr] = \
 				    bitset(inslist[insnr], legalbits[$i], 64);
@@ -630,6 +636,12 @@ BEGIN {
 				err("bad bit " $i " line " lineno);
 		}
 
+		# a VAX 8600's speed: bits 46-37
+		if (instime < 1 || instime > 511 ||
+		    instime * 2 != int(instime * 2))
+			err("bad time= line " lineno);
+		inslist[insnr] = substr(inslist[insnr], 1, 17) \
+		    num2bit(instime * 2, 10) substr(inslist[insnr], 28);
 
 	}
 	close(FN);

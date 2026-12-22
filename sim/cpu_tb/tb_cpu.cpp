@@ -25,6 +25,8 @@
 // physical address changes (which instruction wrote it). TBOFF=1 turns the
 // MMU's translation buffer off (the OSD's fault finding option): every
 // reference walks the page tables, and only what TBCHK reports may change.
+// CPU8600=1: the CPU at a VAX 8600's speed (the OSD's CPU Speed): only the
+// time may change.
 //
 // Disks: DISK0 and DISK1 give the images of the RP07 units 0 and 1, DISK2
 // the console pack's (the console's RL02, vax_stx.v), served as the HPS
@@ -121,6 +123,7 @@ int main(int argc, char **argv) {
 	                  &tb->sd_buff_wr, {&tb->sd_buff_din0, &tb->sd_buff_din1, &tb->sd_buff_din2},
 	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
 	tb->tb_off = getenv("TBOFF") ? 1 : 0;       // taken at reset
+	tb->cpu_8600 = getenv("CPU8600") ? 1 : 0;   // a VAX 8600's speed, too
 	tb->clk = 0; tb->rst = 1;
 	for (int i = 0; i < 10; i++) tick();
 	tb->rst = 0;
@@ -190,6 +193,8 @@ int main(int argc, char **argv) {
 		// S_DECODE: a clock an instruction (br_load: one more to come)
 		if (trace && st == 10 && !CPU(br_load))
 			printf("T %08X %02X %llu\n", CPU(oldpc), CPU(cur_inst), (unsigned long long)cycles);
+		if (trace && st == 24 && st_d != 24)	// CM_DECODE: a PDP-11 one
+			printf("T %08X %04X %llu\n", CPU(oldpc), CPU(cm_ir), (unsigned long long)cycles);
 		if (utrace && (st == 20 || st == 21))    // PREEXEC, EXEC: microcode
 			printf("U %llu %s next %d left %08X right %08X res %08X psl %08X xm %d%s\n",
 			    (unsigned long long)cycles, st == 20 ? "pre " : "exec", CPU(scounter),

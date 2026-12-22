@@ -13,6 +13,7 @@
 //   NOTEST      power-on memory test off       PHASE=n   force read phase n-1
 //   DIAG=n      the OSD's fault finding option: 1 cache off, 2 translation
 //               buffer off, 3 both
+//   CPU8600     the OSD's CPU Speed: VAX 8600
 //   START200    start address 0x200            NOAUTO    no autostart
 //   BOOT        the program is loaded as the OSD's Boot entry loads VMB.EXE
 //               (at 200) and started as the 8600 console starts it (R0-R5,
@@ -155,7 +156,7 @@ static int sprof_on = 0;
 static uint64_t sprof_cyc[256], sprof_ent[256];
 static void sprof_print() {
 	static const char *nm[32] = { "S_HALT", "S_FETCH", "S_WREG", "S_FILLUP",
-		"MCODE", "S_READMEM", "S_READMEM2", "S_WRITEMEM", "S_WRITEMEM2", "9",
+		"MCODE", "S_READMEM", "S_READMEM2", "S_WRITEMEM", "S_WRITEMEM2", "S_GOV",
 		"S_DECODE", "WRITEIPR", "IPRWAIT", "ASETUP", "ARG_GETBWL", "ARG_ADDTO",
 		"ARG_INDIR", "ARG_READ", "ARGEND", "ENDINST", "PREEXEC", "EXEC",
 		"XFAULT", "DUWAIT", "CM_DECODE", "CM_NEXT", "CM_SPEC", "CM_MEM",
@@ -796,6 +797,7 @@ int main(int argc, char **argv) {
 	if (const char *up = getenv("UARTPAR")) uart_par = up[0];
 	tb->rdphase_sel = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
 	tb->diag = getenv("DIAG") ? atoi(getenv("DIAG")) & 3 : 0;
+	tb->cpu_8600 = getenv("CPU8600") ? 1 : 0;	// the OSD's CPU Speed: VAX 8600
 	tb->sdram_sz = 0;                       // the HPS reports it later
 	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2}, &tb->dk_rd, &tb->dk_wr,
 	                  &tb->dk_ack, &tb->dk_buff_addr, &tb->dk_buff_dout,

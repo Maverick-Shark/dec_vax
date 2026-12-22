@@ -58,6 +58,8 @@ module vax_core #(
 	input             con_boot,      // the console begins a bootstrap: one clock
 	input             todr_ld,       // TODR <- todr_val: the time of year at
 	input      [31:0] todr_val,      // power-up (vax_toy.v), one clock
+	input             cpu_8600,      // the CPU at a real VAX 8600's speed (OSD),
+	                                 // taken at processor initialization
 
 	// fault finding (OSD), taken at processor initialization:
 	// <0> cache off, <1> translation buffer off
@@ -183,6 +185,7 @@ module vax_core #(
 		.con_boot   (con_boot),
 		.TODR_LD_I  (todr_ld),
 		.TODR_I     (todr_val),
+		.SPEED_I    (cpu_8600),
 		.cpu_halted (cpu_halted),
 		.cpu_reboot (cpu_reboot),
 		.cpu_mcheck (mcheck),

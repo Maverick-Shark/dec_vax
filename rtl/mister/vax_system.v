@@ -71,6 +71,7 @@ module vax_system #(
 	input             selftest_go,  // one clock pulse: run the test again
 	input       [2:0] rdphase_sel,  // 0 = calibrated, 1..4 = force phase 0..3
 	input       [1:0] diag,         // fault finding: <0> cache off, <1> TB off
+	input             cpu_8600,     // the CPU at a real VAX 8600's speed (OSD)
 	input      [15:0] sdram_sz,
 	input      [64:0] rtc,          // hps_io RTC: the time of day, local, BCD
 
@@ -377,6 +378,7 @@ module vax_system #(
 		.con_boot   (con_boot),
 		.todr_ld    (todr_ld),
 		.todr_val   (todr_val),
+		.cpu_8600   (cpu_8600),
 		.diag       (diag),
 
 		.stat_hit   (),
