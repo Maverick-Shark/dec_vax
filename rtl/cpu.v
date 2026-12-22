@@ -1474,6 +1474,7 @@ initial debug = 0;
 		.op(s_op),
 		.left(alu_left),
 		.right(alu_right),
+		.hi(argd[1]),
 		.stb(alu_stb),
 		.ack(alu_ack),
 
@@ -1569,7 +1570,8 @@ initial debug = 0;
 	wire		u_fwdl = opnd_fwd(s_left, s_dest, u_move2);
 	wire		u_fwdr = opnd_fwd(s_right, s_dest, u_move2);
 	wire		u_multi = s_op == `ALU_MUL || s_op == `ALU_DIV ||
-			    s_fop == `ALU_MUL || s_fop == `ALU_DIV;
+			    s_op == `ALU_EDIV || s_fop == `ALU_MUL ||
+			    s_fop == `ALU_DIV || s_fop == `ALU_EDIV;
 	/*
 	 * A conditional goto is taken to be not taken: the next step's
 	 * operands are selected and its word loaded all the same (u_spec,

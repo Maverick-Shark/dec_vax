@@ -26,8 +26,14 @@
 
 `timescale 1ns / 1ps
 `default_nettype none
+/*
+ * Unsigned division, a bit a clock: hi'dividend by divisor, quotient and
+ * remainder; the quotient fits in its 32 bits if hi is below divisor (EDIV's
+ * microcode sees to that; DIV's hi is 0).
+ */
 module div(
 	input clock,
+	input [31:0] hi,
 	input [31:0] dividend,
 	input [31:0] divisor,
 	input start,
@@ -54,7 +60,7 @@ module div(
 	
 	always @(posedge clock) begin
 		if(start)begin
-			reg_r <= 32'b0;
+			reg_r <= hi;
 			r_sign <= 0;
 			reg_q <= dividend;
 			reg_b <= divisor;

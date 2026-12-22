@@ -36,6 +36,7 @@ module alu(
 
 	input [31:0]	left,
 	input [31:0]	right,
+	input [31:0]	hi,		/* EDIV: the dividend's high longword */
 
 	input		use8,
 	input		use16,
@@ -70,6 +71,7 @@ parameter SHIFT=1;
 
 	div div(
 		.clock(clk),
+		.hi(op == `ALU_EDIV ? hi : 32'd0),
 		.dividend(right),
 		.divisor(left),
 		.start(divstart),
@@ -84,8 +86,9 @@ parameter SHIFT=1;
 	 * the first clocks of a DIV and be taken for it: cpu.v now runs
 	 * steps back to back with the strobe up between them).
 	 */
+	wire		isdiv = op == `ALU_DIV || op == `ALU_EDIV;
 	always @(posedge clk) begin
-		if (stb == 0 || op != `ALU_DIV) begin
+		if (stb == 0 || !isdiv) begin
 			divdone <= 0;
 			divstart <= 0;
 			dstate <= BEGIN;
@@ -143,7 +146,7 @@ parameter SHIFT=1;
 		`ALU_SHR: res = shr_res;
 		`ALU_ASR: res = asr_res;
 		`ALU_MUL: res = s_res[31:0];
-		`ALU_DIV: res = q;
+		`ALU_DIV, `ALU_EDIV: res = q;
 		default: res = 0;
 		endcase
 
@@ -151,15 +154,16 @@ parameter SHIFT=1;
 		case (op)
 		`ALU_PLUS, `ALU_MINUS, `ALU_BIS, `ALU_BIC, `ALU_AND,
 		    `ALU_XOR, `ALU_SHL, `ALU_SHR, `ALU_ASR: quick = 1;
-		`ALU_DIV, `ALU_MUL: quick = 0;
+		`ALU_DIV, `ALU_EDIV, `ALU_MUL: quick = 0;
 		default: quick = 1;
 		endcase
 
 	
-	assign isdone = op == `ALU_DIV ? divdone : muldone;
+	assign isdone = isdiv ? divdone : muldone;
 	assign ack = stb ? (quick ? 1 : isdone) : 0;
 
-	assign ures = s_res[63:32];
+	/* the product's high longword, or EDIV's remainder */
+	assign ures = op == `ALU_EDIV ? r : s_res[63:32];
 	assign result = res;
 	assign cry = op == `ALU_PLUS ? Ctmp_p : Ctmp_m;
 	assign mul_n = use8 ? s_res[7] : use16 ? s_res[15] : s_res[31];
