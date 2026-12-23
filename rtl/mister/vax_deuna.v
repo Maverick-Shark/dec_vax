@@ -312,6 +312,7 @@ module vax_deuna #(
 	localparam [9:0] DMA_TMO = DMA_TMO_I[9:0];
 	reg   [3:0] dburst;
 	reg         downed;
+	reg         dma_wait;            // asked for while the bus goes back
 
 	always @(posedge clk) begin
 		dma_done <= 1'b0;
@@ -326,9 +327,11 @@ module vax_deuna #(
 			dma_err <= 1'b0;
 			dburst <= 4'd0;
 			dt <= 10'd0;
+			dma_wait <= 1'b0;
 		end else case (ds)
 		D_IDLE: begin
-			if (dma_go) begin
+			if (dma_go || dma_wait) begin
+				dma_wait <= 1'b0;
 				dv_a <= dma_a;
 				dv_c <= dma_c;
 				dv_d <= dma_wd;
@@ -388,7 +391,10 @@ module vax_deuna #(
 			end else
 				ds <= D_IDLE;
 		end
-		D_FREE: if (!dv_npg) ds <= D_IDLE;   // the UBA has it back
+		D_FREE: begin                        // until the UBA has it back
+			if (dma_go) dma_wait <= 1'b1;
+			if (!dv_npg) ds <= D_IDLE;
+		end
 		default: ds <= D_IDLE;
 		endcase
 	end
