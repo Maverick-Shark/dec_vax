@@ -24,6 +24,8 @@ in its first blocks, as it does VAX_MINIMUM_DIAGS.dsk. Its [SYSMAINT]:
     EVRHA                   the RP07 front end diagnostic
     EVDAA                   the DZ11
     EVDWA                   the DEUNA
+    EVDWB, EVDWC            the DEUNA's functions, and the network's
+                            exerciser: under VMS only
     EVMAA                   the tapes: TU78s and the others, with EVQTF, the
                             driver it uses for the TM78
     EVKAM                   memory
@@ -41,6 +43,7 @@ of the repository.
 """
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,6 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import ansitap  # noqa: E402
+import vaxdisk  # noqa: E402
 
 ODS2 = os.environ.get('ODS2', os.path.join(ROOT, '..', 'simtools', 'extracters', 'ods2', 'ods2'))
 LABEL = 'DIAG86'
@@ -56,8 +60,29 @@ FILES = ['DIAGBOOT.EXE', 'EDSAA.EXE',
          'EVKAB.EXE', 'EVKAB.HLP', 'EVKAC.EXE', 'EVKAC.HLP', 'EVKAD.EXE', 'EVKAD.HLP',
          'EVKAE.EXE', 'EVKAE.HLP', 'EDKAX.EXE', 'EDKAX.HLP', 'EDCLA.EXE', 'EDCLA.HLP',
          'EVCAA.EXE', 'EVCAA.HLP', 'EVCBA.EXE', 'EVCBA.HLP', 'EVRHA.EXE', 'EVRHA.HLP',
-         'EVDAA.EXE', 'EVDAA.HLP', 'EVDWA.EXE', 'EVDWA.HLP', 'EVMAA.EXE', 'EVMAA.HLP',
+         'EVDAA.EXE', 'EVDAA.HLP', 'EVDWA.EXE', 'EVDWA.HLP',
+         'EVDWB.EXE', 'EVDWB.HLP', 'EVDWC.EXE', 'EVDWC.HLP', 'EVMAA.EXE', 'EVMAA.HLP',
          'EVQTF.EXE', 'EVKAM.EXE', 'EVKAM.HLP']
+
+
+def record_size(disk):
+    """Record size 512 for the images in their file headers, where ods2
+    leaves 0: the supervisor's bootstrap does not look at it, VMS's image
+    activator does (illegal record encountered)."""
+    vol = vaxdisk.open_volume(vaxdisk.Image(disk))
+    with open(disk, 'r+b') as f:
+        for path, name, ver, h in vol.walk():
+            if h['rtype'] != 1 or h['rsize'] or not name.endswith('.EXE'):
+                continue
+            vbn = vol.ibmapvbn + vol.ibmapsize + h['fid'] - 1
+            at = vol.vbn_to_lbn(vol.indexf_map, vbn) * 512
+            f.seek(at)
+            b = bytearray(f.read(512))
+            struct.pack_into('<H', b, 0x16, 512)     # FAT$W_RSIZE
+            struct.pack_into('<H', b, 0x24, 512)     # FAT$W_MAXREC
+            struct.pack_into('<H', b, 510, sum(struct.unpack('<255H', b[:510])) & 0xFFFF)
+            f.seek(at)
+            f.write(b)
 
 
 def main():
@@ -101,6 +126,7 @@ def main():
         out = r.stdout + r.stderr
         if 'Total of %d file' % len(FILES) not in out:
             raise SystemExit('ods2 did not build the volume:\n' + out)
+        record_size(os.path.join(work, 'disk.dsk'))
         shutil.move(os.path.join(work, 'disk.dsk'), outf)
         print('%s: Files-11 volume %s, %d files in [SYSMAINT]' % (outf, LABEL, len(FILES)))
     finally:
