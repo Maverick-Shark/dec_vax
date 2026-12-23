@@ -2,7 +2,7 @@
 ; (8600 halt code B, DEC STD 032 table B-24), with PC at the CHMx and
 ; nothing changed. The reference simulator ignores the bits and goes to the
 ; handler, so this test runs on the RTL only.
-;@ dump=18000:4 halt=B board=skip noref expect=R5:5,R6:0,R9:0
+;@ dump=18000:4 halt=B board=skip noref expect=R5:5,R6:0,R9:0,PC:800011AE
 	.include "mmsetup.inc"
 test:
 	movl	#S0+chmk_h+1, @#^x40

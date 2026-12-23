@@ -278,7 +278,7 @@ EVKAE, because the tests and any operating system need them:
   SP-1 and SP-12, in the new mode) before the frame - sign-extended code, PC,
   PSL - is pushed; the vector is SCB 40 + 4 x mode. On the interrupt stack the
   8600 halts with code A instead, and through a vector with bits 1:0 not zero
-  with code B.
+  with code B, in both cases with PC at the CHMx and nothing changed.
 * **BPT** (SCB 2C) and **XFC** (SCB 14) are faults with the PC at the opcode.
 * **The reserved instruction fault** (SCB 10, PC at the opcode) for an opcode
   the microcode does not have, and for a privileged instruction outside
@@ -488,7 +488,7 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t19_chmx | CHMK, CHME, CHMS, CHMU from every mode: new mode, stacks, frame |
 | t20_chmprobe | CHMx onto a stack that is not writable: the probe faults before the push |
 | t21_bpt | BPT and XFC faults, HALT outside kernel mode, an undefined opcode, HALT in kernel mode (code 6) |
-| t22_chmis | CHMx on the interrupt stack: halt code A |
+| t22_chmis | CHMx on the interrupt stack: halt code A, PC at the CHMx (EDKAX test 23; the reference simulator has it past the CHMx) |
 | t23_vec3 | An exception through an SCB vector with bits 1:0 = 3: halt code 7 |
 | t24_chmvec | CHMx through a vector with bits 1:0 not zero: halt code B (checked against the SRM, where the reference simulator differs) |
 | t25_case | CASEB, CASEW, CASEL: unsigned limit, condition codes at the operand size |

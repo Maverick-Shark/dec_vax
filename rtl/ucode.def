@@ -3218,10 +3218,10 @@ svp_end:
 # probed for writing in the new mode first, with the new PSL already in
 # place: an access-control violation or translation-not-valid there is an
 # ordinary fault on the CHMx, which puts SP, PC and PSL back. On the
-# interrupt stack the processor halts (8600 halt code A; PC past the
-# CHMx), and so it does if the vector has bits 1:0 set (code B,
-# everything put back). Frame: code (sign extended), PC, PSL; the new PSL
-# keeps the IPL and clears everything else.
+# interrupt stack the processor halts (8600 halt code A), and so it does
+# if the vector has bits 1:0 set (code B): everything put back, PC at the
+# CHMx (DEC's EDKAX, tests 23 and 24). Frame: code (sign extended), PC,
+# PSL; the new PSL keeps the IPL and clears everything else.
 # argd1 opcode's mode, arg3 current mode, arg4 new mode, argd0 vector,
 # arg2 new SP, argp1 the PSL to save, arg1 the code.
 #
@@ -3272,7 +3272,7 @@ chm_2:	shl argd1 2	arg2
 	bic 3 argd0	crw wreg		# PC <- vector<31:2>
 	plus 0 0	eoi
 chm_is:	and 73 73	crn
-	and A A		crw wipr		# halt A: CHMx on the interrupt stack
+	and 10A 10A	crw wipr		# halt A: CHMx on the interrupt stack
 	plus 0 0	eoi
 chm_vec:
 	and 73 73	crn
