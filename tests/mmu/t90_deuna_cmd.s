@@ -22,7 +22,9 @@
 ;     an invalid map register): PCEI and PCSR1<07> (PCTO), which the next
 ;     command clears;
 ;   - SELF-TEST: the reset state, then ready with DNI, the physical address
-;     and the multicast list back to their defaults; RSET keeps PCSR2.
+;     and the multicast list back to their defaults; RSET keeps PCSR2;
+;   - dump internal memory: one word, that of the board's switches (21040),
+;     zero; more than one a function error.
 ;
 ; The reference simulator's DEUNA differs in these (noref).
 ;@ noref
@@ -41,7 +43,8 @@
 ;@ rtl=180F0:00000000,180F4:0000FFFF,180F8:00004082,180FC:00004082,18100:00000082
 ;@ rtl=18104:00000881,18108:00000002,1810C:00000882,18110:00000000,18114:00000883
 ;@ rtl=18118:00000002,1811C:00000882,18120:00000008,18124:0000002B,18128:0000014E
-;@ rtl=1812C:00000882,18130:0000000A,18134:00000880,18138:00001234,1813C:00000000
+;@ rtl=1812C:00000882,18130:0000000A,18134:00000880,18138:00001234,1813C:00000881
+;@ rtl=18140:00000882,18144:FFFF0000,18148:00004082,1814C:00004082,18150:00000000
 ;@ board=skip
 ;@ clocks=6000000
 LOG	= ^x18000
@@ -260,6 +263,27 @@ mapfill:
 	jsb	dniwait
 	movl	r0, (r11)+		; 00000880
 	movzwl	@#PCSR2, (r11)+		; 00001234: kept
+
+; ------------------------------------------- dump internal memory
+	clrw	@#PCSR2
+	movl	#1, r1			; GET PCBB
+	jsb	cmd			; 00000881
+	movw	#^o20, @#PCB
+	movw	#^x10, @#PCB+2
+	clrw	@#PCB+4
+	movw	#2, @#UDB		; a word ...
+	movw	#^x40, @#UDB+2		; ... to Unibus 40 ...
+	clrw	@#UDB+4
+	movw	#^o21040, @#UDB+6	; ... from where the T-11 has the switches
+	movl	#-1, @#UDB2
+	jsb	getcmd			; 00000882
+	movl	@#UDB2, (r11)+		; FFFF0000: none set
+	movw	#^o40000, @#UDB+6	; its ROM: not here
+	movw	#^x400, @#UDB
+	jsb	getcmd			; 00004082
+	movw	#^o21040, @#UDB+6
+	movw	#3, @#UDB		; an odd length
+	jsb	getcmd			; 00004082
 	movl	r9, (r11)+		; 0: no timeout, no unexpected interrupt
 	halt
 

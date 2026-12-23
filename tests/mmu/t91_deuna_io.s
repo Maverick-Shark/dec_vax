@@ -5,8 +5,9 @@
 ; its addresses swapped, and refuses one of type 99-99 (RTRY). Each case
 ; starts the DEUNA again (STOP, START: the rings from their first entries):
 ;
-;  1 no receive buffer: the packet sent comes back and is lost; TXI when
-;    polling stops, RCBI;
+;  1 no receive buffer: thirteen packets sent come back; twelve wait in the
+;    DEUNA's own memory (as many as EVDWB sends without a loss), the
+;    thirteenth is lost: RCBI; given a buffer, the first of them comes;
 ;  2 a packet sent from two entries (STP, then ENP): the first given back
 ;    without status; received whole in one buffer: STP, ENP, 68 bytes;
 ;  3 received in three buffers of 32 bytes (chaining): STP in the first,
@@ -24,19 +25,20 @@
 ; The reference simulator's DEUNA needs a network attached; the bench's
 ; station is the network here (noref).
 ;@ noref
-;@ rtl=18000:00001480,18004:00000300,18008:00003080,1800C:00000200,18010:00000100
-;@ rtl=18014:00000000,18018:00000300,1801C:00000044,18020:112B0008,18024:69D2139C
-;@ rtl=18028:00000200,1802C:00000000,18030:00000100,18034:00000044,18038:69D2139C
-;@ rtl=1803C:00000300,18040:00002020,18044:00004300,18048:00008020,1804C:00001080
-;@ rtl=18050:00000000,18054:00004100,18058:00008000,1805C:00004300,18060:00008000
-;@ rtl=18064:00004300,18068:00000400,1806C:00002300,18070:00000000,18074:00000300
-;@ rtl=18078:00000040,1807C:112B0008,18080:00083322,18084:06050403,18088:00000000
-;@ rtl=1808C:E0B0A0CE,18090:00002300,18094:00004B00,18098:00000044,1809C:FFFFFFFF
-;@ rtl=180A0:0008FFFF,180A4:27E2B77D,180A8:00000300,180AC:00000044,180B0:112B0008
-;@ rtl=180B4:FFFF3322,180B8:DAC447A5,180BC:00000020,180C0:00000004,180C4:00000001
-;@ rtl=180C8:00000001,180CC:000000C4,180D0:00000003,180D4:00000006,180D8:00000001
-;@ rtl=180DC:0000012C,180E0:00000032,180E4:00000001,180E8:00000001,180EC:00000000
-;@ rtl=180F0:00000000,180F4:00000000
+;@ rtl=18000:00001480,18004:00000300,18008:00002080,1800C:00000300,18010:00000044
+;@ rtl=18014:69D2139C,18018:00003080,1801C:00000200,18020:00000100,18024:00000000
+;@ rtl=18028:00000300,1802C:00000044,18030:112B0008,18034:69D2139C,18038:00000200
+;@ rtl=1803C:00000000,18040:00000100,18044:00000044,18048:69D2139C,1804C:00000300
+;@ rtl=18050:00002020,18054:00004300,18058:00008020,1805C:00001080,18060:00000000
+;@ rtl=18064:00004100,18068:00008000,1806C:00004300,18070:00008000,18074:00004300
+;@ rtl=18078:00000400,1807C:00002300,18080:00000000,18084:00000300,18088:00000040
+;@ rtl=1808C:112B0008,18090:00083322,18094:06050403,18098:00000000,1809C:E0B0A0CE
+;@ rtl=180A0:00002300,180A4:00004B00,180A8:00000044,180AC:FFFFFFFF,180B0:0008FFFF
+;@ rtl=180B4:27E2B77D,180B8:00000300,180BC:00000044,180C0:112B0008,180C4:FFFF3322
+;@ rtl=180C8:DAC447A5,180CC:00000020,180D0:00000005,180D4:00000001,180D8:00000001
+;@ rtl=180DC:000000F6,180E0:00000003,180E4:00000012,180E8:00000001,180EC:00000384
+;@ rtl=180F0:00000032,180F4:00000001,180F8:00000001,180FC:00000000,18100:00000000
+;@ rtl=18104:00000000
 ;@ board=skip
 ;@ clocks=6000000
 LOG	= ^x18000
@@ -114,16 +116,37 @@ mapfill:
 
 ; ------------------------------------------- 1: no receive buffer
 	jsb	restart
-	movl	#0, r4			; TX0: A, 64 bytes, OWN STP ENP
+	clrl	r8
+t1:	extzv	#0, #2, r8, r4		; TX0-3: A, 64 bytes, OWN STP ENP
 	movl	#64, r5
 	movl	#^x200, r6
 	movl	#^x8300, r7
 	jsb	txent
 	jsb	pdmd
-	movl	#RCBI, r3
+	cmpl	r8, #12
+	beql	t11
+	movl	#TXI, r3
+	jsb	await
+	movl	#300, r2		; and back
+t12:	sobgtr	r2, t12
+	incl	r8
+	brb	t1
+t11:	movl	#RCBI, r3		; the thirteenth
 	jsb	await
 	movl	r0, (r11)+		; 00001480: TXI, RCBI
 	movzwl	@#TXR+4, (r11)+		; 00000300: sent, no MTCH
+	movl	#0, r4			; RX0: 128 bytes at 400
+	movl	#128, r5
+	movl	#^x400, r6
+	jsb	rxent
+	jsb	pdmd
+	movl	#RXI, r3
+	jsb	await
+	movl	r0, (r11)+		; 00002080: RXI
+	movzwl	@#RXR+4, (r11)+		; 00000300: STP, ENP
+	movzwl	@#RXR+6, (r11)+		; 00000044
+	movl	@#MEM+^x440, (r11)+	; 69D2139C: the CRC
+	clrl	@#MEM+^x440
 
 ; ------------------------------------------- 2: two transmit entries
 	jsb	restart
@@ -310,14 +333,14 @@ w81:	movzwl	@#TXR+4, (r11)+		; 00002300: MTCH (broadcast)
 	movw	#32, @#PCB+6
 	jsb	getcmd
 	movzwl	@#CTR, (r11)+		; 00000020: 32 words
-	movzwl	@#CTR+4, (r11)+		; 00000004: packets received
+	movzwl	@#CTR+4, (r11)+		; 00000005: packets received
 	movzwl	@#CTR+12, (r11)+	; 00000001: the error bitmap: CRC
 	movzwl	@#CTR+14, (r11)+	; 00000001: received with errors
-	movzwl	@#CTR+16, (r11)+	; 000000C4: data bytes received, 196
+	movzwl	@#CTR+16, (r11)+	; 000000F6: data bytes received, 246
 	movzwl	@#CTR+26, (r11)+	; 00000003: lost (no buffer, truncated)
-	movzwl	@#CTR+28, (r11)+	; 00000006: packets sent
+	movzwl	@#CTR+28, (r11)+	; 00000012: packets sent
 	movzwl	@#CTR+32, (r11)+	; 00000001: multicast packets sent
-	movzwl	@#CTR+48, (r11)+	; 0000012C: data bytes sent, 300
+	movzwl	@#CTR+48, (r11)+	; 00000384: data bytes sent, 900
 	movzwl	@#CTR+52, (r11)+	; 00000032: multicast data bytes sent, 50
 	movzwl	@#CTR+56, (r11)+	; 00000001: the abort bitmap: RTRY
 	movzwl	@#CTR+58, (r11)+	; 00000001: aborted

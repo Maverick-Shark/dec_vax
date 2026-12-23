@@ -8,6 +8,14 @@
 //   - what the HPS leaves there is in the VAX's receive ring if it is for the
 //     DEUNA (its address, everybody's, a multicast address of its list),
 //     with its CRC, over as many buffers as it takes, and not if it is not;
+//   - when the VAX gives no receive buffers, twelve packets more wait in the
+//     DEUNA for them, in their order, and the next are lost: RCBI, and the
+//     counter;
+//   - in internal loopback what the VAX sends to one of its addresses is in
+//     its receive ring and nowhere else, and nothing comes from outside;
+//     with HDPX clear it is in both, with the CRC error the guide says;
+//   - a CRC the driver makes (DTCR) is the packet's, right or wrong: a wrong
+//     one is a CRC error in loopback, and no frame for anybody on the wire;
 //   - the maintenance messages the DEUNA answers on its own (User's Guide
 //     4.10): loop messages of any skip count forwarded, request ID answered,
 //     the system ID every so often; not with DMNT, not in the reset state;
@@ -198,19 +206,21 @@ static uint8_t mcast[3][6] = { { 0xAB, 0, 0, 4, 0, 0 }, { 9, 0, 0x2B, 0, 0, 0x0F
                                { 1, 0x80, 0xC2, 0, 0, 0 } };
 static unsigned txn = 0, txd = 0, rxn = 0;       // the ring's next entries
 static unsigned rxsize[NR];
+static bool hold = false;                        // the VAX keeps what it receives:
+static unsigned held = 0;                        // so many entries
 
 static void rxent(unsigned i) {
 	unsigned a = RXR + 8 * i, b = RXB + 0x800 * i;
 	setmem(a, rxsize[i]); setmem(a + 2, b); setmem(a + 6, 0);
 	setmem(a + 4, 0x8000 | (b >> 16));
 }
-static void rings() {
+static void rings(bool whole = false) {
 	setmem(UDB, TXR); setmem(UDB + 2, 4 << 8); setmem(UDB + 4, NT);
 	setmem(UDB + 6, RXR); setmem(UDB + 8, 4 << 8); setmem(UDB + 10, NR);
 	func(9, UDB, 0, 0);
 	for (unsigned i = 0; i < NT; i++) setmem(TXR + 8 * i + 4, 0);
 	for (unsigned i = 0; i < NR; i++) {
-		rxsize[i] = 2 * (rnd(3) ? 760 : 32 + rnd(100));
+		rxsize[i] = 2 * (rnd(3) || whole ? 760 : 32 + rnd(100));
 		rxent(i);
 	}
 	txn = txd = rxn = 0;
@@ -253,16 +263,34 @@ static void same(const char *what, const Frame &want, const Frame &got) {
 	    what, got.size(), want.size(), i, hex(want).c_str(), hex(got).c_str());
 }
 
-static std::deque<Frame> x_sent, x_maint, x_recv;     // what must come out
-static unsigned n_sent = 0, n_recv = 0, n_maint = 0, n_sysid = 0, n_drop = 0;
+struct Rx { Frame f; bool err; };                     // with its CRC; CRC set
+static std::deque<Frame> x_sent, x_maint;             // what must come out
+static std::deque<Rx> x_recv, x_self;                 // from outside; from itself
+static unsigned n_sent = 0, n_recv = 0, n_maint = 0, n_sysid = 0, n_drop = 0, n_loop = 0, n_wait = 0, n_lost = 0;
+
+static void add_crc(Frame &f, uint32_t wrong = 0) {
+	uint32_t c = crc32(f) ^ wrong;
+	for (int k = 0; k < 4; k++) f.push_back(c >> (8 * k));
+}
+static void expect(Frame f) {
+	add_crc(f);
+	x_recv.push_back({ f, false });
+}
 
 // the VAX sends a frame, from one to three entries
-static void vax_sends() {
+static void vax_sends(bool self = false) {
 	uint8_t d[6];
+	bool loop = mode & 4, dtcr = mode & 8, mine = false;
 	station(d);
-	if (!rnd(4)) memset(d, 0xFF, 6);
+	if (!rnd(4)) { memset(d, 0xFF, 6); mine = true; }
+	else if ((loop || !(mode & 1)) && (self || rnd(4))) {   // to itself
+		memcpy(d, rnd(2) ? phys : mcast[rnd(3)], 6);
+		mine = true;
+	}
 	uint8_t junk[6] = { 1, 2, 3, 4, 5, 6 };
-	Frame f = random_frame(d, junk, length());
+	Frame f = random_frame(d, dtcr ? phys : junk, length());
+	bool wrong = dtcr && !rnd(3);
+	if (dtcr) add_crc(f, wrong ? 1u << rnd(32) : 0);
 	unsigned parts = 1 + rnd(3), at = 0, first = txn;
 	for (unsigned p = 0; p < parts; p++) {
 		unsigned i = txn, b = TXB + 0x800 * i;
@@ -278,30 +306,37 @@ static void vax_sends() {
 	}
 	setmem(TXR + 8 * first + 4, getmem(TXR + 8 * first + 4) | 0x8000);
 	memcpy(&f[6], phys, 6);
-	x_sent.push_back(f);
+	Frame w = f;                                     // as the wire has it
+	if (dtcr) w.resize(w.size() - 4); else add_crc(f);
+	if (!loop && !wrong) x_sent.push_back(w);
+	if (wrong && !loop) n_drop++;
+	if (mine && (loop || !(mode & 1))) {
+		x_self.push_back({ f, wrong || !loop });
+		n_loop++;
+	}
 	wr(0, 8);                                        // polling demand
 	await(DNI | PCEI);
 }
 
 // a frame arrives; run: the DEUNA is running
-static void arrives(bool run) {
+static void arrives(bool run, bool sure = false) {
 	uint8_t from[6], to[6];
 	station(from);
 	static const uint8_t all[6] = { 255, 255, 255, 255, 255, 255 };
-	bool maint = !(mode & 0x0208);
+	bool maint = !(mode & 0x020C);                   // (LOOP: not on the wire)
 	Frame f;
-	switch (rnd(12)) {
+	switch (sure ? 0 : rnd(12)) {
 	case 0: case 1: case 2: case 3:                  // for the DEUNA
 		f = random_frame(phys, from, length());
-		if (run) x_recv.push_back(f);
+		if (run) expect(f);
 		break;
 	case 4:                                          // for everybody
 		f = random_frame(all, from, length());
-		if (run) x_recv.push_back(f);
+		if (run) expect(f);
 		break;
 	case 5:                                          // a multicast address of its list
 		f = random_frame(mcast[rnd(3)], from, length());
-		if (run) x_recv.push_back(f);
+		if (run) expect(f);
 		break;
 	case 6:                                          // not for it
 		station(to);
@@ -330,7 +365,7 @@ static void arrives(bool run) {
 			r[14] = skip + 8; r[15] = (skip + 8) >> 8;
 			x_maint.push_back(r);
 		} else if (run)
-			x_recv.push_back(f);
+			expect(f);
 		break;
 	}
 	case 10: {                                       // a request ID, or a boot message
@@ -348,13 +383,13 @@ static void arrives(bool run) {
 			r[18] = f[18]; r[19] = f[19];            // the receipt number
 			x_maint.push_back(r);
 		} else if (run)
-			x_recv.push_back(f);
+			expect(f);
 		break;
 	}
 	default:                                         // a type like those
 		f = random_frame(phys, from, length());
 		f[12] = rnd(2) ? 0x90 : 0x60; f[13] = 1;
-		if (run) x_recv.push_back(f);
+		if (run) expect(f);
 	}
 	hps.post.push_back(f);
 }
@@ -386,8 +421,8 @@ static void look(bool run) {
 	while (run) {                                    // the receive ring
 		unsigned i = rxn, n = 0, at = 0;
 		Frame f;
-		bool whole = false;
-		for (; n < NR; n++, i = (i + 1) % NR) {
+		bool whole = false, err = false;
+		for (; n < NR - held; n++, i = (i + 1) % NR) {
 			uint16_t w = getmem(RXR + 8 * i + 4);
 			if (w & 0x8000) break;
 			if (!!(w & 0x200) != (n == 0)) bad("entry %u: STP %04X", i, w);
@@ -395,24 +430,28 @@ static void look(bool run) {
 			unsigned k = w & 0x100 ? (len & 0xFFF) - at : rxsize[i];
 			for (unsigned j = 0; j < k && j < 0x800; j++) f.push_back(get8(b + j));
 			at += k;
-			if (w & 0x4000 || (w & 0x100 && len & 0xF000)) bad("entry %u: %04X %04X", i, w, len);
+			err = (w & 0x4900) == 0x4900;            // ERRS, CRC, with ENP
+			if ((w & 0x4800 && !err) || w & 0x3400 || (w & 0x100 && len & 0xF000))
+				bad("entry %u: %04X %04X", i, w, len);
 			if (w & 0x100) { whole = true; n++; i = (i + 1) % NR; break; }
 		}
 		if (!whole) break;
-		if (x_recv.empty())
+		// (which of the two comes first is the DEUNA's business)
+		std::deque<Rx> &x = !x_self.empty() && (x_recv.empty() || x_self.front().f == f) ?
+		                    x_self : x_recv;
+		if (x.empty())
 			bad("received, not expected: %s", hex(f).c_str());
 		else {
-			Frame w = x_recv.front();
-			uint32_t c = crc32(w);
-			for (int k = 0; k < 4; k++) w.push_back(c >> (8 * k));
-			same("received", w, f);
-			x_recv.pop_front();
+			same("received", x.front().f, f);
+			if (err != x.front().err) bad("received %s a CRC error", err ? "with" : "without");
+			x.pop_front();
 			n_recv++;
 		}
 		while (n--) {                                // the buffers back
-			rxent(rxn);
+			if (hold) held++; else rxent(rxn);
 			rxn = (rxn + 1) % NR;
 		}
+		if (hold) continue;
 		wr(0, 8);
 		await(DNI | PCEI);
 	}
@@ -422,7 +461,16 @@ static void look(bool run) {
 		txd = (txd + 1) % NT;
 	}
 }
-static bool done() { return x_sent.empty() && x_maint.empty() && x_recv.empty() && hps.empty() && hps.taken(); }
+static bool done() {
+	return x_sent.empty() && x_maint.empty() && x_recv.empty() && x_self.empty() &&
+	       hps.empty() && hps.taken();
+}
+static bool space(unsigned room) {                   // for one more that comes in
+	unsigned bytes = 0;
+	for (auto &x : x_recv) bytes += x.f.size() + 1600;
+	for (auto &x : x_self) bytes += x.f.size() + 1600;
+	return bytes < room / 2 && x_recv.size() + x_self.size() < 4;
+}
 
 static unsigned txfree() { return (txd + NT - txn - 1) % NT; }
 
@@ -432,23 +480,24 @@ static void round(bool run) {
 	for (unsigned i = 0; i < NR; i++) room += rxsize[i];
 	for (int t = 0; (a || b) && t < 3000; t++) {
 		if (b && (!a || rnd(2))) {
-			if (txfree() >= 3) { vax_sends(); b--; }
+			if (txfree() >= 3 && ((mode & 5) == 1 || space(room))) {
+				vax_sends(); b--;                    // (it may come back)
+			}
 		} else if (a) {
-			unsigned bytes = 0;
-			for (auto &f : x_recv) bytes += f.size() + 1600;
-			if (bytes < room / 2 && x_recv.size() < 4) { arrives(run); a--; }
+			if (space(room)) { arrives(run && !(mode & 4)); a--; }
 		}
 		if (rnd(3)) ::run(rnd(3000));
 		look(run);
 	}
 	for (int t = 0; !done() && t < 3000; t++) { ::run(200); look(run); }
 	if (!done()) {
-		bad("%zu frames not sent, %zu answers missing, %zu not received, HPS %d %d",
-		    x_sent.size(), x_maint.size(), x_recv.size(), hps.empty(), hps.taken());
-		x_sent.clear(); x_maint.clear(); x_recv.clear();
+		bad("%zu frames not sent, %zu answers missing, %zu not received, %zu not back, HPS %d %d",
+		    x_sent.size(), x_maint.size(), x_recv.size(), x_self.size(), hps.empty(), hps.taken());
+		x_sent.clear(); x_maint.clear(); x_recv.clear(); x_self.clear();
 	}
 	::run(2000);
 	look(run);
+	if (rd(0) & 0x0400) { bad("RCBI"); wr(0, 0x0400); }
 }
 
 static void start_deuna() {
@@ -485,10 +534,64 @@ int main(int argc, char **argv) {
 	start_deuna();
 	if ((hps.word(8) & 3) != top->net) bad("OPT %llX", (unsigned long long)hps.word(8));
 	for (int r = 0; r < rounds; r++) {
-		if (r % 20 == 19) switch (rnd(6)) {
+		if (r % 20 == 19) switch (rnd(10)) {
 		case 0:                                      // the modes that say no maintenance
 			setmode(0x1001 | (rnd(2) ? 0x0200 : 0));
 			break;
+		case 8: case 9: {                            // no receive buffers for a while
+			bool loop = rnd(2);
+			cmd(15);
+			rings(true);
+			setmode(loop ? 0x1005 : 0x1001);
+			cmd(4);
+			func(11, UDB, 0, 32);                    // the counters cleared
+			hold = true;
+			unsigned k = 1 + rnd(NR + 20), lost = k > NR + 12 ? k - NR - 12 : 0;
+			for (unsigned i = 0; i < k; i++) {
+				while (loop && txfree() < 3) { run(100); look(true); }
+				if (loop) vax_sends(true); else arrives(true, true);
+				if (rnd(2)) run(rnd(4000));
+				look(true);
+			}
+			for (int t = 0; (!hps.empty() || txd != txn) && t < 3000; t++) { run(200); look(true); }
+			run(20000);
+			look(true);
+			std::deque<Rx> &x = loop ? x_self : x_recv;
+			if (x.size() != (k > NR ? k - NR : 0)) bad("%zu wait, of %u", x.size(), k);
+			bool rcbi = rd(0) & 0x0400;
+			if (rcbi != (lost > 0)) bad("RCBI %d, %u lost", rcbi, lost);
+			if (rcbi) wr(0, 0x0400);
+			func(10, UDB, 0, 32);
+			if (getmem(UDB + 26) != lost) bad("%u counted as lost, not %u", getmem(UDB + 26), lost);
+			n_lost += lost;
+			while (lost--) x.pop_back();
+			n_wait += x.size();
+			hold = false;
+			if (rnd(4)) {                            // the buffers at last
+				for (; held; held--) rxent((rxn + NR - held) % NR);
+				wr(0, 8);
+				await(DNI | PCEI);
+				for (int t = 0; !done() && t < 3000; t++) { run(200); look(true); }
+				if (!done()) bad("%zu did not come", x.size());
+			} else                                   // or everything starts again
+				held = 0;
+			n_drop += x.size();
+			x.clear();
+			cmd(15);
+			rings();
+			setmode(0x1001);
+			cmd(4);
+			run(20000);
+			break;
+		}
+		case 6: case 7: {                            // loopback, the driver's CRC
+			static const unsigned m[4] = { 0x1004, 0x100C, 0x1009, 0x1000 };
+			setmode(m[rnd(4)] | (rnd(2) ? 0x0008 : 0));
+			for (int k = 0; k < 8; k++) round(true);
+			setmode(0x1001);
+			run(20000);
+			break;
+		}
 		case 1: {                                    // the VAX changes its address
 			phys[0] = 0xAA; phys[1] = 0; phys[2] = 4; phys[3] = 0; phys[4] = rnd(); phys[5] = rnd();
 			func(5, phys[0] | phys[1] << 8, phys[2] | phys[3] << 8, phys[4] | phys[5] << 8);
@@ -565,7 +668,8 @@ int main(int argc, char **argv) {
 		round(true);
 	}
 	printf("%d rounds, %llu clocks: %u frames sent, %u received, %u maintenance answers, "
-	       "%u system IDs, %u for nobody; %d errors\n", rounds, (unsigned long long)clk,
-	       n_sent, n_recv, n_maint, n_sysid, n_drop, errors);
+	       "%u system IDs, %u to itself, %u waited, %u lost, %u for nobody; %d errors\n", rounds,
+	       (unsigned long long)clk, n_sent, n_recv, n_maint, n_sysid, n_loop, n_wait, n_lost,
+	       n_drop, errors);
 	return errors != 0;
 }

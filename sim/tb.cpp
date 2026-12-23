@@ -260,8 +260,8 @@ static void tick() {
 #undef TM
 	}
 	// DETRACE: the DEUNA's register references, port commands, interrupt
-	// bits, states and interrupts
-	static int detrace = getenv("DETRACE") ? 1 : 0;
+	// bits, states and interrupts; DETRACE=2: its DMA too
+	static int detrace = getenv("DETRACE") ? atoi(getenv("DETRACE")) : 0;
 	if (detrace) {
 		static int ss_d = 0, ev_d = 0, st_d = 2, in_d = 0, cr_d = 0;
 		int ss = R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__ub_ssyn;
@@ -294,6 +294,14 @@ static void tick() {
 		if (in && !in_d)
 			printf("\n[%llu] DEUNA interrupt\n", (unsigned long long)cycles);
 		in_d = in;
+		if (detrace > 1 && R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__dma_done) {
+			unsigned c = R->tb_top__DOT__sys__DOT__core__DOT__dv_c;
+			printf("\n[%llu] DEUNA %s %06o %04X%s\n", (unsigned long long)cycles,
+			       (c & 2) ? "DATO" : "DATI", R->tb_top__DOT__sys__DOT__core__DOT__dv_a,
+			       (c & 2) ? R->tb_top__DOT__sys__DOT__core__DOT__dv_d
+			               : R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__dma_rdat,
+			       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__dma_err ? " (no answer)" : "");
+		}
 	}
 	// ITRACE=file: PC, PSL and opcode of every instruction, from cycle
 	// ITRACE_FROM on (for comparing with a reference simulator's trace);

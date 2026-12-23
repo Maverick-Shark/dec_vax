@@ -39,7 +39,12 @@
 //  23: 28-100 words, the UG's defaults after a reset); read and write
 //  the load server address (24, 25; AB-00-00-01-00-00 after a reset).
 //  Refused: load and start microaddress (1), dump and load internal
-//  memory (20, 21) - the DEUNA's microcode is not a T-11 program here.
+//  memory (20, 21) - the DEUNA's microcode is not a T-11 program here -
+//  but for the dump of one word, which is zero: DEC's EVDWB and EVDWC read
+//  one before they begin and go no further without it. EVDWB reads 21040,
+//  where the T-11 has the switches of the board (zero is how UG tables 2-6
+//  and 2-7 have them set in a VAX: no remote boot, no self-test loop);
+//  EVDWC 51060, a word of the ROM - the same number, but decimal.
 //
 //  Datagram service (UG 4.5-4.9): transmit polling from the current
 //  entry while the DEUNA owns entries: entries without STP are given
@@ -49,12 +54,17 @@
 //  the source address put in; MTCH when the packet is for the DEUNA
 //  itself; status in the last entry, TXI when polling stops. Receive:
 //  the DEUNA acquires a buffer ahead (when it starts, on a polling
-//  demand, after a packet); a packet that finds none is lost (RCBI once,
-//  again only after a polling demand). Chaining unless DRDC (then NCHN
+//  demand, after a packet); a packet that finds none waits in the DEUNA's
+//  own memory, which has room for twelve (the UG gives its size, 32 KB;
+//  EVDWB test 11 sends twelve that must not be lost, and one that must);
+//  the next is lost (RCBI once, again only after a polling demand).
+//  Chaining unless DRDC (then NCHN
 //  and the packet truncated); BUFL when the next buffer is not owned;
 //  status in the ENP entry; the message length counts the CRC. LOOP
 //  loops a sent packet back inside the DEUNA; with HDPX clear the DEUNA
-//  receives what it sends to itself, with CRC set (UG table 4-22). A
+//  receives what it sends to itself, with CRC set (UG table 4-22). With
+//  DTCR the driver puts the CRC: a looped packet with a wrong one is
+//  received with CRC set, and on the wire no other station takes it. A
 //  Unibus timeout on a ring suspends datagram service (TMOT, SERI) until
 //  STOP and START; on a buffer it is UBTO in the entry. Counters as UG
 //  table 4-21 (no collisions or deferrals on this wire).
@@ -73,8 +83,8 @@
 //
 //  Not done: down-line load; the collision test (ECT: it always passes).
 //
-//  The frame port: the module's 4 KB buffer, its second port (fb_*), and
-//  two handshakes.
+//  The frame port: the first 4 KB of the module's buffer, by its second
+//  port (fb_*), and two handshakes.
 //    transmit  tx_req rises with a packet at buffer byte 0, tx_len bytes
 //              (no CRC); the other side reads it through fb_* and answers
 //              tx_ack for a clock (tx_fail with it: the packet could not
@@ -163,12 +173,17 @@ module vax_deuna #(
 
 	localparam [3:0] ST_RESET = 4'd0, ST_READY = 4'd2, ST_RUN = 4'd3;
 
-	// the buffer: 4 KB; the packet sent at 0, the packet received at 2048,
-	// the multicast list (two copies: a write goes to the other one, and
-	// takes its place if every address is a multicast one) at 3584 and
-	// 3648, the system ID parameters (100 words) at 3712
-	localparam [11:0] TXB = 12'd0, RXB = 12'd2048, MCB0 = 12'd3584,
-	                  MCB1 = 12'd3648, SIDB = 12'd3712;
+	// the buffer: the packet sent at 0, the packet received at 2048, the
+	// multicast list (two copies: a write goes to the other one, and takes
+	// its place if every address is a multicast one) at 3584 and 3648, the
+	// system ID parameters (100 words) at 3712; from 4096 on the twelve
+	// packets that can wait for a receive buffer, 1.5 KB each, with two
+	// bytes at the end for what there is to know of them
+	localparam [14:0] TXB = 15'd0, RXB = 15'd2048, MCB0 = 15'd3584,
+	                  MCB1 = 15'd3648, SIDB = 15'd3712;
+	localparam  [3:0] QMAX = 4'd12;
+	localparam [14:0] QB = 15'd4096, QSZ = 15'd1536, QI = 15'd1534,
+	                  QL = QB + 15'd11 * QSZ;        // the last one
 
 	// PCSR0 <15:8>
 	localparam [7:0] I_SERI = 8'h80, I_PCEI = 8'h40, I_RXI = 8'h20,
@@ -296,8 +311,8 @@ module vax_deuna #(
 	// (no_rw_check: both ports write, and Quartus makes a block RAM of that
 	// only if nothing is promised of a read at the address being written;
 	// nothing here looks at one)
-	(* ramstyle = "M10K, no_rw_check" *) reg [7:0] mem [0:4095];
-	reg  [11:0] a_ad;
+	(* ramstyle = "M10K, no_rw_check" *) reg [7:0] mem [0:22527];
+	reg  [14:0] a_ad;
 	reg   [7:0] a_wd;
 	reg         a_we;
 	reg   [7:0] a_rd;
@@ -307,8 +322,8 @@ module vax_deuna #(
 		a_rd <= mem[a_ad];
 	end
 	always @(posedge clk) begin
-		if (fb_we) mem[fb_ad] <= fb_wd;
-		fb_rd <= mem[fb_ad];
+		if (fb_we) mem[{3'd0, fb_ad}] <= fb_wd;
+		fb_rd <= mem[{3'd0, fb_ad}];
 	end
 
 	// ==================================================================
@@ -421,6 +436,7 @@ module vax_deuna #(
 	// ==================================================================
 	//  CRC-32 (Ethernet, reflected)
 	// ==================================================================
+	localparam [31:0] CRC_OK = 32'hDEBB20E3;     // over a packet and its CRC
 	function [31:0] crc8;
 		input [31:0] c;
 		input  [7:0] d;
@@ -479,8 +495,8 @@ module vax_deuna #(
 	reg  [15:0] mode;
 	reg   [3:0] mc_n;                // multicast addresses in the list
 	reg         mc_sel;              // the list in use: MCB0 or MCB1
-	wire [11:0] mcb  = mc_sel ? MCB1 : MCB0;
-	wire [11:0] mcbo = mc_sel ? MCB0 : MCB1;
+	wire [14:0] mcb  = mc_sel ? MCB1 : MCB0;
+	wire [14:0] mcbo = mc_sel ? MCB0 : MCB1;
 	reg  [47:0] lsa;                 // the load server address
 	reg  [15:0] pcb0, pcb1, pcb2;
 	reg  [17:0] pcbb;
@@ -575,7 +591,7 @@ module vax_deuna #(
 	// movers between memory and the buffer
 	reg  [17:0] mv_ma;               // memory address
 	reg  [11:0] mv_n;                // bytes to go
-	reg  [11:0] mv_base;             // buffer base
+	reg  [14:0] mv_base;             // buffer base
 	reg  [11:0] mv_p;                // position in the stream
 	reg  [11:0] mv_flen;             // frame bytes, then the CRC
 	reg  [31:0] crc;
@@ -584,8 +600,11 @@ module vax_deuna #(
 
 	reg  [11:0] flen;                // the packet in the buffer
 	reg  [11:0] rtot;                // received: the packet and its CRC
-	reg  [11:0] rbase;               // where the received packet is
+	reg  [14:0] rbase;               // where the received packet is
 	reg         r_self;              // the DEUNA's own packet, sent
+	reg         r_q;                 // one that has waited
+	reg  [14:0] q_in, q_out;         // where the next one to wait goes, the first
+	reg   [3:0] q_n;                 // how many wait
 	reg         r_crc;               // the CRC is appended
 	reg         r_crcerr, r_bufl, r_ubto, r_nchn, rfirst;
 	reg         t_bufl, t_ubto, t_big, t_mtch, t_sent;
@@ -594,7 +613,7 @@ module vax_deuna #(
 	reg  [47:0] dst;
 	reg   [2:0] fk;
 	reg   [3:0] fe;
-	reg  [11:0] fa;
+	reg  [14:0] fa;
 	reg         fmatch, fmine, fm_e;
 	reg         fphys, fphbc;        // to our physical address; or broadcast
 	wire        d_phys = dst == phys, d_bcst = &dst;
@@ -634,7 +653,12 @@ module vax_deuna #(
 		S_ML1  = 7'd92, S_ML2  = 7'd93, S_ML3  = 7'd94,
 		S_MI0  = 7'd95, S_MI1  = 7'd96, S_MI2  = 7'd97, S_MI3  = 7'd98,
 		S_MI4  = 7'd99, S_MI5  = 7'd100,
-		S_MS   = 7'd101, S_MS1 = 7'd102, S_MS2 = 7'd103, S_MS3 = 7'd104;
+		S_MS   = 7'd101, S_MS1 = 7'd102, S_MS2 = 7'd103, S_MS3 = 7'd104,
+		S_SW0  = 7'd105, S_SW1 = 7'd106, S_SW2 = 7'd107, S_SW3 = 7'd108,
+		S_SW4  = 7'd109,
+		S_CK0  = 7'd110, S_CK1 = 7'd111, S_CK2 = 7'd112,
+		S_RIN  = 7'd113, S_Q0  = 7'd114, S_Q1  = 7'd115, S_Q2  = 7'd116,
+		S_Q3   = 7'd117, S_Q4  = 7'd118, S_Q5  = 7'd119;
 
 	task dma;
 		input  [1:0] c;
@@ -668,6 +692,8 @@ module vax_deuna #(
 			tx_poll <= 1'b0; tx_any <= 1'b0;
 			rx_poll <= 1'b0; rx_acq <= 1'b0;
 			rcbi_arm <= 1'b1;
+			q_n <= 4'd0; q_in <= QB; q_out <= QB;
+			r_q <= 1'b0;
 			susp <= 1'b0;
 			tx_req <= 1'b0;
 			pcto <= 1'b0;
@@ -716,7 +742,7 @@ module vax_deuna #(
 	wire [11:0] rseg = (rx_slen < {4'd0, rleft}) ? rx_slen[11:0] : rleft;
 	// a packet's data bytes (no header, no CRC)
 	wire [11:0] tdata = flen - (m_dtcr ? 12'd18 : 12'd14);
-	wire [11:0] rdata = flen - 12'd14;
+	wire [11:0] rdata = flen - (r_crc ? 12'd14 : 12'd18);
 
 	always @(posedge clk) begin
 		dma_go <= 1'b0;
@@ -762,7 +788,12 @@ module vax_deuna #(
 				if (rx_req) st <= S_R0;          // (dropped)
 			end else if (cmd_req)
 				st <= S_CMD;
-			else if (state == ST_RUN && !susp && tx_poll)
+			else if (r_dg && q_n != 4'd0 && rx_acq)
+				st <= S_Q2;                  // one that waits, and a buffer
+			else if (r_dg && q_n != 4'd0 && rx_poll) begin
+				aret <= S_IDLE;
+				st <= S_A0;
+			end else if (state == ST_RUN && !susp && tx_poll)
 				st <= S_T0;
 			else if (rx_req)
 				st <= S_R0;
@@ -811,6 +842,7 @@ module vax_deuna #(
 					tx_poll <= 1'b0; tx_any <= 1'b0;
 					rx_acq <= 1'b0; rx_poll <= 1'b1;
 					rcbi_arm <= 1'b1;
+					q_n <= 4'd0; q_in <= QB; q_out <= QB;
 					susp <= 1'b0;
 				end
 				st <= (state == ST_READY || state == ST_RUN) ? S_OK : S_ERR;
@@ -944,8 +976,9 @@ module vax_deuna #(
 				lsa <= {dma_rdat, pcb2, pcb1};
 				st <= S_OK;
 			end
-			// load and start microaddress, dump and load internal memory,
-			// and codes not defined: function errors
+			8'o20: st <= (pcb1[0] || pcb2[7:2] != 6'd0) ? S_ERR : S_SW0;
+			// load and start microaddress, load internal memory, and codes
+			// not defined: function errors
 			default: st <= S_ERR;
 			endcase
 		end
@@ -959,6 +992,23 @@ module vax_deuna #(
 		        else if (lk == 4'd2) st <= S_OK;
 		        else dma(2'b10, pcbb + 18'd6, dw3, S_PCW3);
 		S_PCW3: st <= dma_err ? S_ERRT : S_OK;
+
+		// dump internal memory: the UDB's four words (length, host address,
+		// internal address), and if they ask for one word, zero
+		S_SW0: dma(2'b00, udbb, 16'd0, S_SW1);
+		S_SW1: if (dma_err) st <= S_ERRT; else begin
+			dw0 <= dma_rdat; dma(2'b00, udbb + 18'd2, 16'd0, S_SW2);
+		end
+		S_SW2: if (dma_err) st <= S_ERRT; else begin
+			dw1 <= dma_rdat; dma(2'b00, udbb + 18'd4, 16'd0, S_SW3);
+		end
+		S_SW3: if (dma_err) st <= S_ERRT; else begin
+			dw2 <= dma_rdat; dma(2'b00, udbb + 18'd6, 16'd0, S_SW4);
+		end
+		S_SW4: if (dma_err) st <= S_ERRT;
+		       else if (dw0 != 16'd2 || dw1[0] || dw2[15:2] != 14'd0 ||
+		                dma_rdat[0]) st <= S_ERR;
+		       else dma(2'b10, {dw2[1:0], dw1}, 16'd0, S_PCW3);
 
 		// the multicast list written into the other copy: every address
 		// a multicast one (LA<00> = 1), or the list stays as it was
@@ -1355,15 +1405,34 @@ module vax_deuna #(
 				dw3 <= 16'd0;
 				t_sent <= 1'b1;
 				st <= S_TW3;
+			end else if (m_dtcr) begin
+				mv_p <= 12'd0;
+				crc  <= 32'hFFFFFFFF;
+				a_ad <= TXB;
+				st <= S_CK0;
 			end else begin
-				tx_len <= m_dtcr ? flen - 12'd4 : flen;
+				tx_len <= flen;
 				tx_req <= 1'b1;
 				st <= S_TPW;
 			end
 		end
-		S_TPW: if (tx_ack) begin
+		// the driver's own CRC (DTCR): a packet with a wrong one goes out on
+		// the wire and no station takes it, so it is not handed over
+		S_CK0: st <= S_CK1;                  // the buffer's read
+		S_CK1: begin
+			crc  <= crc8(crc, a_rd);
+			mv_p <= mv_p + 12'd1;
+			a_ad <= TXB + mv_p + 12'd1;
+			st <= (mv_p + 12'd1 == flen) ? S_CK2 : S_CK0;
+		end
+		S_CK2: begin
+			tx_len <= flen - 12'd4;
+			tx_req <= (crc == CRC_OK);
+			st <= S_TPW;
+		end
+		S_TPW: if (tx_ack || !tx_req) begin
 			tx_req <= 1'b0;
-			if (tx_fail) begin               // RTRY
+			if (tx_req && tx_fail) begin     // RTRY
 				dw3 <= 16'h0400;
 				c_txa <= inc16(c_txa);
 				c_txrtry <= 1'b1;
@@ -1406,8 +1475,8 @@ module vax_deuna #(
 				r_crcerr <= !m_loop;
 				tret <= S_T0;
 				st <= S_R2;
-			end else
-				st <= cmd_req ? S_IDLE : S_T0;   // a command first
+			end else                         // a command first, or one
+				st <= (cmd_req || q_n != 4'd0) ? S_IDLE : S_T0;  // that waits
 		end
 
 		// ---------------------------------------------------- receive
@@ -1450,14 +1519,50 @@ module vax_deuna #(
 			end else
 				st <= S_R3;
 		end
-		S_R3: if (!rx_acq) begin             // lost: no buffer
+		S_R3: if (rx_acq && q_n == 4'd0)
+			st <= S_RIN;
+		else if (q_n != QMAX) begin          // it waits in the DEUNA
+			fa    <= rbase;
+			mv_ma <= {3'd0, q_in};
+			mv_n  <= flen;
+			mret  <= S_Q0;
+			st    <= S_CP;
+		end else if (rx_acq && !r_self)      // a buffer for the first that
+			st <= S_IDLE;                    // waits; then this one again
+		else begin                           // lost: no buffer, no room
 			c_lostl <= inc16(c_lostl);
 			if (rcbi_arm) begin
 				ev_int <= I_RCBI;
 				rcbi_arm <= 1'b0;
 			end
 			st <= S_RZ;
-		end else begin
+		end
+		// what there is to know of one that waits, after it
+		S_Q0: begin
+			a_we <= 1'b1;
+			a_ad <= q_in + QI;
+			a_wd <= flen[7:0];
+			st <= S_Q1;
+		end
+		S_Q1: begin
+			a_we <= 1'b1;
+			a_ad <= q_in + QI + 15'd1;
+			a_wd <= {1'b0, dst[0], r_crcerr, r_crc, flen[11:8]};
+			q_in <= (q_in == QL) ? QB : q_in + QSZ;
+			q_n  <= q_n + 4'd1;
+			st <= S_RZ;
+		end
+		S_Q2: begin a_ad <= q_out + QI; st <= S_Q3; end
+		S_Q3: begin a_ad <= q_out + QI + 15'd1; st <= S_Q4; end
+		S_Q4: begin flen[7:0] <= a_rd; st <= S_Q5; end
+		S_Q5: begin
+			{dst[0], r_crcerr, r_crc, flen[11:8]} <= a_rd[6:0];
+			rbase <= q_out;
+			r_q <= 1'b1;
+			st <= S_RIN;
+		end
+		// the packet at rbase, flen bytes, into the ring
+		S_RIN: begin
 			mv_flen <= flen;
 			rtot <= flen + (r_crc ? 12'd4 : 12'd0);
 			mv_p <= 12'd0;
@@ -1477,9 +1582,11 @@ module vax_deuna #(
 		end
 		S_RW1: begin
 			if (mv_err) r_ubto <= 1'b1;
-			if (mv_p == rtot)
-				st <= S_RF;                  // all of it
-			else if (m_drdc) begin           // no chaining: truncated
+			if (mv_p == rtot) begin          // all of it
+				// (with the driver's CRC, looped: is it the right one?)
+				if (!r_crc && crc != CRC_OK) r_crcerr <= 1'b1;
+				st <= S_RF;
+			end else if (m_drdc) begin       // no chaining: truncated
 				r_nchn <= 1'b1;
 				st <= S_RF;
 			end else                         // chaining: the next buffer?
@@ -1563,9 +1670,14 @@ module vax_deuna #(
 		end
 		// done with it: back to the transmit side, or the frame port's
 		// packet taken
-		S_RZ: if (r_self) begin
+		S_RZ: if (r_q) begin
+			r_q <= 1'b0;
+			q_out <= (q_out == QL) ? QB : q_out + QSZ;
+			q_n  <= q_n - 4'd1;
+			st <= S_IDLE;
+		end else if (r_self) begin
 			r_self <= 1'b0;
-			st <= cmd_req ? S_IDLE : tret;
+			st <= (cmd_req || q_n != 4'd0) ? S_IDLE : tret;
 		end else begin
 			rx_ack <= 1'b1;
 			st <= S_RXW;
@@ -1581,7 +1693,7 @@ module vax_deuna #(
 		S_CP1: st <= S_CP2;
 		S_CP2: begin
 			a_we <= 1'b1;
-			a_ad <= mv_ma[11:0];
+			a_ad <= mv_ma[14:0];
 			a_wd <= a_rd;
 			fa <= fa + 12'd1;
 			mv_ma <= mv_ma + 18'd1;
@@ -1615,14 +1727,14 @@ module vax_deuna #(
 		S_MP4: if (nw0 != 16'd2 || nw1[0]) st <= S_RD;   // Reply, or no
 		else begin                           // physical address: a datagram
 			fa <= RXB;                       // Forward: the message ...
-			mv_ma <= {6'd0, TXB};
+			mv_ma <= {3'd0, TXB};
 			mv_n <= flen;
 			mret <= S_ML1;
 			st <= S_CP;
 		end
 		S_ML1: begin                         // ... to its forward address
 			fa <= RXB + 12'd18 + aw0[11:0];
-			mv_ma <= {6'd0, TXB};
+			mv_ma <= {3'd0, TXB};
 			mv_n <= 12'd6;
 			mret <= S_ML2;
 			st <= S_CP;
@@ -1646,7 +1758,7 @@ module vax_deuna #(
 		S_MI1: st <= S_MI2;
 		S_MI2: begin
 			fa <= SIDB + 12'd22;
-			mv_ma <= {6'd0, TXB + 12'd12};
+			mv_ma <= {3'd0, TXB + 12'd12};
 			mv_n <= ((a_rd > 8'd174) ? 12'd174 : {4'd0, a_rd}) + 12'd4;
 			mv_p <= ((a_rd > 8'd174) ? 12'd174 : {4'd0, a_rd}) + 12'd16;
 			mret <= S_MI3;
@@ -1654,7 +1766,7 @@ module vax_deuna #(
 		end
 		S_MI3: begin                         // to the one that asked ...
 			fa <= RXB + 12'd6;
-			mv_ma <= {6'd0, TXB};
+			mv_ma <= {3'd0, TXB};
 			mv_n <= 12'd6;
 			mk <= 3'd0;
 			mret <= S_MI4;
@@ -1662,7 +1774,7 @@ module vax_deuna #(
 		end
 		S_MI4: begin                         // ... with its receipt number
 			fa <= RXB + 12'd18;
-			mv_ma <= {6'd0, TXB + 12'd18};
+			mv_ma <= {3'd0, TXB + 12'd18};
 			mv_n <= 12'd2;
 			mret <= S_MS;
 			st <= S_CP;
