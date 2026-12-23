@@ -49,6 +49,24 @@ obj_cpu/Vtb_cpu: $(CPUTB) cpu_tb/tb_cpu.cpp hpsdisk.h
 
 unit: obj_unit/Vunit_top
 
+# the 8600's console: its processor against a model of the DCT11
+# (sim/obj_t11/Vt11 [seed] [programs]), and the whole module with a console
+# pack (sim/obj_csl/Vcsl PACK, from the project's root; tests/console/run.py)
+t11: obj_t11/Vt11
+
+obj_t11/Vt11: ../rtl/mister/t11.v t11_tb.cpp
+	verilator --cc --exe --build -j 4 -O3 -Wno-fatal --public-flat-rw \
+	  --top-module t11 -Mdir obj_t11 ../rtl/mister/t11.v t11_tb.cpp \
+	  -CFLAGS "-O2 -w" -o Vt11
+
+csl: obj_csl/Vcsl
+
+obj_csl/Vcsl: ../rtl/mister/vax_csl.v ../rtl/mister/t11.v csl_tb.cpp
+	verilator --cc --exe --build -j 4 -O3 --x-assign fast --x-initial fast \
+	  -Wno-fatal -DMISTER --public-flat-rw --top-module vax_csl --prefix Vcsl \
+	  -GCLK_HZ=5000000 -Mdir obj_csl ../rtl/mister/vax_csl.v ../rtl/mister/t11.v \
+	  csl_tb.cpp -CFLAGS "-O2 -w" -o Vcsl
+
 # unit test of vax_toy.v (TODR from the RTC) against the C library
 toytb: obj_toy/Vvax_toy
 
@@ -76,7 +94,7 @@ obj_fpu/Vfpunit: ../rtl/fpunit.v fpu_tb/fpu_tb.cpp
 	  -CFLAGS "-O1 -w" -o Vfpunit
 
 clean:
-	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf
+	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf obj_t11 obj_csl
 
 UNIT = $(addprefix ../rtl/mister/,vt_font.v vt_term.v vax_kbd.v) unit_top.v
 
