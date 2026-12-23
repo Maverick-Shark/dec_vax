@@ -38,7 +38,8 @@ module vax_system #(
 	parameter CPB      = 16,        // internal console bit period - 1
 	parameter UART_CPB = 434,       // 115200 baud at 50 MHz
 	parameter CACHEIDX = 10,
-	parameter TSCALE   = 1          // disk mechanical times / TSCALE (simulation)
+	parameter TSCALE   = 1,         // disk mechanical times / TSCALE (simulation)
+	parameter CSL_HZ   = CLK_HZ     // the console module's clock (simulation)
 ) (
 	input             clk,
 	input             rst_mem,      // power-up reset (PLL not locked)
@@ -117,6 +118,13 @@ module vax_system #(
 	output      [7:0] dk_buff_din2,
 	input             img_mounted2,
 	input             cs_wprot,      // its WRITE PROT button (OSD)
+	// the console (OSD, taken at a reset): the monitor, or the 8600's own,
+	// DEC's console program on the module's T-11 (vax_csl.v), and the front
+	// panel's switches
+	input             con_8600,
+	input       [1:0] sw_restart,    // 0 Halt, 1 Boot, 2 Restart/Boot,
+	                                 // 3 Restart/Halt
+	input             sw_disable,    // Local/Disable instead of Local
 
 	// the tapes: hps_io block devices 3 and 4, the TU78 transports
 	// (vax_tm78.v); the other signals are the RP07s' as well
@@ -363,7 +371,25 @@ module vax_system #(
 
 	wire       dz_txd;           // the DZ11's line 0 (the MiSTer UART, OSD)
 
-	vax_core #(.CLK_HZ(CLK_HZ), .CACHEIDX(CACHEIDX), .TSCALE(TSCALE)) core (
+	// the 8600's own console: chosen at a reset; it starts when the memory
+	// test is over
+	reg         csl_on;
+	initial csl_on = 1'b0;
+	always @(posedge clk)
+		if (rst_mem || rst_sys)
+			csl_on <= con_8600;
+	reg         rst_csl;
+	initial rst_csl = 1'b1;
+	always @(posedge clk)
+		rst_csl <= rst_mem | rst_sys | ~mem_ready | st_busy | st_pending;
+	wire  [7:0] csl_panel = { sw_restart == 2'd0, sw_restart == 2'd1,
+	                          sw_restart == 2'd3, sw_restart == 2'd2,
+	                          ~sw_disable, sw_disable, 2'b11 };
+	wire  [3:0] csl_leds;
+	wire        csl_rxwait;
+
+	vax_core #(.CLK_HZ(CLK_HZ), .CACHEIDX(CACHEIDX), .TSCALE(TSCALE),
+	           .CSL_HZ(CSL_HZ)) core (
 		.clk        (clk),
 		.rst_mem    (rst_mem),
 		.rst_cpu    (rst_cpu),
@@ -428,6 +454,11 @@ module vax_system #(
 		.dk_buff_din2 (dk_buff_din2),
 		.img_mounted2 (img_mounted2),
 		.cs_wprot     (cs_wprot),
+		.csl_on       (csl_on),
+		.rst_csl      (rst_csl),
+		.csl_panel    (csl_panel),
+		.csl_leds     (csl_leds),
+		.csl_rxwait   (csl_rxwait),
 		.tp_lba       (tp_lba),
 		.tp_rd        (tp_rd),
 		.tp_wr        (tp_wr),
@@ -609,6 +640,9 @@ module vax_system #(
 	// flags; SP = 200; then PC = 200 and "G", as "nR" <8 digits> CR deposits.
 	localparam [31:0] AS_DELAY = CLK_HZ / 20;     // 50 ms before the first key
 	localparam [31:0] AS_GAP   = CLK_HZ / 2000;   // 0.5 ms between keys
+	localparam [31:0] AS_CSL   = CSL_HZ * 2;      // 2 s: the 8600's console
+	                                              // finds the CPU halted and
+	                                              // comes to its prompt
 
 	reg        as_run;
 	reg        as_boot;          // the download was a boot
@@ -671,11 +705,13 @@ module vax_system #(
 		if (rst_mem || rst_sys) begin
 			as_run <= 1'b0;
 		end else if (ldr_go_d && !ldr_go) begin  // download finished
-			as_run  <= autostart | ldr_boot_q;   // a boot always starts
+			// a boot always starts; the 8600's console boots its own VMB
+			as_run  <= csl_on ? autostart & ~ldr_boot_q
+			                  : autostart | ldr_boot_q;
 			as_boot <= ldr_boot_q;
 			as_dep  <= ldr_boot_q ? 3'd0 : 3'd7;
 			as_pos  <= 4'd0;
-			as_tmr  <= AS_DELAY;
+			as_tmr  <= csl_on ? AS_CSL : AS_DELAY;
 		end else if (as_run && !rst_cpu) begin
 			if (as_tmr != 32'd0)
 				as_tmr <= as_tmr - 32'd1;
@@ -684,8 +720,9 @@ module vax_system #(
 				as_tmr   <= AS_GAP;
 				as_pos   <= as_pos + 4'd1;
 				case (as_pos)
-				4'd0:  as_data <= hexd(dep_reg);
-				4'd1:  as_data <= "R";
+				// (to the 8600's console: "S " and the address)
+				4'd0:  as_data <= csl_on ? "S" : hexd(dep_reg);
+				4'd1:  as_data <= csl_on ? " " : "R";
 				4'd2:  as_data <= hexd(dep_val[31:28]);
 				4'd3:  as_data <= hexd(dep_val[27:24]);
 				4'd4:  as_data <= hexd(dep_val[23:20]);
@@ -696,6 +733,8 @@ module vax_system #(
 				4'd9:  as_data <= hexd(dep_val[3:0]);
 				4'd10: begin
 					as_data <= 8'h0D;
+					if (csl_on)
+						as_run <= 1'b0;
 					if (as_dep != 3'd7) begin   // the next deposit
 						as_dep <= as_dep + 3'd1;
 						as_pos <= 4'd0;
@@ -719,6 +758,8 @@ module vax_system #(
 	// them, and the second would overwrite the first. 200 us is still 5000
 	// characters a second - a real VAX console line ran at 9600 baud (960) -
 	// and the FIFO is deep enough to take a paste from the 115200 baud UART.
+	// The 8600's own console (csl_on) can take longer than that for one; the
+	// next waits until it has taken the last.
 	/* verilator lint_off WIDTHTRUNC */
 	localparam [15:0] TTI_GAP = CLK_HZ / 5000;      // 200 us
 	/* verilator lint_on WIDTHTRUNC */
@@ -750,11 +791,16 @@ module vax_system #(
 	// console's halt key: it halts the CPU at the end of the current
 	// instruction and never reaches the program, unless the OSD says it
 	// is a character. The OSD "Halt" entry does the same.
-	wire kbd_ctrlp = kbd_valid && ctrlp_halt && kbd_data == 8'h10;
-	wire urx_ctrlp = urx_valid && ucon && ctrlp_halt && urx_data == 8'h10;
+	// (The 8600's own console takes it as it comes: with the terminal
+	// switch at Local it answers with its prompt, and HALT halts. The OSD
+	// entry types it there.)
+	wire ctrlp_on  = ctrlp_halt && !csl_on;
+	wire kbd_ctrlp = kbd_valid && ctrlp_on && kbd_data == 8'h10;
+	wire urx_ctrlp = urx_valid && ucon && ctrlp_on && urx_data == 8'h10;
+	wire osd_ctrlp = halt_osd && csl_on;
 	initial halt_req = 1'b0;
 	always @(posedge clk)
-		halt_req <= kbd_ctrlp | urx_ctrlp | halt_osd;
+		halt_req <= kbd_ctrlp | urx_ctrlp | (halt_osd & ~csl_on);
 
 	// a report is taken when the autostart is not typing (the UART's own
 	// terminal answers when the UART is a console: these are dropped)
@@ -767,6 +813,7 @@ module vax_system #(
 			urx_p  <= 1'b0;
 		end else begin
 			if (kbd_valid && !kbd_ctrlp) begin kbd_h <= kbd_data; kbd_p <= 1'b1; end
+			else if (osd_ctrlp) begin kbd_h <= 8'h10; kbd_p <= 1'b1; end
 			if (urx_valid && ucon && !urx_ctrlp) begin urx_h <= urx_data; urx_p <= 1'b1; end
 
 			if (as_valid && !txf_full) begin
@@ -778,7 +825,7 @@ module vax_system #(
 			end else if (kbd_p && !txf_full) begin
 				txf[txf_wp] <= kbd_h;
 				txf_wp <= txf_wp + 8'd1;
-				if (!(kbd_valid && !kbd_ctrlp)) kbd_p <= 1'b0;
+				if (!(kbd_valid && !kbd_ctrlp) && !osd_ctrlp) kbd_p <= 1'b0;
 			end else if (urx_p && !txf_full) begin
 				txf[txf_wp] <= urx_h;
 				txf_wp <= txf_wp + 8'd1;
@@ -794,7 +841,7 @@ module vax_system #(
 			tti_gap <= 16'd0;
 		end else if (tti_gap != 16'd0)
 			tti_gap <= tti_gap - 16'd1;
-		else if (!txf_empty && !tx_busy && !tx_start) begin
+		else if (!txf_empty && !tx_busy && !tx_start && !csl_rxwait) begin
 			tx_byte  <= txf[txf_rp];
 			tx_start <= 1'b1;
 			txf_rp   <= txf_rp + 8'd1;
@@ -844,7 +891,9 @@ module vax_system #(
 	assign audio = (beep_len == 23'd0) ? 16'd0 : (beep_sq ? 16'h1800 : 16'hE800);
 
 	// --------------------------------------------------------------- LEDs
-	// USER: console activity.  DISK: CPU running (off while halted).
+	// USER: console activity.  DISK: CPU running (off while halted); with
+	// the 8600's own console its front panel's VAX STATE light, which the
+	// console flashes while the CPU runs.
 	reg [21:0] led_tmr;
 	initial led_tmr = 22'd0;
 	always @(posedge clk)
@@ -854,7 +903,7 @@ module vax_system #(
 			led_tmr <= led_tmr - 22'd1;
 
 	assign led_user = (led_tmr != 22'd0);
-	assign led_disk = ~cpu_halted & ~rst_cpu;
+	assign led_disk = csl_on ? ~csl_leds[3] : ~cpu_halted & ~rst_cpu;
 
 endmodule
 

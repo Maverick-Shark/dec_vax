@@ -73,6 +73,13 @@
 //  of 256 bytes), in order, the low byte of a word first; the last track,
 //  blocks 20460-20479, holds the bad sector file (DEC STD 144). A smaller
 //  image has that many blocks.
+//
+//  With the 8600's own console (vax_csl.v; csl set) DEC's console program
+//  serves the requests: a request waits there with RDY clear (csl_ev, its
+//  block and function in csl_blk and csl_fn, STXDB in csl_dbi) until the
+//  answer comes (csl_set, csl_ans), after the data word if it has one
+//  (csl_dset, csl_dbo). The drive is the console's then: this module's side
+//  of the image rests.
 //============================================================================
 
 `default_nettype none
@@ -105,7 +112,18 @@ module vax_stx #(
 	input             img_readonly,
 	input      [63:0] img_size,
 	input             wprot,         // the drive's WRITE PROT button
-	output            active
+	output            active,
+
+	// the 8600's own console
+	input             csl,
+	output reg        csl_ev,
+	output reg [15:0] csl_blk,
+	output reg  [3:0] csl_fn,
+	output     [15:0] csl_dbi,
+	input       [7:0] csl_ans,
+	input             csl_set,
+	input      [15:0] csl_dbo,
+	input             csl_dset
 );
 	localparam [6:0]  IPR_STXCS = 7'h4C, IPR_STXDB = 7'h4D;
 	localparam [15:0] NBLK = 16'd20480;
@@ -210,6 +228,7 @@ module vax_stx #(
 
 	assign stxcs = { stat, 16'd0, rdy, 7'd0 };
 	assign stxdb = { 16'd0, db };
+	assign csl_dbi = db;
 
 	// the CPU's IPR writes, a clock late (as vax_io.v takes them): the
 	// next MFPR is several clocks after the MTPR
@@ -247,12 +266,13 @@ module vax_stx #(
 		stat = 8'd0; rdy = 1'b1; ie = 1'b0; db = 16'd0; db_new = 1'b0;
 		ps = P_IDLE; xfer = X_NONE; x_err = 1'b0; x_cnt = 9'd0;
 		sts2 = 1'b0; intreq = 1'b0; ri_last = 1'b0; hps_req = 1'b0;
-		w_we = 1'b0;
+		w_we = 1'b0; csl_ev = 1'b0;
 	end
 
 	always @(posedge clk) begin
 		hps_req <= 1'b0;
 		w_we    <= 1'b0;
+		csl_ev  <= 1'b0;
 		if (img_mounted && xfer != X_NONE)
 			x_err <= 1'b1;
 		if (rst) begin
@@ -269,7 +289,21 @@ module vax_stx #(
 				ie     <= id[6];
 				db_new <= 1'b0;
 			end
-			if (wr_cs && rdy && ps == P_IDLE)
+			if (csl) begin
+				if (wr_cs && rdy && fn != 4'd0) begin
+					rdy     <= 1'b0;
+					stat    <= 8'd0;
+					csl_blk <= da;
+					csl_fn  <= fn;
+					csl_ev  <= 1'b1;
+				end
+				if (csl_dset)
+					db <= csl_dbo;
+				if (csl_set) begin
+					stat <= csl_ans;
+					rdy  <= 1'b1;
+				end
+			end else if (wr_cs && rdy && ps == P_IDLE)
 				case (fn)
 				4'd0: ;                         // no operation
 				4'd2: begin                     // reset, device status

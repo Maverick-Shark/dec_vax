@@ -53,7 +53,10 @@
 //               3 = 10000), "!S0" / "!S1" the Start Address (load address
 //               or 200) for the loads after it, "!P1" / "!P0" press and
 //               release the console RL02's WRITE PROT button (OSD; CSWPROT
-//               at power-up); "#text" types text on the
+//               at power-up), "!K1" / "!K0" turn the 8600's terminal switch
+//               to Local/Disable and to Local, "!Mnfile" puts another image
+//               in drive n (0, 1 the RP07s, 2 the console's RL02, 3, 4 the
+//               tapes; no file: none); "#text" types text on the
 //               MiSTer UART (UARTBAUD; '~' = CR, '^X' = Ctrl+X) and
 //               "%text" waits for text from it, as "@text" does on the
 //               console
@@ -69,6 +72,9 @@
 //               after the SDRAM is ready, before the HPS's reset
 //   DISK2       the console pack's image (the console's RL02, vax_stx.v),
 //               mounted the same way
+//   CONSOLE     the OSD's Console at VAX 8600: halt, boot, rb or rh, where its
+//               Restart Switch is (DISK2 has to be a pack that boots; LOCDIS=1
+//               for the Terminal Switch at Local/Disable)
 //   TAPE0/TAPE1 the tapes of TU78 units 0 and 1 (vax_tm78.v, .tap images)
 //   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
 //               ethpeer.h: a host 10.0.2.2 that answers ARP and ping;
@@ -702,6 +708,21 @@ static void run_session() {
 			       (unsigned long long)cycles, tb->cs_wprot ? "on" : "off");
 			continue;
 		}
+		if (tok[0] == '!' && tok[1] == 'M' && tok[2] >= '0' && tok[2] <= '4') {
+			// !Mnfile: another image in the OSD (0, 1 the RP07s, 2 the
+			// console pack, 3, 4 the tapes); no file: the drive empty
+			while (!hps.quiet()) tick();
+			hps.change(tok[2] - '0', tok + 3, cycles);
+			printf("\n[%llu] --- drive %c: %s\n", (unsigned long long)cycles,
+			       tok[2], tok[3] ? tok + 3 : "empty");
+			continue;
+		}
+		if (tok[0] == '!' && tok[1] == 'K') {   // !K1, !K0: the 8600's
+			tb->sw_disable = atoi(tok + 2); // front panel, Local/Disable
+			printf("\n[%llu] --- terminal switch at %s\n", (unsigned long long)cycles,
+			       tb->sw_disable ? "Local/Disable" : "Local");
+			continue;
+		}
 		if (tok[0] == '!' && tok[1] == 'B') {   // !Bn: OSD Load Address n
 			tb->load_base = atoi(tok + 2);
 			continue;
@@ -827,6 +848,13 @@ int main(int argc, char **argv) {
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
 	tb->deuna = getenv("DEUNA") ? 1 : 0;	// the OSD's DEUNA: on
 	tb->cs_wprot = getenv("CSWPROT") ? 1 : 0;	// the console RL02's WRITE PROT
+	// the OSD's Console: VAX 8600, with its Restart Switch at CONSOLE: halt,
+	// boot, rb (Restart/Boot), rh (Restart/Halt); LOCDIS: the terminal switch
+	if (const char *con = getenv("CONSOLE")) {
+		tb->con_8600 = 1;
+		tb->sw_restart = !strcmp(con, "boot") ? 1 : !strcmp(con, "rb") ? 2 : !strcmp(con, "rh") ? 3 : 0;
+	}
+	tb->sw_disable = getenv("LOCDIS") ? 1 : 0;
 	eth.init();
 	if (const char *ub = getenv("UARTBAUD")) uart_cpb = 50000000 / atoi(ub);
 	if (const char *up = getenv("UARTPAR")) uart_par = up[0];

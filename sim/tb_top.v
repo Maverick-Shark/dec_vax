@@ -6,7 +6,9 @@
 
 module tb_top #(
 	parameter integer CL_SKEW = 0,
-	parameter integer TSCALE  = 16    // disk mechanical times / 16
+	parameter integer TSCALE  = 16,   // disk mechanical times / 16
+	parameter integer CSL_HZ  = 5000000 // the console module's time ten times
+	                                    // as fast
 ) (
 	input         clk,
 	input         rst_mem,
@@ -71,6 +73,9 @@ module tb_top #(
 	output  [7:0] dk_buff_din4,
 	input   [4:0] img_mounted,
 	input         cs_wprot,         // the console RL02's WRITE PROT button
+	input         con_8600,         // the 8600's own console, its switches
+	input   [1:0] sw_restart,
+	input         sw_disable,
 	input         img_readonly,
 	input  [63:0] img_size,
 	output        disk_active,
@@ -98,7 +103,7 @@ module tb_top #(
 	wire [15:0] dq_bus = m_drive ? m_dq : sd_dq_oe ? sd_dq_o : 16'h0000;
 
 	vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434),
-	             .CACHEIDX(`CACHEIDX), .TSCALE(TSCALE)) sys (
+	             .CACHEIDX(`CACHEIDX), .TSCALE(TSCALE), .CSL_HZ(CSL_HZ)) sys (
 		.clk(clk), .rst_mem(rst_mem), .rst_sys(rst_sys),
 		.ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
 		.ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
@@ -126,6 +131,7 @@ module tb_top #(
 		.dk_lba2(dk_lba2), .dk_rd2(dk_rd[2]), .dk_wr2(dk_wr[2]),
 		.dk_ack2(dk_ack[2]), .dk_buff_din2(dk_buff_din2),
 		.img_mounted2(img_mounted[2]), .cs_wprot(cs_wprot),
+		.con_8600(con_8600), .sw_restart(sw_restart), .sw_disable(sw_disable),
 		.tp_lba(dk_lba3), .tp_rd(dk_rd[4:3]), .tp_wr(dk_wr[4:3]),
 		.tp_ack(dk_ack[4:3]), .tp_buff_din(dk_buff_din3),
 		.tp_mounted(img_mounted[4:3]),

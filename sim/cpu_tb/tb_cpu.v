@@ -108,6 +108,7 @@ module tb_cpu #(
 		.TODR_LD_I  (1'b0),
 		.TODR_I     (32'd0),
 		.SPEED_I    (cpu_8600),
+		.CSL_ON     (1'b0),             // the console monitor
 		.cpu_halted (halted),
 		.cpu_reboot (),
 		.cpu_mcheck (mcheck),
@@ -147,7 +148,16 @@ module tb_cpu #(
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
 		.wprot        (1'b0),
-		.active       ()
+		.active       (),
+		.csl          (1'b0),           // no 8600's console here
+		.csl_ev       (),
+		.csl_blk      (),
+		.csl_fn       (),
+		.csl_dbi      (),
+		.csl_ans      (8'd0),
+		.csl_set      (1'b0),
+		.csl_dbo      (16'd0),
+		.csl_dset     (1'b0)
 	);
 
 	wire        va_write, va_stb, va_ack;

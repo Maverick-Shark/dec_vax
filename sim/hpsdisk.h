@@ -85,6 +85,17 @@ public:
 			*P.mounted = 0;
 	}
 
+	// another image for unit u, chosen in the OSD at clock now (an empty
+	// spec: none, as when the file is taken away)
+	void change(int u, const char *spec, uint64_t now) {
+		if (disk[u].f) fclose(disk[u].f);
+		disk[u] = Disk();
+		if (*spec) open(u, spec);
+		disk[u].mounted = true;
+		disk[u].at = now + 1;
+		late = true;
+	}
+
 	static uint8_t pat_byte(uint32_t lba, int i) {
 		return (i & 1) ? (uint8_t)(lba ^ (lba >> 8) ^ (lba >> 16)) : (uint8_t)(i >> 1);
 	}

@@ -31,7 +31,8 @@
 module vax_core #(
 	parameter CLK_HZ   = 50000000,
 	parameter CACHEIDX = 10,         // 2^CACHEIDX lines of 16 bytes
-	parameter TSCALE   = 1           // disk mechanical times / TSCALE (simulation)
+	parameter TSCALE   = 1,          // disk mechanical times / TSCALE (simulation)
+	parameter CSL_HZ   = CLK_HZ      // the console module's clock (simulation)
 ) (
 	input             clk,
 	input             rst_mem,       // SDRAM controller reset (power-up only)
@@ -111,6 +112,13 @@ module vax_core #(
 	input             img_mounted2,
 	input             cs_wprot,      // its WRITE PROT button (OSD)
 
+	// the VAX 8600's own console (vax_csl.v), instead of the monitor
+	input             csl_on,
+	input             rst_csl,
+	input       [7:0] csl_panel,     // the front panel's switches
+	output      [3:0] csl_leds,      // and lights
+	output            csl_rxwait,    // it has not taken the last character
+
 	// the tapes: hps_io block devices 3 and 4, the TU78 transports
 	// (vax_tm78.v); the other signals are the RP07s' as well
 	output     [31:0] tp_lba,
@@ -161,6 +169,23 @@ module vax_core #(
 	wire [31:0] stx_cs, stx_db;
 	wire        stx_int, stx_iack, stx_active, io_disk_active;
 
+	/* the 8600's own console (below) */
+	wire [31:0] cv_adr, cv_wdat, cv_rdat;
+	wire        cv_stb, cv_we, cv_ack, cv_cont, cv_step, cv_hold, cv_halt;
+	wire  [1:0] cv_size;
+	wire  [3:0] cv_spc;
+	wire  [7:0] cv_code, cc_chr, cc_out, cr_txdb;
+	wire        cc_chrdy, cc_chtake, cc_outwr, cc_outidle;
+	wire  [3:0] cr_txm, cr_txid, cr_dtr;
+	wire        cr_txev, cr_txdev, cr_txset, cr_rxfull, cr_rxev, cr_rxset, cr_crbt;
+	wire [15:0] cr_rx, cs_blk, cs_dbi, cs_dbo;
+	wire  [3:0] cs_fn;
+	wire  [7:0] cs_ans;
+	wire        cs_ev, cs_set, cs_dset;
+	wire [31:0] c_lba, s_lba, cpu_todr;
+	wire        c_rd, c_wr, c_active, s_rd, s_wr;
+	wire  [7:0] c_din, s_din;
+
 	cpu cpu (
 		.clk        (clk),
 		.rst        (rst_cpu),
@@ -190,7 +215,7 @@ module vax_core #(
 
 		.tto_tx     (tto_tx),
 		.tti_rx     (tti_rx),
-		.halt_req   (halt_req),
+		.halt_req   (halt_req | cv_halt),
 		.con_boot   (con_boot),
 		.TODR_LD_I  (todr_ld),
 		.TODR_I     (todr_val),
@@ -208,8 +233,119 @@ module vax_core #(
 		.STX_CS_I   (stx_cs),
 		.STX_DB_I   (stx_db),
 		.STX_INT_I  (stx_int),
-		.STX_IACK_O (stx_iack)
+		.STX_IACK_O (stx_iack),
+
+		.CSL_ON       (csl_on),
+		.CSL_ADR_I    (cv_adr),
+		.CSL_DAT_I    (cv_wdat),
+		.CSL_STB_I    (cv_stb),
+		.CSL_WE_I     (cv_we),
+		.CSL_SIZE_I   (cv_size),
+		.CSL_SPC_I    (cv_spc),
+		.CSL_DAT_O    (cv_rdat),
+		.CSL_ACK_O    (cv_ack),
+		.CSL_CONT_I   (cv_cont),
+		.CSL_STEP_I   (cv_step),
+		.CSL_CODE_O   (cv_code),
+		.CSL_HOLD_I   (cv_hold),
+		.CSL_CHR_O    (cc_chr),
+		.CSL_CHRDY_O  (cc_chrdy),
+		.CSL_CHTAKE_I (cc_chtake),
+		.CSL_CHR_I    (cc_out),
+		.CSL_CHWR_I   (cc_outwr),
+		.CSL_CHIDLE_O (cc_outidle),
+		.CSL_TXDB_O   (cr_txdb),
+		.CSL_TXM_O    (cr_txm),
+		.CSL_TXEV_O   (cr_txev),
+		.CSL_TXDEV_O  (cr_txdev),
+		.CSL_TXID_I   (cr_txid),
+		.CSL_TXSET_I  (cr_txset),
+		.CSL_DTR_O    (cr_dtr),
+		.CSL_RXFULL_O (cr_rxfull),
+		.CSL_RXEV_O   (cr_rxev),
+		.CSL_RX_I     (cr_rx),
+		.CSL_RXSET_I  (cr_rxset),
+		.CSL_CRBT_O   (cr_crbt),
+		.CSL_TODR_O   (cpu_todr)
 	);
+
+	/*
+	 * The 8600's own console: its T-11 runs DEC's console program from the
+	 * console pack (vax_csl.v). With csl_on clear it rests, and the core's
+	 * console monitor and vax_stx.v do its work.
+	 */
+	vax_csl #(.CLK_HZ(CSL_HZ)) csl (
+		.clk          (clk),
+		.rst          (rst_csl | ~csl_on),
+		.panel        (csl_panel),
+		.leds         (csl_leds),
+		.toy          (cpu_todr),
+
+		.rx_data      (cc_chr),
+		.rx_rdy       (cc_chrdy),
+		.rx_take      (cc_chtake),
+		.tx_data      (cc_out),
+		.tx_wr        (cc_outwr),
+		.tx_rdy       (cc_outidle),
+
+		.v_adr        (cv_adr),
+		.v_wdat       (cv_wdat),
+		.v_we         (cv_we),
+		.v_stb        (cv_stb),
+		.v_pmem       (cv_spc[3]),
+		.v_vmem       (cv_spc[2]),
+		.v_reg        (cv_spc[1]),
+		.v_ipr        (cv_spc[0]),
+		.v_size       (cv_size),
+		.v_rdat       (cv_rdat),
+		.v_ack        (cv_ack),
+		.v_cont       (cv_cont),
+		.v_step       (cv_step),
+		.v_halted     (cpu_halted),
+		.v_haltpos    (cv_code),
+		.v_halt       (cv_halt),
+		.v_todrhold   (cv_hold),
+
+		.tx_db        (cr_txdb),
+		.tx_mask      (cr_txm),
+		.tx_ev        (cr_txev),
+		.tx_dbev      (cr_txdev),
+		.tx_id        (cr_txid),
+		.tx_set       (cr_txset),
+		.rx_dtr       (cr_dtr),
+		.rx_full      (cr_rxfull),
+		.rx_ev        (cr_rxev),
+		.rx_val       (cr_rx),
+		.rx_set       (cr_rxset),
+		.st_blk       (cs_blk),
+		.st_fn        (cs_fn),
+		.st_dbi       (cs_dbi),
+		.st_ev        (cs_ev),
+		.st_ans       (cs_ans),
+		.st_set       (cs_set),
+		.st_dbo       (cs_dbo),
+		.st_dbset     (cs_dset),
+		.crbt_ev      (cr_crbt),
+
+		.sd_lba       (c_lba),
+		.sd_rd        (c_rd),
+		.sd_wr        (c_wr),
+		.sd_ack       (dk_ack2 & csl_on),
+		.sd_buff_addr (dk_buff_addr),
+		.sd_buff_dout (dk_buff_dout),
+		.sd_buff_wr   (dk_buff_wr),
+		.sd_buff_din  (c_din),
+		.img_mounted  (img_mounted2),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.wprot        (cs_wprot),
+		.active       (c_active)
+	);
+	assign csl_rxwait = csl_on & cc_chrdy;
+	assign dk_lba2 = csl_on ? c_lba : s_lba;
+	assign dk_rd2  = csl_on ? c_rd  : s_rd;
+	assign dk_wr2  = csl_on ? c_wr  : s_wr;
+	assign dk_buff_din2 = csl_on ? c_din : s_din;
 
 	/*
 	 * The console block storage: STXCS and STXDB, and the console's RL02,
@@ -226,21 +362,30 @@ module vax_core #(
 		.stxdb        (stx_db),
 		.intreq       (stx_int),
 		.intack       (stx_iack),
-		.sd_lba       (dk_lba2),
-		.sd_rd        (dk_rd2),
-		.sd_wr        (dk_wr2),
-		.sd_ack       (dk_ack2),
+		.sd_lba       (s_lba),
+		.sd_rd        (s_rd),
+		.sd_wr        (s_wr),
+		.sd_ack       (dk_ack2 & ~csl_on),
 		.sd_buff_addr (dk_buff_addr),
 		.sd_buff_dout (dk_buff_dout),
 		.sd_buff_wr   (dk_buff_wr),
-		.sd_buff_din  (dk_buff_din2),
+		.sd_buff_din  (s_din),
 		.img_mounted  (img_mounted2),
 		.img_readonly (img_readonly),
 		.img_size     (img_size),
 		.wprot        (cs_wprot),
-		.active       (stx_active)
+		.active       (stx_active),
+		.csl          (csl_on),
+		.csl_ev       (cs_ev),
+		.csl_blk      (cs_blk),
+		.csl_fn       (cs_fn),
+		.csl_dbi      (cs_dbi),
+		.csl_ans      (cs_ans),
+		.csl_set      (cs_set),
+		.csl_dbo      (cs_dbo),
+		.csl_dset     (cs_dset)
 	);
-	assign disk_active = io_disk_active | stx_active;
+	assign disk_active = io_disk_active | stx_active | c_active;
 
 	/* alignment unit: splits unaligned/partial accesses into longwords */
 	wire        va_write, va_stb, va_ack;

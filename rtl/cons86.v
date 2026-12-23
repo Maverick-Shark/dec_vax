@@ -147,9 +147,41 @@ module cons86 #(
 	output		rebooting,	/* the console reboots (CRBT): TODR
 					   stands still */
 
+	/*
+	 * The VAX 8600's own console (rtl/mister/vax_csl.v), while csl is
+	 * set: DEC's console program serves the lines, and the registers here
+	 * are what the CPU shares with it, as in the 8600's CBUS RAM. A byte
+	 * written to TXDB, or a new mask, waits in csl_txdb and csl_txm
+	 * (csl_txev) with TXCS<7> clear, until csl_txset offers a line again;
+	 * csl_rxset puts a byte into RXDB, and csl_rxev says when the CPU has
+	 * taken it. The terminal's serial line is the console's.
+	 */
+	input		csl,
+	input		csl_hold,	/* TODR stands still */
+	output [7:0]	csl_chr,	/* a character typed */
+	output		csl_chrdy,
+	input		csl_chtake,
+	input [7:0]	csl_out,	/* a character to show */
+	input		csl_outwr,
+	output		csl_outidle,
+	output reg [7:0] csl_txdb,
+	output [3:0]	csl_txm,
+	output reg	csl_txev,
+	output reg	csl_txdev,
+	input [3:0]	csl_txid,
+	input		csl_txset,
+	output [3:0]	csl_dtr,
+	output		csl_rxfull,
+	output reg	csl_rxev,
+	input [15:0]	csl_rx,
+	input		csl_rxset,
+	output reg	csl_crbt,
+
 	output		tto_tx,
 	input		tti_rx
 );
+	/* the monitor has the registers: not with the 8600's console */
+	wire		mon = con && !csl;
 	localparam [3:0] ID_CT = 4'd0, ID_RS = 4'd1, ID_EMM = 4'd2, ID_LC = 4'd3,
 	    ID_NONE = 4'hF;
 
@@ -174,9 +206,9 @@ module cons86 #(
 		rb_cnt = 28'd0;
 		rb_msg = RB_LEN;
 	end
-	wire		rb_start = !con && wr_crbt;
+	wire		rb_start = !con && !csl && wr_crbt;
 	wire		rb_done = rb && rb_cnt == 28'd0;
-	assign rebooting = rb;
+	assign rebooting = csl ? csl_hold : rb;
 
 	/* ------------------------------------------------- console terminal */
 	wire		ct_txrdy;
@@ -186,9 +218,13 @@ module cons86 #(
 	 * halted, so a program that goes on after the monitor's G sees the
 	 * terminal ready only when it is.
 	 */
-	wire		tx_ready = tx_rdy && !rb && (tx_id != ID_CT || ct_txrdy);
-	/* the monitor writes the terminal directly; the CPU through line 0 */
-	wire		ct_wr = wr_txdb && (con || (tx_ready && tx_id == ID_CT));
+	wire		tx_ready = tx_rdy && !rb &&
+			    (csl || tx_id != ID_CT || ct_txrdy);
+	/* the monitor writes the terminal directly; the CPU through line 0;
+	   the 8600's console, for itself and for the CPU */
+	wire		ct_wr = csl ? csl_outwr :
+			    wr_txdb && (con || (tx_ready && tx_id == ID_CT));
+	assign csl_outidle = ct_txrdy;
 
 	/* the console's own message when it reboots */
 	wire		rb_wr = rb && !con && rb_msg != RB_LEN && ct_txrdy;
@@ -197,7 +233,7 @@ module cons86 #(
 	constx ct_tx (
 		.clk(clk),
 		.rst(rst),
-		.iprdb(rb_wr ? rb_byte : wdata[7:0]),
+		.iprdb(csl ? csl_out : rb_wr ? rb_byte : wdata[7:0]),
 		.wrtxdb(ct_wr || rb_wr),
 		.rdy(ct_txrdy),
 		.tto_tx(tto_tx)
@@ -248,7 +284,8 @@ module cons86 #(
 	reg	[3:0]	lcq_n;
 	wire		lc_room = lcq_n <= 4'd4;	/* an answer of 4 fits */
 
-	wire		lc_wr = !con && wr_txdb && tx_ready && tx_id == ID_LC;
+	wire		lc_wr = !con && !csl && wr_txdb && tx_ready &&
+			    tx_id == ID_LC;
 	wire [7:0]	lc_fn = wdata[7:0];
 
 	/* the answer to this clock's request: n bytes a0, a1, a2, a3 */
@@ -327,8 +364,11 @@ module cons86 #(
 			tx_id <= ID_NONE;
 			tx_rdy <= 1'b0;
 			tx_ie <= 1'b0;
-		end else if (!con) begin
-			if (wr_txcs) begin
+		end else if (!mon) begin
+			if (csl && csl_txset) begin
+				tx_id <= csl_txid;
+				tx_rdy <= 1'b1;
+			end else if (wr_txcs) begin
 				tx_ie <= wdata[6];
 				if (wdata[15]) begin
 					/* a new mask: the console offers a line again */
@@ -340,7 +380,7 @@ module cons86 #(
 				   ready); for ID F the console has nothing to do */
 				if (tx_id != ID_NONE)
 					tx_rdy <= 1'b0;
-			end else if (!tx_rdy && !rb) begin
+			end else if (!tx_rdy && !rb && !csl) begin
 				if (cand[3]) begin
 					tx_id <= ID_LC;
 					tx_rdy <= 1'b1;
@@ -360,16 +400,32 @@ module cons86 #(
 			end
 		end
 
+	initial { csl_txev, csl_txdev, csl_rxev, csl_crbt } = 4'd0;
+	always @(posedge clk) begin
+		csl_txev <= csl && ((wr_txcs && wdata[15]) || wr_txdb);
+		csl_txdev <= csl && wr_txdb;
+		csl_rxev <= csl && (wr_rxcs || rxdb_rd);
+		csl_crbt <= csl && wr_crbt;
+		if (wr_txdb)
+			csl_txdb <= wdata[7:0];
+	end
+	assign csl_txm = tx_mask;
+
 	/* ----------------------------------------------- receive: RXCS, RXDB */
+	reg	[3:0]	rx_car;		/* the carriers (the 8600's console) */
 	reg	[3:0]	rx_dtr, rx_id;
 	reg	[7:0]	rx_data;
 	reg		rx_ie, ct_take_d;
 
 	/* the terminal's character comes into RXDB (the CPU's), or the
 	   monitor reads it */
-	wire		ct_load = !con && !rb && !rx_done && !lc_pop &&
+	wire		ct_load = !con && !csl && !rb && !rx_done && !lc_pop &&
 			    ct_rxdone && !ct_take_d;
-	assign ct_take = con ? rxdb_rd : ct_load;
+	assign ct_take = csl ? csl_chtake : con ? rxdb_rd : ct_load;
+	assign csl_chr = ct_rxdata;
+	assign csl_chrdy = ct_rxdone;
+	assign csl_dtr = rx_dtr;
+	assign csl_rxfull = rx_done;
 
 	always @(posedge clk) begin
 		ct_take_d <= ct_take;
@@ -377,14 +433,17 @@ module cons86 #(
 			rx_done <= 1'b0;
 			rx_ie <= 1'b0;
 			rx_dtr <= 4'd0;
-		end else if (!con) begin
+		end else if (!mon) begin
 			if (wr_rxcs) begin
 				rx_ie <= wdata[6];
 				rx_dtr <= wdata[19:16];
 			end
 			if (rxdb_rd)
 				rx_done <= 1'b0;
-			if (lc_pop) begin
+			if (csl && csl_rxset) begin
+				rx_done <= 1'b1;
+				{ rx_car, rx_id, rx_data } <= csl_rx;
+			end else if (lc_pop) begin
 				rx_done <= 1'b1;
 				rx_id <= ID_LC;
 				rx_data <= lcq[lcq_rp];
@@ -404,7 +463,7 @@ module cons86 #(
 			rx_intreq <= 1'b0;
 			tx_last <= 1'b0;
 			rx_last <= 1'b0;
-		end else if (!con) begin
+		end else if (!mon) begin
 			if (tx_ready && tx_ie && !tx_last)
 				tx_intreq <= 1'b1;
 			else if (tx_intack)
@@ -418,11 +477,11 @@ module cons86 #(
 		end
 
 	/* ------------------------------------------------------- read values */
-	assign txcs = con ? { 24'd0, ct_txrdy, 7'd0 } :
+	assign txcs = mon ? { 24'd0, ct_txrdy, 7'd0 } :
 	    { 12'd0, tx_mask, 4'd0, tx_id, tx_ready, tx_ie, 6'd0 };
-	assign rxcs = con ? { 24'd0, ct_rxdone, 7'd0 } :
+	assign rxcs = mon ? { 24'd0, ct_rxdone, 7'd0 } :
 	    { 12'd0, rx_dtr, 8'd0, rx_done, rx_ie, 6'd0 };
-	assign rxdb = con ? { 24'd0, ct_rxdata } :
-	    { 12'd0, 4'b1101, 4'd0, rx_id, rx_data };
+	assign rxdb = mon ? { 24'd0, ct_rxdata } :
+	    { 12'd0, csl ? rx_car : 4'b1101, 4'd0, rx_id, rx_data };
 
 endmodule

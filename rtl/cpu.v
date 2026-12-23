@@ -204,7 +204,47 @@ module cpu #(
 	input [31:0]	STX_CS_I,
 	input [31:0]	STX_DB_I,
 	input		STX_INT_I,
-	output		STX_IACK_O
+	output		STX_IACK_O,
+
+	/*
+	 * The VAX 8600's own console (rtl/mister/vax_csl.v). While CSL_ON is
+	 * set it has what the console monitor (console.v) has otherwise: the
+	 * port to the registers and the memory of a halted CPU, the start and
+	 * the single step, and through cons86.v the terminal and the CPU's
+	 * side of the console registers.
+	 */
+	input		CSL_ON,
+	input [31:0]	CSL_ADR_I,
+	input [31:0]	CSL_DAT_I,
+	input		CSL_STB_I,
+	input		CSL_WE_I,
+	input [1:0]	CSL_SIZE_I,
+	input [3:0]	CSL_SPC_I,	/* physical, virtual, register, IPR */
+	output [31:0]	CSL_DAT_O,
+	output		CSL_ACK_O,
+	input		CSL_CONT_I,
+	input		CSL_STEP_I,
+	output [7:0]	CSL_CODE_O,	/* the halt code */
+	input		CSL_HOLD_I,	/* TODR stands still */
+	output [7:0]	CSL_CHR_O,	/* the terminal: a character typed */
+	output		CSL_CHRDY_O,
+	input		CSL_CHTAKE_I,
+	input [7:0]	CSL_CHR_I,	/* one to show */
+	input		CSL_CHWR_I,
+	output		CSL_CHIDLE_O,
+	output [7:0]	CSL_TXDB_O,	/* TXDB and TXCS<19:16> */
+	output [3:0]	CSL_TXM_O,
+	output		CSL_TXEV_O,	/* the mask or TXDB written */
+	output		CSL_TXDEV_O,	/* TXDB */
+	input [3:0]	CSL_TXID_I,	/* TXCS<11:8>, with <7> */
+	input		CSL_TXSET_I,
+	output [3:0]	CSL_DTR_O,	/* RXCS<19:16> */
+	output		CSL_RXFULL_O,
+	output		CSL_RXEV_O,	/* RXCS written or RXDB read */
+	input [15:0]	CSL_RX_I,	/* RXDB: carriers, line, byte */
+	input		CSL_RXSET_I,
+	output		CSL_CRBT_O,	/* CRBT written */
+	output [31:0]	CSL_TODR_O	/* TODR, the module's TOY clock */
 );
 
 	/*
@@ -234,28 +274,44 @@ module cpu #(
 	 */
 	reg	resopflt;
 
+	/* the monitor, or the 8600's console (vax_csl.v) */
+	wire [31:0]	mon_adr, mon_dat;
+	wire		mon_we, mon_stb, mon_reg, mon_ipr, mon_pmem, mon_vmem;
+	wire		mon_cont, mon_step;
+	assign CON_ADR_I = CSL_ON ? CSL_ADR_I : mon_adr;
+	assign CON_DAT_I = CSL_ON ? CSL_DAT_I : mon_dat;
+	assign CON_WE_I  = CSL_ON ? CSL_WE_I  : mon_we;
+	assign CON_STB_I = CSL_ON ? CSL_STB_I : mon_stb;
+	assign { con_pmem, con_vmem, con_reg, con_ipr } =
+	    CSL_ON ? CSL_SPC_I : { mon_pmem, mon_vmem, mon_reg, mon_ipr };
+	assign cont = CSL_ON ? CSL_CONT_I : mon_cont;
+	assign step = CSL_ON ? CSL_STEP_I : mon_step;
+	assign CSL_DAT_O = CON_DAT_O;
+	assign CSL_ACK_O = CON_ACK_O;
+	assign CSL_CODE_O = haltpos;
+
 	console console(
 		.clk(clk),
-		.rst(rst),
+		.rst(rst | CSL_ON),
 
 		.halted(halted),	// Handle commands
-		.cont(cont),
-		.step(step),
+		.cont(mon_cont),
+		.step(mon_step),
 
 		.haltpos(haltpos),
 		.resopflt(resopflt),
 
-		.ADR_O(CON_ADR_I),
-		.WE_O(CON_WE_I),
-		.DAT_O(CON_DAT_I),
-		.STB_O(CON_STB_I),
+		.ADR_O(mon_adr),
+		.WE_O(mon_we),
+		.DAT_O(mon_dat),
+		.STB_O(mon_stb),
 		.DAT_I(CON_DAT_O),
 		.ACK_I(CON_ACK_O),
 
-		.con_reg(con_reg),
-		.con_ipr(con_ipr),
-		.con_pmem(con_pmem),
-		.con_vmem(con_vmem)
+		.con_reg(mon_reg),
+		.con_ipr(mon_ipr),
+		.con_pmem(mon_pmem),
+		.con_vmem(mon_vmem)
 	);
 
 	/*
@@ -418,7 +474,8 @@ module cpu #(
 	    bt_stb ? bt_mode : cpu_probe ? cpu_wdata[1:0] :
 	    xm_st[1] ? xm_mode : cur_mod;
 	assign CPU_CON_O = con_bus;
-	assign CPU_SIZE_O = con_bus | pfb_stb ? `O_LONG : cpu_size;
+	assign CPU_SIZE_O = con_bus ? (CSL_ON ? CSL_SIZE_I : `O_LONG) :
+	    pfb_stb ? `O_LONG : cpu_size;
 
 	/*
 	 * IPR regs in LUT RAM.
@@ -2167,6 +2224,7 @@ initial debug = 0;
 	    (ipr_regaddr == `IPR_NICR);
 	assign wriccs = (ipr_write || state == `WRITEIPR) &&
 	    (ipr_regaddr == `IPR_ICCS);
+	assign CSL_TODR_O = todr;
 	assign wrtodr = (ipr_write || state == `WRITEIPR) &&
 	    (ipr_regaddr == `IPR_TODR);
 
@@ -2235,6 +2293,27 @@ initial debug = 0;
 		.boot(con_boot),
 		.reboot(con_reboot),
 		.rebooting(con_rebooting),
+
+		.csl(CSL_ON),
+		.csl_hold(CSL_HOLD_I),
+		.csl_chr(CSL_CHR_O),
+		.csl_chrdy(CSL_CHRDY_O),
+		.csl_chtake(CSL_CHTAKE_I),
+		.csl_out(CSL_CHR_I),
+		.csl_outwr(CSL_CHWR_I),
+		.csl_outidle(CSL_CHIDLE_O),
+		.csl_txdb(CSL_TXDB_O),
+		.csl_txm(CSL_TXM_O),
+		.csl_txev(CSL_TXEV_O),
+		.csl_txdev(CSL_TXDEV_O),
+		.csl_txid(CSL_TXID_I),
+		.csl_txset(CSL_TXSET_I),
+		.csl_dtr(CSL_DTR_O),
+		.csl_rxfull(CSL_RXFULL_O),
+		.csl_rxev(CSL_RXEV_O),
+		.csl_rx(CSL_RX_I),
+		.csl_rxset(CSL_RXSET_I),
+		.csl_crbt(CSL_CRBT_O),
 
 		.tto_tx(tto_tx),
 		.tti_rx(tti_rx)
@@ -2654,6 +2733,19 @@ initial debug = 0;
 				5'h0?: con_dat_o_reg <= cur_reg_val;
 				default: con_dat_o_reg <= 0;
 				endcase
+				con_ack_o_reg <= 1;
+			end else if (ref_greg_write && CON_ADR_I[4]) begin
+				/* the PSL (the 8600's DEPOSIT PSL); the stack
+				   pointers stay where they are */
+				if (CON_ADR_I[3:0] == 4'hF) begin
+					{ psl_cm, psl_tp } <= CON_DAT_I[31:30];
+					psl_fpd <= CON_DAT_I[27];
+					psl_is <= CON_DAT_I[26];
+					cur_mod <= CON_DAT_I[25:24];
+					prv_mod <= CON_DAT_I[23:22];
+					psl_ipl <= CON_DAT_I[20:16];
+					psw <= CON_DAT_I[7:0];
+				end
 				con_ack_o_reg <= 1;
 			end else if (ref_greg_write) begin
 				greg_wregnum <= CON_ADR_I[3:0];

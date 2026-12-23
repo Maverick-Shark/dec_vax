@@ -147,6 +147,8 @@ proc dv_lost {path} {
             "the CPU port's latch: nothing past it uses address bits <1:0>, <31:30>" \
         {vax_core:core|vax_io:io|vax_uba:uba0|u_acl} {} \
             "ACLO on the Unibus: no device on this Unibus asks for it" \
+        {vax_core:core|vax_csl:csl|leds} {0 1 2} \
+            "the 8600's front panel: of its lights only VAX STATE, <3>, is shown" \
         {vt_term:term|frame} {5} "top bit of the cursor's blink counter" \
         {vt_term:term|tabs} {0} \
             "tab stop at column 0: the next tab stop is always right of the cursor" \
