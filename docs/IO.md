@@ -976,22 +976,27 @@ DNI), the UG not saying how long they take.
 **The port control block's functions** (UG 4.4, octal codes), each with
 the UG's checks, any other value a function error (PCEI): no-operation (0,
 3); read the default physical address (2); read and write the physical
-address (4, 5: not a multicast one); read and write the multicast list
-(6, 7: up to ten, a read of as many as asked for; a write with an address
-that is not multicast is refused and the old list stays); read and write
-the ring format (10, 11: a receive ring of one entry and the MBZ fields
+address (4, 5: not a multicast one); read and write the multicast list (6,
+7: up to ten, a read of as many as asked for; a write with an address that
+is not multicast is refused and the old list stays); read and write the
+ring format (10, 11: a receive ring of one entry and the MBZ fields
 refused; not while running); read, and read and clear, the counters (12,
 13: up to 32 words, UG figure 4-16 - the first the words written, the
 seconds since they were zeroed, packets and bytes received and sent,
 multicast ones, receive and abort bitmaps, losses, aborts; latched at
 their maximum); read and write the mode (14, 15); read, and read and
 clear, the port status (16, 17: ERRS, MERR, CERR, TMOT, RRNG, TRNG; the
-multicast list's length, ten, 32); read and write the system ID
-parameters (22, 23: 28 to 100 words, the UG's defaults after a reset,
-table 4-27); read and write the load server address (24, 25:
-AB-00-00-01-00-00 after a reset). Refused: load and start microaddress
-(1) and dump and load internal memory (20, 21), which load and run code
-in the DEUNA's own processor.
+multicast list's length, ten, 32); read and write the system ID parameters
+(22, 23: 28 to 100 words, the UG's defaults after a reset, table 4-27);
+read and write the load server address (24, 25: AB-00-00-01-00-00 after a
+reset). Refused: load and start microaddress (1) and dump and load
+internal memory (20, 21), which load and run code in the DEUNA's own
+processor - but for the dump of a single word, which gives zero. DEC's
+EVDWB and EVDWC read one before they begin and stop without it: EVDWB
+21040, where the DEUNA's processor has the switches of its board (zero is
+no remote boot and no self-test loop, as the UG has them set in a VAX,
+tables 2-6 and 2-7), EVDWC 51060, a word of the ROM - 21040 in decimal:
+the number without its octal mark, it seems.
 
 **Transmit** (UG 4.5, 4.9.4.2). After a polling demand, from the current
 entry for as long as the DEUNA owns entries: an entry owned without STP
@@ -1009,45 +1014,124 @@ wire); TXI when polling stops.
 **Receive** (UG 4.6, 4.9.4.1, 4.9.5). The DEUNA acquires a receive buffer
 ahead: when it starts, on a polling demand, after each packet. A packet
 for it (its address, broadcast, the multicast list, every multicast one
-with ENAL, everything with PROM) that finds no buffer is lost: RCBI, once
-until the next polling demand, and the local buffer error counter. It is
-written with its CRC; when it does not fit, the next buffer is acquired
-before the current one is given back (STP in the first), or with DRDC it
-is truncated to one buffer (NCHN); when the next buffer is not owned it
-is truncated with BUFL. The status - the length placed, with the CRC -
-goes in the entry with ENP; RXI. With LOOP a packet sent comes back
-inside the DEUNA without going out; with HDPX clear the DEUNA receives
-what it sends to its own addresses, with CRC set (UG table 4-22).
+with ENAL, everything with PROM) that finds no buffer waits for one in the
+DEUNA's own memory, in its turn. There is room for twelve: the UG only
+says that the DEUNA has 32 KB for packets, DEC's EVDWB (test 11) sends
+itself twelve with no receive buffer on the ring and none may be lost, and
+a thirteenth that must be. The one that finds no room is lost: RCBI, once
+until the next polling demand, and the local buffer error counter. START
+begins with none waiting. A packet is written with its CRC; when it does
+not fit, the next buffer is acquired before the current one is given back
+(STP in the first), or with DRDC it is truncated to one buffer (NCHN);
+when the next buffer is not owned it is truncated with BUFL. The status -
+the length placed, with the CRC - goes in the entry with ENP; RXI. With
+LOOP a packet sent comes back inside the DEUNA without going out; with
+HDPX clear the DEUNA receives what it sends to its own addresses, with CRC
+set (UG table 4-22). A CRC the driver made (DTCR) is looked at: a looped
+packet with a wrong one is received with CRC set, and one for the wire is
+not handed to the frame port, since no station would take it.
 
 **Errors.** A Unibus timeout on a ring entry: TMOT in the port status,
 SERI, and datagram service suspended until STOP (UG 4.9.8); on a buffer:
 UBTO in the entry. MBZ bits in an entry: TRNG or RRNG, SERI.
 
-**The frame port.** The module's 4 KB buffer holds the packet being sent
-(at 0), the packet received (at 2048), the two copies of the multicast
-list and the system ID parameters. Its second port and two handshakes are
-what carries the frames: `tx_req` with `tx_len` until `tx_ack`
-(`tx_fail`: RTRY); a frame written at 2048, then `rx_req` with `rx_len`
-until `rx_ack`. A frame under 60 bytes is padded as the wire would have
-carried it. The engine does one thing at a time, so the other side must
-take a frame (`tx_ack`) while one of its own waits for `rx_ack`. On the
-board the port is tied off: what the DEUNA sends is gone at once,
-nothing comes in. On the CPU bench a station (`sim/cpu_tb/echo_station.v`)
-sends every frame back with its addresses swapped and refuses those of
-type 99-99 (t89-t91); the full-system simulation has a host at 10.0.2.2
-that answers ARP and ping (`sim/ethpeer.h`, `DEUNA=1`).
+**The frame port.** The module's buffer (22 KB) holds the packet being
+sent (at 0), the packet received (at 2048), the two copies of the
+multicast list and the system ID parameters, and from 4096 on the packets
+that wait. Its second port and two handshakes are what carries the frames:
+`tx_req` with `tx_len` until `tx_ack` (`tx_fail`: RTRY); a frame written
+at 2048, then `rx_req` with `rx_len` until `rx_ack`. A frame under 60
+bytes is padded as the wire would have carried it. The engine does one
+thing at a time, so the other side must take a frame (`tx_ack`) while one
+of its own waits for `rx_ack`. In the core that is `vax_ethmb.v` (*The
+DEUNA's network*, below). On the CPU bench a station
+(`sim/cpu_tb/echo_station.v`) sends every frame back with its addresses
+swapped and refuses those of type 99-99 (t89-t91).
+
+**Maintenance messages** (UG 4.10). The DEUNA's microcode answers some of
+the network's messages without the VAX knowing of them, ready or running,
+unless the mode's DMNT or DTCR says no. A *loop message* (type 90-00, to
+the DEUNA's physical address or to everybody) whose function, at the place
+its skip count tells, is Forward goes on to the forward address it names,
+with 8 more in the skip count. A *request ID* (type 60-02, code 5, to the
+physical address) is answered with the *system ID* message: the system ID
+parameters from their type on, with the request's receipt number. The same
+message goes to the remote console multicast address, AB-00-00-02-00-00,
+every nine minutes (UG: eight to ten), counted from the self-test. None of
+this shows in the counters. The rest - a loop Reply, a system ID, the
+remote boot messages (the DEUNA's switches are set to no remote boot) -
+is received as any packet is. In internal loopback (LOOP) the DEUNA is not
+on the network: nothing is taken from it.
 
 **DMA.** One Unibus cycle per request (DATI, DATO, DATOB), 10 us without
 slave sync a timeout; the DEUNA keeps the bus while requests follow
-within 16 clocks, 16 cycles at most, then gives it back. On the CPU bench
+within 16 clocks, 16 cycles at most, then gives it back; a request that
+comes while the bus is on its way back waits for it. On the CPU bench
 the DEUNA and the bench's test device share the adapter's one DMA port
 through an NPR arbiter.
 
-**Not done.** What the DEUNA's microcode answers on the network without
-the driver: the maintenance protocol's loop messages, request ID and
-system ID (every ten minutes), remote boot and down-line load (UG 4.10);
-the collision test (ECT: it always passes); OFLO and FRAM (a frame port
-carries only whole, good frames).
+**Not done.** Remote boot and down-line load, which load the DEUNA's
+microcode or the VAX over the network (UG 4.10.3); the collision test
+(ECT: it always passes); OFLO and FRAM (a frame port carries only whole,
+good frames).
+
+### The DEUNA's network
+
+The FPGA has no network of its own; the Linux on the HPS has.
+`rtl/mister/vax_ethmb.v` ties the DEUNA's frame port to a mailbox of 64 KB
+in the DDR3 that both reach (MiSTer's `DDRAM_*` port here, `/dev/mem`
+there), at 1FF00000 of the HPS's addresses, the last megabyte below the
+half that belongs to the FPGA; MiSTer's Linux is told to stay out of it.
+`tools/net/decvax_net.c` is the program at the other end. The layout is the
+one MiSTer's own program uses for the networks of its workstation cores,
+with this core's name in the first word:
+
+| Offset | Quadword | Written by | |
+|---|---|---|---|
+| 0000 | MAGIC | core | `VXETH001` while the OSD's *DEUNA* is on, written last; 0 otherwise |
+| 0008 | GEN | core | one more each time the core puts the mailbox up |
+| 0010 | TXW | core | frames put into the transmit ring |
+| 0018 | TXR | HPS | frames taken out of it |
+| 0020 | RXW | HPS | frames put into the receive ring |
+| 0028 | RXR | core | frames taken out of it |
+| 0030 | MAC | core | <63> 1, <62> the DEUNA is promiscuous (PROM), <47:0> its physical address, the first byte in <47:40> |
+| 0038 | PMAC | HPS | <63> valid, <62> the network is there, <47:0> the address for the DEUNA's ROM |
+| 0040 | OPT | core | <1:0> the OSD's *DEUNA Network*: eth0, eth1, wlan0, tap0 |
+| 1000 | transmit ring | core | 8 slots of 2 KB: the length in <10:0> of the first quadword, without the FCS, then the frame |
+| 5000 | receive ring | HPS | 16 slots, the length with the FCS |
+
+The counters are 32 bits and never go back. A frame is written before its
+length, the length before the counter. The core looks at RXW every 20 us
+while the DEUNA has no frame waiting, and about every 640 us at PMAC, and
+writes MAC and OPT again as often: the program overwrites OPT now and then,
+and when the core does not put it right it is not there any more (another
+core has been loaded).
+
+What the DEUNA sends while PMAC says that there is no network is gone at
+once, as on a cable with no one at its other end; so is it when the
+transmit ring stays full for 100 ms, and PMAC is then cleared: the program
+has died. It writes PMAC again when it is back.
+
+The DEUNA's ROM takes its address from PMAC (the DEUNA's reset gives it to
+the physical address, UG 4.9.1); until there is one, it is
+08-00-2B-00-4E-01.
+
+On the network the program makes the VAX one more station: on `eth0` and
+`eth1` a packet socket sends its frames as they are, with the DEUNA's own
+address, and takes those for it and those for more than one station; since
+nothing a station sends comes back to it, the MiSTer's own Linux gets what
+is for it through a `tap`, `vax0`, and answers there. On `wlan0`, where an
+access point takes only its stations' own addresses, the MiSTer routes for
+the VAX, which is behind `vax0`, and answers ARP for it (proxy ARP).
+
+`make -C sim net` builds a bench for the DEUNA and the mailbox together
+(`sim/net_tb.cpp`): random frames both ways, with the rings full and empty,
+the port's functions at any moment, maintenance messages, the network
+coming and going, each frame compared at the other end.
+`tests/net/run.py` tries the program on a PC's Linux. The full-system
+simulation (`DEUNA=1`) has a host at 10.0.2.2 behind the mailbox that
+answers ARP and ping (`sim/hpsddr.h`, `sim/ethpeer.h`), or the program
+itself (`DDRSHM=file`).
 
 ## The console block storage (STXCS, STXDB)
 
@@ -1299,6 +1383,11 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
 | `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
 | `tests/mmu/t88_dz_line0.s` | line 0 through the bench's null modem: the carrier following DTR, characters out and in at 9600 baud (8 bits, and 7 bits with parity), a break: one character 0 with a framing error. Simulation only. 7 longwords |
+| `tests/mmu/t89_deuna.s` | the DEUNA as 4.3BSD's and VMS's drivers use it, polled: the port commands and functions they give it, a frame sent and the bench's station's answer received, the status words, the CRC. 47 longwords |
+| `tests/mmu/t90_deuna_cmd.s` | its port commands and functions one by one, with what the UG says each refuses; the INTE interlock; the defaults; a Unibus timeout (PCTO); the self-test. The word of memory that can be read |
+| `tests/mmu/t91_deuna_io.s` | its rings: packets that wait for a receive buffer, the thirteenth lost; packets in several entries both ways, DRDC, buffers not owned, lengths without TPAD, a packet the wire refuses, LOOP, HDPX, the counters |
+| `make -C sim net` | the DEUNA and its mailbox, random traffic and functions (*The DEUNA's network*) |
+| `tests/net/run.py` | `decvax_net` on a PC's Linux, between network namespaces: `eth0` with and without a `tap`, `wlan0` |
 | `tests/mmu/t93_evmqsav.s` | machine checks on non-existent memory by the E-box's references (a BSBB's, PUSHL's and JSB's push, an RSB's pop) and by the I-box's (a MOVL's `-(R6)` write, a TSTL's read): EVMQSAV (the failing address, or for the I-box's the last REI's pop), IVASAV, and what is put back (SP left decremented after a failing push, R6 restored). 20 longwords |
 | `tests/mmu/t94_pamacc.s` | a PAMACC write goes to the entry its own <29:20> names, wherever PAMLOC points; PAMLOC selects the entry PAMACC reads; the remapped megabyte reaches its array, and goes back to non-existent. 4 longwords |
 | `tests/mmu/t95_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
@@ -1306,6 +1395,7 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t98_stxwl.s` | the pack write locked (`;@ disk2=pattern:ro`): the drive's status with WL, a write refused (81) at its first request in either order, reads as before. 9 longwords |
 | DEC's EDKAX test 16 (SBIA interrupts) and EDCLA (eight tests on the DW780 and the RH780), in the full-system simulation, loaded from the RP07 diagnostics disk | pass, 0 errors (README, *Running the 8600 diagnostics*) |
 | DEC's EVCAA (RH780), EVCBA (DW780), EVRHA (RP07), EVDAA (DZ11) and EVDWA (DEUNA), the same way | EVCAA and EVCBA pass; EVRHA but its data tests 28 and 30 (track descriptors and headers: not in the image); EVDAA; EVDWA's port tests, not those that run code in the DEUNA's processor (README, *Running the I/O diagnostics*) |
+| DEC's EVDWB and EVDWC (the DEUNA under VMS V4.6), the same way | EVDWB's tests of the packets, 5 to 12, pass; EVDWC, the network's exerciser, talks to the DEUNA of a second simulated VAX through `decvax_net` |
 | the rest of `tests/mmu`, `mmutest.bin` (52 tests on the full system), EVKAE | nothing else changed |
 
 These are `noref` tests: the reference simulator gives different results by
@@ -1356,9 +1446,8 @@ pass without being compared.
 
 - Unibus devices: the DZ11 and the DEUNA are there, perhaps a UDA50
   later. The DZ11's lines 1-7 have nothing at the other end, line 0 no
-  modem control. Nothing carries the DEUNA's frames out of the FPGA, and
-  its microcode's own network services (the maintenance protocol) are
-  not there (see *The DEUNA*).
+  modem control. The DEUNA has no remote boot and no down-line load (see
+  *The DEUNA*).
 - The DW780's own power supply (AD PDN, AD PUP), Unibus parity but for the
   data path parity error it makes, CRD and RDTO (nothing on this SBI
   returns them), DMA to SBI I/O space but its own registers (no other
@@ -1391,7 +1480,12 @@ pass without being compared.
 | `rtl/mister/vax_rp07.v` | an RP07: registers, commands, rotation and seeks, its two sector buffers and the SD card requests |
 | `rtl/mister/vax_uba.v` | the DW780: registers, the map and data paths (two M10K RAMs), the microsequencer, the adapter as Unibus master, interrupts, initialization and the power fail sequence |
 | `rtl/mister/vax_dz11.v` | the DZ11: registers, the eight UARTs (line 0 real), the silo, the scanners, maintenance mode, interrupts |
-| `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands, the port control block's functions, counters, the rings by DMA (transmit polling, receive buffer acquisition, chaining), the address filter, LOOP and HDPX, padding and CRC, the frame port |
+| `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands, the port control block's functions, counters, the rings by DMA (transmit polling, receive buffer acquisition, chaining, the packets that wait for a buffer), the address filter, LOOP and HDPX, padding and CRC, the maintenance messages, the frame port |
+| `rtl/mister/vax_ethmb.v` | the DEUNA's network: the frame port tied to a mailbox in the HPS's DDR3 |
+| `tools/net/decvax_net.c` | the program on MiSTer's Linux that carries the frames between the mailbox and the network |
+| `sim/net_top.v`, `sim/net_tb.cpp` | the bench of the DEUNA and the mailbox with random traffic |
+| `tests/net/` | the program tried between three network namespaces of a PC |
+| `sim/hpsddr.h` | the full-system simulation's DDR3 port, and what stands there for the program |
 | `sim/cpu_tb/echo_station.v` | the CPU bench's station on the DEUNA's frame port: every frame back, addresses swapped; type 99-99 refused |
 | `sim/ethpeer.h` | the full-system simulation's network: a host at 10.0.2.2 that answers ARP and ping |
 | `sim/cpu_tb/ubdev.v` | the CPU bench's Unibus test device: registers, an interrupt, DMA |

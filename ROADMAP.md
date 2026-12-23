@@ -31,7 +31,10 @@ terminal's VT100 modes for full-screen programs (`vi`, EDT), and Akio
 Itoh's fix to the DW780 for a vector read during a DMA burst, a DZ11 on
 the Unibus, its line 0 on the MiSTer UART, the 8600's eight-byte
 instruction buffer with its prefetch (speed, M11), and a DEUNA on the
-Unibus whose frames wait for a way out of the FPGA.
+Unibus. Then DEC's repair diagnostics for the adapters and the devices,
+tapes, a core no slower than a real 8600 and an option to be no faster
+either, the 8600's own console running DEC's console program, and the
+DEUNA's frames out on the MiSTer's network.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -82,11 +85,11 @@ OpenVMS VAX 7.3, the last VAX release, still supports the 8600.
 - **The 8600's I/O side** (M8, below): the physical address memory map,
   SBIA 0 with interrupts and DMA, the 8600's machine checks, an RH780
   Massbus adapter with two RP07 disks on SD card images, and a DW780
-  Unibus adapter with a DZ11 on its Unibus (M11)
+  Unibus adapter with a DZ11 and a DEUNA on its Unibus (M11)
   ([docs/IO.md](docs/IO.md)). Its tests in `mmutest.bin` pass on the
   board (the disk transfers of t52-t54 need generated disks and run in
   simulation only).
-- 65 directed and random tests (`tests/mmu`) give the same results as the
+- 107 directed and random tests (`tests/mmu`) give the same results as the
   reference simulator, or the values DEC's documents give where the
   simulator models the 8600 differently; `software/mmutest.bin` runs them on
   the core, in simulation and on the board. DEC's exercisers run under the
@@ -98,7 +101,10 @@ OpenVMS VAX 7.3, the last VAX release, still supports the 8600.
 - 16 KB cache in M10K, SDRAM controller with read-phase calibration, power-on
   memory test, on-screen VT terminal with USB keyboard, MiSTer UART, program
   loader with autostart, and r-vax's hardware console monitor (`>` prompt).
-- Not there yet: Unibus devices, and VMS itself (M10).
+- **NetBSD 11.0, OpenVMS VAX 7.3, 4.3BSD and VAX/VMS V4.6** boot on the
+  board (M9, M10).
+- Not there yet: what *M11* below leaves open, and README_MiSTer.md's *What
+  is missing*.
 
 ## Milestone 3: Halt, and the tools for everything after
 
@@ -525,7 +531,9 @@ and passes `mmutest.bin`'s 74 tests there.
   EVCAA (RH780, 20 tests) and EVCBA (DW780, 54) pass; EVRHA (RP07) passes
   but for its two data tests, which need the RP07's track descriptors and
   headers on the platter; EVDAA (DZ11) passes; EVDWA (DEUNA) passes its
-  port tests, not those that run code in the DEUNA's own processor. What
+  port tests, not those that run code in the DEUNA's own processor; under
+  VMS V4.6 (in simulation) EVDWB passes its tests of the DEUNA's packets, 5
+  to 12, and EVDWC, the network's exerciser, talks to a second VAX. What
   they found, all fixed after DEC's manuals: the RH780's maintenance mode
   and data path, a processor's byte or word modify of a Unibus register as
   a DATIP and a DATO (the SBIA's read modify, as the VAX architecture
@@ -548,7 +556,8 @@ and passes `mmutest.bin`'s 74 tests there.
   the scanner, maintenance mode, DC003 interrupts; t85-t88): eight lines,
   line 0 on the MiSTer UART (OSD), and PPP for NetBSD through it.
 - The 8600's own console (`>>>`, BOOT, EXAMINE, DEPOSIT, CONTINUE, HALT) -
-  done in simulation, the board next ([docs/CONSOLE.md](docs/CONSOLE.md)): the
+  done (on the board, with VAX/VMS V4.6, since the build of 23 December
+  2026: [docs/CONSOLE.md](docs/CONSOLE.md)): the
   console module, a PDP-11 with the T-11's instructions and 256 KB
   (`rtl/mister/vax_csl.v`, `t11.v`), runs DEC's own console program, V9.11, under
   RT-11 from the console pack, bit for bit; what stood around the T-11 -
@@ -568,19 +577,29 @@ and passes `mmutest.bin`'s 74 tests there.
   (bundle 27: EXCHANGE on the console pack, a standalone BACKUP kit
   written with STABACKIT and booted from CSA1).
 - 64 or 128 MB with larger SDRAM modules.
-- Ethernet: a DEUNA on the Unibus - its Unibus side done (on the board:
-  4.3BSD's `de0`, VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`,
-  from Akio Itoh's `arty_deuna.v`, after DEC's *DEUNA User's Guide*
+- Ethernet - done in simulation, the board next (README, *Ethernet: the
+  DEUNA*). A DEUNA on the Unibus (on the board already: 4.3BSD's `de0`,
+  VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`, from Akio
+  Itoh's `arty_deuna.v`, after DEC's *DEUNA User's Guide*
   (EK-DEUNA-UG-001): the port commands and the INTE interlock, the
   self-test's seven seconds, every port control block function with its
   checks (counters, system ID parameters, load server address among
   them), transmit polling and receive buffer acquisition as the guide
-  describes them, chaining, LOOP, HDPX; a frame port in place of his
-  W5500 (t89-t91; 4.3BSD's `de0` pings the simulation's host). Next: what
-  carries the frames out of the FPGA (MiSTer cores normally have no
-  network of their own: the HPS's network through shared memory, or an
-  Ethernet chip on free pins), then the maintenance protocol the DEUNA's
-  microcode answers on its own (loop, request ID, system ID).
+  describes them, chaining, LOOP, HDPX, and the maintenance messages its
+  microcode answers on its own (loop, request ID, system ID); t89-t91. Its
+  frames go through a mailbox in the DDR3 (`rtl/mister/vax_ethmb.v`, laid
+  out as MiSTer's own program has it for its workstation cores) to a
+  program on the MiSTer's Linux (`tools/net/decvax_net.c`) that makes the
+  VAX a station on the MiSTer's wire, or its neighbour on its Wi-Fi. Tried
+  with random traffic (`sim/net_tb.cpp`, which found a DMA request lost
+  while the Unibus was being given back), with the program between three
+  network namespaces of a PC (`tests/net`), and with both together, the
+  full-system simulation on a PC's network: 4.3BSD with telnet and ftp
+  sessions, NetBSD with an address from a DHCP server, OpenVMS 7.3 logging
+  in to VMS V4.6 with LAT, each on a simulated VAX. DEC's EVDWB passes its
+  packet tests (it found the twelve packets a DEUNA keeps when it has no
+  receive buffer). Left: the same inside MiSTer's own program, which would
+  make the separate one unnecessary.
 - Speed: instruction prefetch - done (on the board since bundle 15): the
   instruction buffer holds eight bytes as the 8600's I-box does (the
   longword being decoded and the next, prefetched while the bus is free),

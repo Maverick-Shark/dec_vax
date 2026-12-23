@@ -75,7 +75,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Tapes | `rtl/mister/vax_mba.v`, `vax_tm78.v` | A second RH780, at TR 9: a TM78 and two TU78 tape drives on SD card images |
 | Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
 | Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
-| Ethernet | `rtl/mister/vax_deuna.v` | DEUNA on the Unibus (774510), on with the OSD; its frames do not leave the FPGA yet |
+| Ethernet | `rtl/mister/vax_deuna.v`, `vax_ethmb.v` | DEUNA on the Unibus (774510), on with the OSD; its frames go through the DDR3 to a program on the MiSTer's Linux, and out on its network |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Console RL02 | `rtl/mister/vax_stx.v` | STXCS and STXDB, the console block storage, from the console pack's image on the SD card |
 | The 8600's own console | `rtl/mister/vax_csl.v`, `t11.v`, `cslfw.s` | The console module: a PDP-11 (the 8600's was a DCT11) with 256 KB that runs DEC's console program from the console pack, on with the OSD ([docs/CONSOLE.md](docs/CONSOLE.md)) |
@@ -270,8 +270,9 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
 
 * **`vax_deuna.v`** is a DEUNA, DEC's Unibus Ethernet port, at 774510 with
   vector 120 on BR5, when the OSD's *DEUNA* is on: its rings and buffers
-  in VAX memory through the DW780's map, by DMA. Its frames do not leave
-  the FPGA yet (see *Ethernet: the DEUNA*).
+  in VAX memory through the DW780's map, by DMA. **`vax_ethmb.v`** takes
+  its frames to a mailbox in the HPS's DDR3 and back, and a program on the
+  MiSTer's Linux to the network (see *Ethernet: the DEUNA*).
 
 All of it is described, with the DEC documents it follows, in
 [docs/IO.md](docs/IO.md).
@@ -830,7 +831,10 @@ followed it: 33 % of the ALMs with the MiSTer framework after the memory
 management, 41 % before the floating point unit, and with it (milestone 7)
 **22 374 of 41 910 ALMs (53 %)**, 24 128 registers, 917 309 block memory
 bits (16 %) and 48 of the 112 DSP blocks (43 %; the framework's video
-scaler and audio filters use DSP blocks too).
+scaler and audio filters use DSP blocks too). Since then the I/O side, the
+speed and the 8600's console have come: the build of 23 December 2026 takes
+**36 914 ALMs (88 %)**, 35 091 registers, 439 of the 553 RAM blocks (79 %)
+and 53 DSP blocks (47 %), and has 2.5 ns of setup slack on `clk_sys`.
 
 ### What `dec_vax.sdc` constrains
 
@@ -929,7 +933,8 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
 | UART | *Console copy* (default): the console's output goes to the MiSTer UART (`/dev/ttyS1`) too, at 115200 baud. *DZ11 line 0*: the UART is the DZ11's line 0 instead, a second terminal line (*A second terminal: the DZ11*) |
 | UART Console In | With *Console copy*: also accept keystrokes from `/dev/ttyS1` |
-| DEUNA | *Off* (default): no DEUNA on the Unibus. *On (no network)*: a DEUNA at 774510 that the systems find and use, on a segment of its own: what it sends reaches no one, nothing comes in (*Ethernet: the DEUNA*) |
+| DEUNA | *Off* (default): no DEUNA on the Unibus. *On*: DEC's Ethernet port at 774510, on the network with the program of *Ethernet: the DEUNA*; without it, on a cable with no one at the other end. Change it before the system boots |
+| DEUNA Network | Which of the MiSTer's networks: *eth0* (default), *eth1*, *wlan0* or *tap0* (*Ethernet: the DEUNA*). It can be changed at any time |
 | Power-on Memory Test | On by default |
 | SDRAM Read Phase | *Calibrated* (default) uses what the memory test found; *Force 0..3* overrides it, for diagnosis only |
 | Run Memory Test | Runs it again now. **This clears the first 64 KB of RAM** |
@@ -1814,9 +1819,11 @@ yet).
 The 8600's Ethernet port was a DEUNA (later a DELUA) on a DW780's Unibus.
 The core has one, at 774510 with vector 120 on BR5 - the first DEUNA's
 addresses, where 4.3BSD's GENERIC kernel (`de0`), VMS (`XEA0`) and
-NetBSD (`de0`) look for it - when the OSD's *DEUNA* is *On*. It began as
-Akio Itoh's DEUNA from his Arty S7 port of this core (`arty_deuna.v`),
-and follows DEC's *DEUNA User's Guide* (EK-DEUNA-UG-001, chapter 4):
+NetBSD (`de0`) look for it - when the OSD's *DEUNA* is *On*, and its frames
+go out on the MiSTer's network: the VAX is one more machine there, with an
+Ethernet address of its own. It began as Akio Itoh's DEUNA from his Arty S7
+port of this core (`arty_deuna.v`), and follows DEC's *DEUNA User's Guide*
+(EK-DEUNA-UG-001, chapter 4):
 
 - **Its registers and port commands**: the interrupt bits written 1 to
   clear; the interlock between INTE and the port command field (a write
@@ -1838,32 +1845,131 @@ and follows DEC's *DEUNA User's Guide* (EK-DEUNA-UG-001, chapter 4):
   describes it: packets gathered from STP to ENP over several entries,
   BUFL for entries out of place and for lengths outside the limits of
   TPAD and DTCR, the DEUNA's address put in as the source, MTCH. Receive:
-  the DEUNA acquires a buffer ahead and loses a packet that finds none
-  (RCBI); chaining, or with DRDC one buffer and NCHN; BUFL when the next
-  buffer is not owned; the CRC appended and counted in the length.
+  the DEUNA acquires a buffer ahead; a packet that finds none waits in the
+  DEUNA's own memory, twelve of them at most, and is lost when there is no
+  room (RCBI); chaining, or with DRDC one buffer and NCHN; BUFL when the
+  next buffer is not owned; the CRC appended and counted in the length.
   Internal loopback (LOOP), and what it sends to itself received back
   with HDPX clear.
+- **What its microcode answers on its own**, whatever the VAX is doing:
+  the maintenance protocol's loop messages, request ID with the system ID,
+  and the system ID by itself every nine minutes to AB-00-00-02-00-00 -
+  DECnet's `NCP LOOP CIRCUIT` and *configurator* on another machine find
+  the VAX with them.
 
-Its default address is 08-00-2B-00-4E-01 (the systems set their own).
-Not there: what the DEUNA's own microcode answers on the network without
-the driver (the maintenance protocol's loop messages, request ID and
-system ID, remote boot and down-line load), its BOOT command, and the
-functions that load and run code in it.
+Not there: remote boot and down-line load, its BOOT command, and the
+functions that load and run code in the DEUNA's own processor.
 
-What carries the frames out of the FPGA is not there yet: on his board
-it was a W5500 Ethernet chip on SPI; here the DEUNA hands its frames to a
-*frame port* (`vax_deuna.v` describes it) for whatever will carry them,
-and with nothing there a frame it sends goes out on a segment where no
-other station answers. The systems find the DEUNA, set it up and send on
-it; they get no answer. In the simulation the other end of the frame port
-is a host at 10.0.2.2 that answers ARP and ping (`DEUNA=1`, *Simulation*).
+**The network: a program on the MiSTer's Linux.** The FPGA has no network
+of its own; the MiSTer's Linux has. The DEUNA leaves its frames in a corner
+of the DDR3 memory that both see (`rtl/mister/vax_ethmb.v`; MiSTer's own
+workstation cores do the same), and a small program, `decvax_net`
+(`tools/net/decvax_net.c`), carries them between there and the network. To
+install it:
 
-- **4.3BSD**: `de0 at uba0 csr 174510 vec 120, ipl 15` and `de0: hardware
-  address 08:00:2b:00:4e:01` at boot; `/etc/ifconfig de0 <address> up`.
-  In the simulation `/etc/ping 10.0.2.2` gets its answers.
-- **VAX/VMS V4.6**: `SHOW DEVICE XE` shows `XEA0:` online (SYSGEN's
-  autoconfiguration finds it at boot).
-- **NetBSD**: its GENERIC kernel looks for `de0` there too (not tried yet).
+1. Copy the `Scripts` folder of `dec_vax_net.zip` onto the SD card, over
+   the one that is there (`make -C tools/net zip` makes the file, on a Linux
+   with an ARM compiler).
+2. Run `dec_vax_net_on` from the MiSTer's *Scripts* menu, once. It starts
+   the program, now and every time the MiSTer starts (a line in
+   `/media/fat/linux/user-startup.sh`). `dec_vax_net_off` undoes that.
+3. In the core's OSD, *DEUNA* to *On*, before the system boots.
+
+The program waits until the core is there with its DEUNA on, and again
+when it is gone, so it can stay there. The OSD's *DEUNA Network* says where
+the frames go:
+
+| DEUNA Network | |
+|---|---|
+| eth0 (default), eth1 | The wire. The VAX is a station on it like any other, for every protocol: TCP/IP, DECnet, LAT. The VAX and the MiSTer itself see each other too if the MiSTer's Linux is one of August 2026 or later (`/dev/net/tun` is there); with an older one they see everybody but each other |
+| wlan0 | Wi-Fi, where an access point takes no frames from a second address: the MiSTer routes for the VAX and answers for it (proxy ARP). TCP/IP only, no DECnet and no LAT; the VAX's IP address is one of the Wi-Fi network's all the same. It needs that newer Linux |
+| tap0 | A `tap` interface with nothing behind it, for an arrangement of one's own (a bridge, a tunnel) |
+
+The DEUNA's ROM gets DEC's 08-00-2B and the last three bytes of the
+MiSTer's own Ethernet address. (All MiSTers have the same one unless their
+`linux/u-boot.txt` gives them another, `ethaddr=...`: two on one network
+need that anyway.) What the program does is in `/tmp/decvax_net.log`:
+
+```
+12:01:07 waiting for the VAX's DEUNA
+12:03:40 the DEUNA is there
+12:03:40 eth0: open
+12:03:40 the DEUNA is 08-00-2B-05-06-07
+12:05:12 the VAX is 192.168.1.50
+```
+
+When the network chosen is not the one with the cable (a USB adapter is
+often `eth1`), it says that too: `eth0: it has no cable; the one that has
+is eth1`.
+
+Its options, for who starts it by hand
+(`/media/fat/Scripts/.config/dec_vax/decvax_net`): `-v` says every frame,
+`-i eth1` and so on takes that network whatever the OSD says, `-a
+08-00-2B-01-02-03` gives the ROM that address, `-b` goes to the
+background, `-k` stops the one that is running.
+
+**On each system.** The IP address is one of your network's that nothing
+else has: here 192.168.1.50, with the router at 192.168.1.1.
+
+- **4.3BSD** says `de0 at uba0 csr 174510 vec 120, ipl 15` and `de0:
+  hardware address 08:00:2b:...` at boot. As root:
+
+  ```
+  /etc/ifconfig de0 192.168.1.50 netmask 255.255.255.0 up
+  /etc/route add default 192.168.1.1 1
+  /etc/ping 192.168.1.1
+  cd /dev; sh MAKEDEV pty0
+  ```
+
+  The first two go in `/etc/rc.local` to have them at every boot; the last
+  one is done once, `telnetd` needs the pseudo terminals. Then `telnet` and
+  `ftp` work, from the VAX and to it, with addresses in numbers or with
+  names from `/etc/hosts`. From outside one logs in as `operator`: root
+  only gets in on the terminals `/etc/ttys` calls `secure`, like the
+  console. The distribution's accounts have no password (`root`, `toor`,
+  `operator`, `uucp`): give them one before the machine is on a network
+  that others use. The VAX's `ftpd` takes only an account with a password
+  and a home directory, which `operator` does not have either:
+
+  ```
+  passwd operator
+  mkdir /usr/guest/operator; chown operator /usr/guest/operator
+  ```
+
+- **NetBSD** says `de0 at uba1 csr 174510 vec 120 ipl 15: deuna, hardware
+  address 08:00:2b:...`. By hand:
+
+  ```
+  ifconfig de0 inet 192.168.1.50 netmask 255.255.255.0 up
+  route add default 192.168.1.1
+  echo nameserver 192.168.1.1 > /etc/resolv.conf
+  ```
+
+  or, on a wire, `dhcpcd de0`, which asks the router for all of it. For
+  every boot: `inet 192.168.1.50 netmask 255.255.255.0` in
+  `/etc/ifconfig.de0` and the router's address in `/etc/mygate`, or
+  `dhcpcd=YES` in `/etc/rc.conf`. An address is not used until NetBSD has
+  asked three times whether it is anybody else's, some six seconds.
+- **VAX/VMS V4.6** has no TCP/IP, but it has LAT, the protocol of DEC's
+  terminal servers:
+
+  ```
+  $ DEFINE/SYSTEM/EXECUTIVE SYS$NODE "VAXA"
+  $ @SYS$MANAGER:LTLOAD VAXA
+  ```
+
+  offers the VAX as service VAXA on the network, announced every minute,
+  and any LAT client there can log in. The driver runs the DEUNA's
+  self-test first: it takes nine seconds. DECnet-VAX is on the disk
+  (`@SYS$MANAGER:NETCONFIG`), but V4.6 starts a circuit only with
+  DECnet's licence kit installed (`%SYSTEM-F-NOLICENSE`).
+- **OpenVMS VAX 7.3**: `@SYS$STARTUP:LAT$STARTUP` starts LAT, and
+  `MCR LATCP SHOW NODE` shows the service it offers, VAX860. To use the
+  others' services, `MCR LATCP SET NODE/CONNECTIONS=BOTH`; `MCR LATCP SHOW
+  SERVICE` lists the ones it has heard, and `SET HOST/LAT VAXA` logs in to
+  that one (tried in simulation, one VAX of this core with 7.3 and another
+  with V4.6). The image `tools/vms` makes has neither DECnet nor TCP/IP
+  Services installed.
 
 ### Loading and running a program
 
@@ -2736,6 +2842,50 @@ DS> START/SEC:MEDIA               test 3: the whole tape, at both densities
 end of tape marker writing, reading in both directions and comparing, so a
 tape of 5 MB takes some three minutes and a full reel most of an hour.
 
+Two more programs for the DEUNA run *under VMS*, through its driver:
+EVDWB, which tests what the port does with packets (their CRC, the kinds of
+address, padding, no receive buffers, a stress test), and EVDWC, the
+network's exerciser, which talks to other stations with the maintenance
+protocol. With VAX/VMS V4.6 on *RP07 Unit 0*, `diag86.dsk` on *RP07 Unit 1*
+and the OSD's *DEUNA* on, logged in as SYSTEM, first two quotas they need
+(their help files say so):
+
+```
+$ SET DEFAULT SYS$SYSTEM
+$ RUN AUTHORIZE
+UAF> MODIFY SYSTEM/BYTLM=30000
+UAF> EXIT
+$ LOGOUT                                 and in again
+$ MCR SYSGEN
+SYSGEN> SET MAXBUF 1600                  (until VMS boots again)
+SYSGEN> WRITE ACTIVE
+SYSGEN> EXIT
+$ MOUNT/OVERRIDE=IDENTIFICATION DRA1:
+$ RUN DRA1:[SYSMAINT]EDSAA
+DS> ATTACH SBIA HUB SI0
+DS> ATTACH DW780 SI0 DW0 3 4
+DS> SET LOAD DRA1:[SYSMAINT]
+DS> LOAD EVDWB
+DS> ATTACH UNA11 DW0 XEA0 774510 120 5
+DS> SELECT XEA0
+DS> START/TEST:5:12
+```
+
+LAT and DECnet must not be running. (An older `diag86.dsk` has neither
+program, and VMS cannot run the supervisor from it: `mkdiagdisk.py` left
+the record size of the images at 0.) EVDWC is loaded and attached the same
+way, and has its own commands after `START`; the station it talks to must
+answer the maintenance protocol, as another DEUNA does on its own and a PC
+does not:
+
+```
+NIE> NODE/08-00-2B-0B-0B-0B             the other VAX's address
+NIE> IDENTIFY/08-00-2B-0B-0B-0B         what it says it is
+NIE> RUN DIRECT/PASS=3                  packets there and back
+NIE> SUMMARY
+NIE> EXIT
+```
+
 `SET FLAGS TRACE` before `START` names each test as it begins. What they
 give in the full-system simulation, booted and loaded from the disk:
 
@@ -2752,6 +2902,9 @@ give in the full-system simulation, booted and loaded from the disk:
 | | 10 | baud rate timing: minutes of VAX time, for the board |
 | EVDWA, DEUNA | 1-9, 14 | pass |
 | | 10-13, 15-19 | errors: they load and run their own code in the DEUNA's processor (the ROM dumped and its CRC checked, the writable control store, the micromonitor and its partitions 3-7 testing the link memory, the DMA engine and the address RAM); the core's DEUNA is the port its User's Guide describes, which refuses the internal memory functions (a function error), and the tests wait for a done bit that does not come - 12 s each time |
+| EVDWB, DEUNA, under VMS V4.6 | 5-12 | pass, 0 errors: every packet length sent and received, right and wrong CRCs, promiscuous, all multicast and the station's own addresses, padding, twelve packets kept with no receive buffer and the thirteenth lost, the stress test |
+| | 1-4 | the DEUNA's ROM, writable control store and link memory, which are not here: each stops the program with a fatal error, so it is started at test 5 |
+| EVDWC, the network's exerciser, under VMS V4.6 | | with a second VAX of this core on the network: `IDENTIFY` gets its addresses, protocol version and functions, `RUN DIRECT` its packets back with no errors |
 | EVMAA, TM78 and TU78 | 1-3 | pass, 0 errors, at 1600 and 6250 bits per inch: write, read, read reverse, write check forward and reverse |
 | | 4 | pass, 0 errors: both transports at the same time |
 | | 5, 6 | the conversation (the operator types the functions) and the TU80's test |
@@ -2784,6 +2937,9 @@ the core had them wrong (`docs/IO.md` has the details):
   diagnostic mode reaching the three maintenance cylinders; writing a
   register while an error is there sets ATA again; unload is an illegal
   function on the RP07, as EVRHA's table of its commands has it.
+- The DEUNA (EVDWB): a packet with no receive buffer waits in the DEUNA,
+  twelve of them, instead of being lost; the CRC the driver makes is looked
+  at in loopback; the word of the board's switches can be read.
 - The tapes (EVMAA) took nothing, but the RH780 did, before it: a read that
   the drive ends early with EXC, what every record shorter than the byte
   count is, lost its last bytes.
@@ -3245,19 +3401,17 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   diagnostics such as EDKAX use).
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
   DZ11's lines 1-7 have nothing at the other end, line 0 no modem
-  control. Nothing carries the DEUNA's frames out of the FPGA yet (its
-  frame port waits for it, *Ethernet: the DEUNA*), and the maintenance
-  protocol its microcode answers on its own (loop, request ID and system
-  ID messages, remote boot) is not there. No UDA50.
+  control. The DEUNA does not boot the VAX over the network, nor load its
+  own microcode from it. No UDA50.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
-- **The 8600's own speed.** The core is faster than an 8600 now, on the
-  program the two can be compared with (*How fast it is next to an 8600*).
-  What takes how long is not the
-  8600's, though: its four boxes overlap the simple instructions, the core
-  does one after the other, and gains on the long ones. Nothing holds the
-  core back to the real machine's speed.
+- **The 8600's own speed, to the clock.** The core at full speed is faster
+  than an 8600 (*How fast it is next to an 8600*), and what takes how long
+  is not the 8600's: its four boxes overlap the simple instructions, the
+  core does one after the other, and gains on the long ones. The OSD's
+  *CPU Speed* gives each instruction the time it took on one, near enough
+  for whole programs (*A VAX 8600's speed*), not cycle by cycle.
 
 ## Simulation (Verilator 5)
 
@@ -3276,6 +3430,8 @@ make -C sim fputb && python3 sim/fpu_tb/vaxfp.py v.txt 20000 && sim/obj_fpu/Vfpu
 make -C sim dqma                 # full system, SDRAM byte masks on A11/A12 (128 MB modules)
 make -C sim t11 && sim/obj_t11/Vt11 1 40000      # the 8600's console's processor against a model of the DCT11
 make -C sim csl && python3 tests/console/run.py conspack.dsk   # that console by itself, with a pack
+make -C sim net && sim/obj_net/Vnet_top 1 2000   # the DEUNA and its mailbox under random traffic (seed, rounds)
+sudo python3 tests/net/run.py    # the program that takes its frames to the network, on this PC's Linux
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
@@ -3402,7 +3558,8 @@ For finding where the core and a reference simulator part ways:
 | `INTTRACE=1` | Every interrupt or exception the CPU starts, and the SCB vector it ends up with |
 | `PROFILE=1` | At the end, the clocks spent per opcode |
 | `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
-| `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); at the other end of its frame port a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame, `DETRACE=1` the DEUNA's register references, port commands, interrupt bits and interrupts |
+| `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); behind its mailbox (`sim/hpsddr.h`) a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame, `ETHLOG=2` its bytes too, `DETRACE=1` the DEUNA's register references, port commands, interrupt bits and interrupts, `DETRACE=2` its DMA too |
+| `DDRSHM=file` | The mailbox in a file, for the real program: `decvax_net -m file` on the same PC, and the simulated VAX is on its network (`NETLATE=never`: nobody at the other end; `DENET=n`: the OSD's *DEUNA Network*) |
 
 `tb.cpp` plays the part of `hps_io`: it downloads through the ioctl port, sends
 PS/2 events, serves the disk images block by block, decodes both the internal
@@ -3450,7 +3607,8 @@ them.
   vector read during a DMA burst is his, the DZ11,
   `rtl/mister/vax_dz11.v`, starts from his `arty_dz11.v`, and the DEUNA,
   `rtl/mister/vax_deuna.v`, is his `arty_deuna.v` with a frame port in
-  place of his W5500; his VAX/VMS V4.6
+  place of his W5500 (the mailbox behind it is laid out as in
+  Main_MiSTer's workstation cores, for their networks); his VAX/VMS V4.6
   installation, `tools/vms/mkvms46.py` and `tools/vms/stabackit.py`, is
   here as he wrote it, and `tools/bsd43/mkimage.py` follows his way through
   the 4.3BSD installation; BSD 2-Clause.
