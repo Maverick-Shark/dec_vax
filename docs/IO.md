@@ -1056,9 +1056,12 @@ processor registers, STXCS (4C) and STXDB (4D), which the console program
 on the T-11 serves: it takes each request, moves the block between the
 RL02 and its own memory and hands the CPU one word at a time. VMS calls the
 drive CSA1:, the Diagnostic Supervisor CSA0:, VMB boots from it as device
-type 40. The core has no T-11: `rtl/mister/vax_stx.v` answers as the
-console program does, with the console pack's image (the OSD's "Console
-RL02 (CSA1)", block device 2) in place of the RL02.
+type 40. With the 8600's own console (the OSD's *Console*: *VAX 8600 (pack)*)
+that is what happens here too: DEC's program serves the requests, on the
+core's T-11 ([CONSOLE.md](CONSOLE.md)). With the console monitor there is no
+T-11 at work, and `rtl/mister/vax_stx.v` answers as the console program does,
+with the console pack's image (the OSD's "Console RL02 (CSA1)", block device
+2) in place of the RL02. This section is about that.
 
 Sources: *VAX Hardware Handbook*, Volume 1 (1986), "Console Block
 Storage", figures 10-73 and 10-74 (the registers, their fields, the
@@ -1100,9 +1103,9 @@ reads to skip bad blocks. `tools/mkconspack.py` builds DEC's CNSL/DIAG pack (BC-
 from the VAXPAX update tapes as DEC's own procedure (RL02.COM, EXCHANGE
 under VMS) does: the RT-11 volume with 31 directory segments, the files
 the lists CONLIST and MACLIST name, in their order, copied as blocks or as
-RT-11 text by the procedure's rules, and the bad sector files. It leaves
-out the RT-11 bootstrap, which only the console's T-11 would read, and
-with `--blank` makes an empty pack (zeros and the bad sector files).
+RT-11 text by the procedure's rules, the bad sector files, and RT-11's
+bootstrap, which only the console's T-11 reads. With `--blank` it makes an
+empty pack (zeros and the bad sector files).
 
 VMB boots from the console block storage device, type 40 (the OSD's *Boot
 Device* CSA1, the console's `BOOT CS1`): it reads the label of the pack in

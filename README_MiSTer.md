@@ -78,6 +78,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Ethernet | `rtl/mister/vax_deuna.v` | DEUNA on the Unibus (774510), on with the OSD; its frames do not leave the FPGA yet |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Console RL02 | `rtl/mister/vax_stx.v` | STXCS and STXDB, the console block storage, from the console pack's image on the SD card |
+| The 8600's own console | `rtl/mister/vax_csl.v`, `t11.v`, `cslfw.s` | The console module: a PDP-11 (the 8600's was a DCT11) with 256 KB that runs DEC's console program from the console pack, on with the OSD ([docs/CONSOLE.md](docs/CONSOLE.md)) |
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
 | Power-on test | `rtl/mister/vax_selftest.v`, `vax_msg.v` | Memory test and banner |
@@ -88,8 +89,9 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 
 ## Which console is this?
 
-Two different things are both called "the console" on a VAX, and the core has
-both.
+Two different things are both called "the console" on a VAX, the line and
+what answers at its other end while the CPU is halted. The core has both, and
+two of the second: r-vax's monitor, and the 8600's own console.
 
 **The console serial line.** On a real VAX the operator's terminal hangs off
 the console subsystem and the CPU reaches it through four internal processor
@@ -141,7 +143,9 @@ In the other direction the keyboard, the UART and the autostart typist share a
 200 us**. The r-vax receiver holds a single character, and at the line's own
 speed the three bytes of a cursor or PF key would arrive 3.4 us apart - faster
 than a VAX program can read them, so the second would overwrite the first.
-200 us is still five times a real console's 9600 baud.
+200 us is still five times a real console's 9600 baud. The 8600's own console
+(below), which looks at every character, takes longer for one; there the next
+waits until it has taken the last.
 
 **The console monitor.** This is r-vax's own small hardware state machine
 (`console.v`), the equivalent of a VAX-11/750's console microcode or a
@@ -150,6 +154,13 @@ halt code and a `>` prompt, and lets you examine and deposit memory and
 registers, single-step and start the CPU. It is *not* a DEC console program,
 so it does not understand `EXAMINE`, `DEPOSIT`, `BOOT` or `>>>`; its commands
 are the single letters in the table below.
+
+**The 8600's own console** is that program: with *Console: VAX 8600 (pack)* in
+the OSD, the core has the 8600's console module too, a PDP-11 with 256 KB of
+memory that runs DEC's RT-11 and console program from the console pack, and
+everything this section says the core answers in its place - the logical
+console, the console reboot, the block storage - is DEC's program's work
+(*The 8600's own console*).
 
 What the terminal on the screen adds is only the display and the keyboard: an
 80x30 VT100-subset terminal (`vt_term.v`) decodes the serial line and draws it,
@@ -902,13 +913,16 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Console RL02 (CSA1) | Mount the console pack's image on the console's RL02, which the CPU reaches through STXCS and STXDB: VMS's `CSA1:`, the Diagnostic Supervisor's `CSA0:` (see *The console RL02*) |
 | Console RL02 Write Protect | The RL02's WRITE PROT button: *On*, the console refuses writes to the pack (EDKAX's test 17 asks for it) |
 | TU78 Unit 0, TU78 Unit 1 | Put a tape on a TU78: a tape image, `.tap` (see *Tapes*) |
-| Boot (VMB.EXE) | Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
+| Boot (VMB.EXE) | With the monitor (the 8600's own console has its BOOT command). Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
 | Boot Device | What *Boot* starts from: DBA0 (RP07 unit 0, default), DBA1, or CSA1, the console RL02, as the 8600 console's `BOOT CS1` (*The console RL02*) |
 | Boot Flags | R5 for VMB: `0` VMS (default), `10` the Diagnostic Supervisor, `1` conversational (VMS's `SYSBOOT>`), `8` the disk's boot block |
 | VMB Memory Test | *On* (default): VMB tests the memory first, as on an 8600. *Off* sets R5<7> and skips it |
 | Load Address | `0x00001000` (default), `0x00000000`, `0x00000200`, `0x00010000` |
 | Start Address | *Load address*, or `0x00000200` - DEC stand-alone diagnostics load at 0 and start at 200h |
 | Autostart | After a load, types `FR<start address><CR>G` into the monitor (*Boot* always starts, whatever this says) |
+| Console | *Monitor* (default): r-vax's console monitor, `>`. *VAX 8600 (pack)*: the 8600's own console, DEC's console program from the pack mounted on *Console RL02 (CSA1)*, `>>>` (*The 8600's own console*). Taken at a *Reset* |
+| Restart Switch | The 8600's front panel: what its console does when it starts, and after a power failure or a halt. *Halt* (default) stops at `>>>`; *Boot* boots; *Restart/Boot* and *Restart/Halt* restart the system in memory, and boot or stop if there is none |
+| Terminal Switch | The other switch of the front panel. *Local* (default); *Local/Disable*: the terminal belongs to the system, Ctrl+P is a character like any other, and the console acts as with *Restart/Boot* |
 | CPU Speed | *Full* (default): as fast as the core goes, from 1.2 to 2.6 times a real VAX 8600. *VAX 8600*: each instruction takes the time it took on one (see *A VAX 8600's speed*). Taken when the CPU is reset: the *Reset* entries, a *Load Program* or a *Boot* after changing it |
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
@@ -923,7 +937,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Ctrl+P | *Halts the CPU* (default): Ctrl+P on the keyboard, or on the MiSTer UART when *UART Console In* is on, stops the running program as a VAX 8600 console does. *Is a character*: it goes to the program like any other key |
 | Halt CPU (Ctrl+P) | Stops the running program now, like Ctrl+P |
 | Aspect Ratio | Original (4:3), Full Screen, or the two custom ratios of the MiSTer's settings |
-| Disk LED | What LED_DISK shows: *Disk activity* (default), an RP07 seeking or transferring, or its image being read or written on the SD card; *CPU running*, on while the CPU runs and off in the monitor |
+| Disk LED | What LED_DISK shows: *Disk activity* (default), an RP07 seeking or transferring, or its image being read or written on the SD card; *CPU running*, on while the CPU runs and off in the monitor - with the 8600's own console, its front panel's VAX STATE light, which flashes while the CPU runs |
 | Reset | Resets the CPU and clears the screen. RAM keeps its contents |
 
 ### Disks
@@ -1038,10 +1052,11 @@ volume with the console program, the console command procedures
 diagnostic pack the Diagnostic Supervisor's programs. The CPU reads and
 writes it through two registers, STXCS and STXDB, which the console
 program serves a word at a time; VMS calls the drive `CSA1:`, the
-Diagnostic Supervisor `CSA0:`, VMB boots from it as device type 40. The
-core has no console processor: it answers STXCS and STXDB as the console
+Diagnostic Supervisor `CSA0:`, VMB boots from it as device type 40. With the
+console monitor the core answers STXCS and STXDB itself, as the console
 program does, from the image mounted with *Console RL02 (CSA1)*
-(`docs/IO.md`, *The console block storage*). The image is the RL02's
+(`docs/IO.md`, *The console block storage*); with the 8600's own console,
+the console program does. The image is the RL02's
 20480 blocks of 512 bytes in order (10 MB); its last track holds the bad
 sector files. An image on a read-only file is write-locked, and so is any
 image while *Console RL02 Write Protect* is *On*, the drive's WRITE PROT
@@ -1056,6 +1071,17 @@ VMS with EXCHANGE, the same files in the same order:
 python3 tools/mkconspack.py conspack.dsk TAPE1 TAPE2            # with the diagnostics
 python3 tools/mkconspack.py --nodiag conspack.dsk TAPE1 TAPE2   # the console pack alone
 ```
+
+The pack boots, as DEC's procedure leaves it: it has RT-11's bootstrap, which
+the 8600's own console starts from (below). A pack that an older version of
+the tool made does not have it, and gets it with
+`python3 tools/mkconspack.py --boot conspack.dsk`. In either form,
+`--default DB0` makes the console's default boot, `BOOT` alone and the *Boot*
+switch, start from DB0 (the pack's own `DEFBOO.COM` boots a disk on the CI);
+`--scope` tells the console that its terminal is a screen, so that the delete
+key takes characters off it (DEC's packs take it for a printing terminal, and
+print what is deleted between backslashes); and `--bsd43` adds 4.3BSD's boot
+files (*Booting 4.3BSD*).
 
 It is DEC software, and stays out of the repository like the tapes. The
 Diagnostic Supervisor loads from it (`SET LOAD CSA0:`, *Running the 8600
@@ -1089,6 +1115,86 @@ one (all zeros but the bad sector files), mount it on the console RL02,
 then `$ @SYS$UPDATE:STABACKIT CSA1:` (STABACKIT connects the console
 itself, and knows the 8600's RL02). The VMB from the SD card is still the
 one that boots, as the console would load it from its own pack.
+
+### The 8600's own console
+
+The core has the 8600's console module too, the PDP-11 that starts, stops
+and watches the VAX, and it runs what it ran: DEC's console program, *VAX
+8600 Console V9.11*, under RT-11, from the console pack. What it needs is
+the pack; what it is made of is in [docs/CONSOLE.md](docs/CONSOLE.md).
+
+1. Make the pack, or make the one you have bootable, as said above:
+   `python3 tools/mkconspack.py --boot --default DB0 --scope conspack.dsk`.
+2. In the OSD mount it on *Console RL02 (CSA1)*, set *Console* to *VAX 8600
+   (pack)*, and choose *Reset*. The program and VMB come from the pack:
+   nothing else is loaded from the SD card. The console writes to its pack
+   too (RT-11's swap file, `SNAP1.DAT`), so the image cannot be read-only, and
+   the drive's *Write Protect* must be off.
+3. Some fifteen seconds later the console is there:
+
+```
+PROM V1.0
+
+                ******************************************
+                **    VAX 8600/8650 CNSL/DIAG RL02      **
+                **          BC-FI18J-DE V9.0            **
+...
+   Copyright (c) Digital Equipment Corporation 1984, 1988.  All Rights Reserved.
+
+VAX 8600 Console V9.11 21-MAR-88
+
+Initializing
+Initializing power system
+Initializing CPU
+
+  Total memory available is 32. Megabytes
+
+         Array Slot 1 contains 4 Megabytes
+...
+         IOA0 is an SBIA (Rev level = 0)
+         IOA1 not present
+
+>>>
+```
+
+`HELP` explains all its commands (`HELP MACRO BOOT`, `HELP GENERAL REBOOT`...).
+The ones for every day:
+
+| | |
+|---|---|
+| `BOOT DB0`, `B CS1` | Boot RP07 unit 0, or the console's RL02: what the command file `DB0BOO.COM`, `CS1BOO.COM` of the pack does. `BOOT` alone boots the default. `/R5:n` gives VMB its flags: `B DB0` tests the memory and boots VMS, `B/R5:80 DB0` leaves the test out, `B/R5:1 DB0` boots VMS conversationally, `B/R5:8 DB0` starts the disk's boot block, which is NetBSD, `B/R5:10 DB0` the Diagnostic Supervisor |
+| Ctrl+P | From a running system to `>>>`; the VAX goes on running |
+| `CONTINUE` | Back to the system; if the VAX was halted it goes on from where it was |
+| `HALT`, `START addr`, `NEXT n` | Halt the VAX, start it at an address, run its instructions one by one (then the space bar runs one more) |
+| `EXAMINE`, `DEPOSIT` | With the VAX halted: memory (`E 200`, `E/V 80000000`; `/B`, `/W`, `/N:7` for the seven next ones too), the general registers (`E R0`, `E SP`, `E PC`), `E PSL`, processor registers (`E SBR`, `E/I 12`) |
+| `INITIALIZE`, `UNJAM` | The CPU, the SBI |
+| `@file` | Runs a command file of the pack |
+| `SHOW VERSION`, `SHOW PANEL`, `SHOW POWER`, `SHOW FLAGS` | |
+| `REBOOT` | The console starts again from its pack, and the VAX goes on running |
+
+The front panel's two switches are in the OSD (*Restart Switch*, *Terminal
+Switch*). The console looks at the first when it starts, when the VAX halts
+by itself and when it stops answering: with *Boot* the machine comes up by
+itself; with *Restart/Boot* a VMS that halted restarts itself (it writes its
+memory to the dump file) and boots. The OSD's *Halt CPU* types Ctrl+P.
+*Load Program* works with this console too: it types `S addr` instead of the
+monitor's letters.
+
+What the VAX asks its console for is answered by DEC's program as well: the
+logical console and its command strings, the time of year, the console
+reboot, the console's block storage (`CSA1:` in VMS), the environmental
+monitoring module. If another pack is in the drive when the console needs its
+own, it says `?WRONG CONSOLE PACK` and waits for it to be put back.
+
+Without a pack in the drive the console's PROM says `?No console pack in the
+drive` and waits for one; any key takes it to its prompt, `ROM>`, where `B`
+boots. If the pack was not made bootable it says that too.
+
+What is not there: the remote services port (there is no modem), and what
+goes into DEC's own microcode, which the core does not run: the console's
+microdiagnostics (`DIAGNOSE`, `MHC`), its microcode debugger (`DEBUG`, but
+its power supply margins) and the internal state in the file it writes when
+the CPU hangs (`SNAP1.DAT`).
 
 ### Booting from a disk: VMB
 
@@ -1556,6 +1662,22 @@ probe, shows on both.
 the disks and ends with `halting (in tight loop); hit ^P HALT`: Ctrl+P
 halts the CPU, as on the 8600's console. `sync` before switching off or
 loading something else.
+
+**From the 8600's own console** 4.3BSD boots as it did on a real 8600, with
+its own files on the console's RL02. 4.3BSD puts them there itself, over a
+copy of DEC's pack (`make update` in `/sys/consolerl`); `mkconspack.py` does the
+same on the PC, to a pack that is there already (*The console RL02*) or to a
+new one:
+
+```
+python3 tools/mkconspack.py --boot --bsd43 software/43bsd/srcsys.tar.gz conspack43.dsk
+```
+
+With it on *Console RL02 (CSA1)* and *Console* = *VAX 8600 (pack)* (*The
+8600's own console*), `BOOT`, or the *Boot* switch, brings 4.3BSD up
+multi-user, `B HPS` single user, and with `B ANY` `/boot` asks what to boot.
+Nothing is loaded from the SD card: no `boot43.bin`, no load address. *Terminal*
+stays at `7 bits`. `B DB0` still starts VMB, for a disk with VMS.
 
 **7 bits.** 4.3BSD's console driver sends what programs print with even
 parity in bit 7 (`cnstart` in `/sys/vax/cons.c` adds the parity bit of
@@ -2445,7 +2567,9 @@ With the console pack mounted (*The console RL02*), `SET LOAD CSA0:` in
 place of `SET LOAD DRA0:[SYSMAINT]` loads EDKAX and the other programs
 from the pack, as on an 8600: `LOAD EDKAX` reads the pack's RT-11
 directory and the program through STXCS and STXDB. Test 17 needs its
-own section and writes over the pack, so run it on a copy:
+own section and writes over the pack, so run it on a copy (with the 8600's
+own console a scratch pack, `mkconspack.py --blank`, put in the drive when
+the test asks whether it is scratch):
 
 ```
 DS> START/SECTION:RL02/TEST:17:17
@@ -2457,30 +2581,49 @@ Head 0 Sectors are being Written
 ...
 ```
 
-Run EDKAX one test at a time (`START/TEST:n:n`), not with `START`: many
-of its tests need parts of the 8600 the core does not have, and some of
-those wait for ever. What each test gives in the full-system simulation,
-booted and loaded from the disk:
+Run EDKAX one test at a time (`START/TEST:n:n`), not with `START`: some
+of its tests need parts of the 8600 the core does not have, and with
+r-vax's monitor as the console many wait for ever for a console program to
+answer them. With the 8600's own console (*The 8600's own console*) they
+get their answer. What each test gives in the full-system simulation,
+booted and loaded from the disk, with each of the two consoles (the OSD's
+*Console*):
 
-| Test | | Core |
-|---|---|---|
-| 1 | Internal processor registers | pass: every register reads, writes or faults as on the 8600 (STXCS and STXDB too, since the console RL02) |
-| 2 | Machine check exception | pass |
-| 3 | Console command string | waits for ever: the console's command strings (the logical console's function 20) need the 8600's console program |
-| 4 | Console reboot | pass: `?Console Reboot Initiated`, TODR still, then `40` from the logical console, 2 s later |
-| 5 | Power supply margin | waits for ever: there is no EMM |
-| 6 | Logical console communications | pass |
-| 7 | PAMM | pass, here with `SET FLAGS QUICK` (no dual address checks) |
-| 8, 9 | COLD and WARM flags | console command strings: wait for ever |
-| 10 | Cache sweep | pass |
-| 11-14 | E-box, I-box, M-box and F-box parity errors | console command strings (the console inserts the faults): wait for ever |
-| 15 | Abort flags | errors, then the CPU halts: it forces parity errors through MDCTL and MDECC, which the core cannot have (no parity) |
-| 16 | SBIA interrupts | pass: the SBI's parity reversed through SBIA 0's maintenance register (an SBI timeout, then the SBI fault interrupt), the silo comparator's interrupt, and SBI requests forced through the maintenance register that no nexus answers |
-| 17 | Console RL02 exerciser | pass, only in the `RL02` section and only with a copy of the pack (it writes over it): it asks for the drive's WRITE PROT button (the OSD's *Console RL02 Write Protect*: *On* when it says `Enable`, *Off* when it says `Disable`), then writes and reads back sectors and tracks on both heads |
-| 18 | RL02 to and from the console | pass: device status and reset (4, then 1), a block beyond the pack (81), aborts (3) and a status request in the middle of a transfer (80), block reads |
-| 19 | Power fail | only in the `POWER_FAIL` section (battery backup) |
-| 20 | Non-kernel halt attempts | pass |
-| 21-26 | Error halts | console command strings: wait for ever |
+| Test | | *Monitor* | *VAX 8600 (pack)* |
+|---|---|---|---|
+| 1 | Internal processor registers | pass: every register reads, writes or faults as on the 8600 (STXCS and STXDB too, since the console RL02) | pass |
+| 2 | Machine check exception | pass | pass |
+| 3 | Console command string | waits for ever: the console's command strings (the logical console's function 20) need the 8600's console program | pass |
+| 4 | Console reboot | pass: `?Console Reboot Initiated`, TODR still, then `40` from the logical console, 2 s later | pass: the console boots from its pack again, with the CPU running |
+| 5 | Power supply margin | waits for ever: there is no EMM | pass: the voltages, temperatures and states of the EMM, with the supplies at low, normal and high margin |
+| 6 | Logical console communications | pass | pass: the memory as eight arrays of 4 MB |
+| 7 | PAMM | pass, with `SET FLAGS QUICK` (no dual address checks) | pass, whole |
+| 8, 9 | COLD and WARM flags | wait for ever (command strings) | pass |
+| 10 | Cache sweep | pass | pass |
+| 11-14 | E-box, I-box, M-box and F-box parity errors | wait for ever (command strings: the console inserts the faults) | errors, as there is no parity to break: `Machine Check Exception did not occur` (12, 13); in test 11 the console finds no control store to write (`?MCP-E-CSMLOP`) and stays at `>>>`; test 14 has nothing to do without an F-box |
+| 15 | Abort flags | errors, then the CPU halts: it forces parity errors through MDCTL and MDECC, which the core cannot have (no parity) | the same, and the console saves what it can read of the CPU (`SNAP1.DAT`) |
+| 16 | SBIA interrupts | pass: the SBI's parity reversed through SBIA 0's maintenance register (an SBI timeout, then the SBI fault interrupt), the silo comparator's interrupt, and SBI requests forced through the maintenance register that no nexus answers | pass |
+| 17 | Console RL02 exerciser | pass, only in the `RL02` section and only with a copy of the pack (it writes over it): it asks for the drive's WRITE PROT button (the OSD's *Console RL02 Write Protect*: *On* when it says `Enable`, *Off* when it says `Disable`), then writes and reads back sectors and tracks on both heads | pass, the same: a scratch pack goes into the drive (OSD) when it asks for it, and the console's own back when it ends |
+| 18 | RL02 to and from the console | pass: device status and reset (4, then 1), a block beyond the pack (81), aborts (3) and a status request in the middle of a transfer (80), block reads | pass |
+| 19 | Power fail | only in the `POWER_FAIL` section (battery backup) | the same |
+| 20 | Non-kernel halt attempts | pass | pass |
+| 21 | HALT in kernel mode | waits for ever (command strings: the console starts the CPU again) | pass |
+| 22 | Double error | the same | pass |
+| 23 | CHMx on the interrupt stack | the same | pass |
+| 24, 25 | Vectors with bits 1:0 set, for CHMx and for the rest | the same | pass |
+| 26 | Interrupt stack not valid | the same | pass |
+
+In tests 3, 8, 9 and 21-26 the VAX sends the console a command line, to be
+run when it halts, and halts: with a HALT, a double error, a CHMK on the
+interrupt stack... The console runs the line, which starts the VAX again, and
+the test looks at the halt code and the PC the console took down:
+
+```
+Test 26: Inaccessible/Bad Interrupt Stack causes Halt Test [Pass 1]
+
+        CPU stopped, CONSOLE_COMMAND_STRING RECEIVED FROM CPU (CSM code 04)
+        PC 0000EEA2
+```
 
 What it took: the 8600's MDECC, MENA, MCCTL, DFI, ESPA and ESPD registers
 and NICR as write-only (test 1, `docs/MMU.md`); the machine check frame as
@@ -2495,7 +2638,9 @@ write to CRBT makes the console print `?Console Reboot Initiated`, serve
 no line for 2 seconds while TODR stands still, and say `40` through the
 logical console when it is back (*Which console is this?*). EDKAX checks
 that TODR stops; it is what the 8600's console does, its program being
-what moves TODR on.
+what moves TODR on. For the 8600's own console, besides the console, one
+thing: a CHMx on the interrupt stack halts with PC at the CHMx, not past
+it (test 23).
 
 Test 16 and EDCLA needed SBI faults (`docs/IO.md`, *SBI faults*): SBIA
 0's maintenance register reverses the parity of what the adapter sends,
@@ -2521,11 +2666,10 @@ accesses, and P0, P1, write sequence, unexpected read data and multiple
 transmitter faults forced through SBIA 0, each with its interrupt and the
 nexus' fault bit, gone when the fault is cleared).
 
-What is left of EDKAX needs the 8600's console processor and its program
-(the command strings), its environmental monitoring module, or cache
-fault insertion: test 15 forces
-bad parity into the cache, which the core does not keep (parity bits the
-FPGA's memories do not need, there only to be broken on purpose).
+What is left of EDKAX, tests 11-15, breaks the 8600's parity on purpose -
+in the control stores, the cache, the translation buffer, the registers -
+and wants to be told where: parity bits the core does not keep, as the
+FPGA's memories do not need them.
 
 ## Running the I/O diagnostics
 
@@ -3091,12 +3235,14 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   the architecture allows, and hold off interrupts until they finish: some
   tens of microseconds for EDITPC and the decimal ones, but tens of
   milliseconds for a MOVTC of 65535 bytes.
-- **The 8600 console's other lines.** No remote services port (modem), no
-  environmental monitoring module, no console command strings (the logical
-  console's request 20, which diagnostics such as EDKAX use). The console
-  RL02 is there (*The console RL02*); booting from it reaches SYSBOOT in
-  simulation, with a test volume; VMS's use of it, and a standalone kit
-  built by VMS, are still to be tried on the board.
+- **What the 8600's console did with the 8600's own logic.** The console
+  module runs DEC's console program (*The 8600's own console*), but its
+  microdiagnostics, its microcode debugger and most of the CPU's internal
+  state are about DEC's microcode and gate arrays, which are not here. There
+  is no remote services port (no modem). With r-vax's monitor as the console
+  there is no environmental monitoring module and there are no console
+  command strings either (the logical console's request 20, which
+  diagnostics such as EDKAX use).
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
   DZ11's lines 1-7 have nothing at the other end, line 0 no modem
   control. Nothing carries the DEUNA's frames out of the FPGA yet (its
@@ -3128,6 +3274,8 @@ make -C sim toytb && sim/obj_toy/Vvax_toy 100000 # TODR from MiSTer's clock (vax
 make -C sim fputb && python3 sim/fpu_tb/vaxfp.py v.txt 20000 && sim/obj_fpu/Vfpunit v.txt
                                  # the floating point unit against an exact model
 make -C sim dqma                 # full system, SDRAM byte masks on A11/A12 (128 MB modules)
+make -C sim t11 && sim/obj_t11/Vt11 1 40000      # the 8600's console's processor against a model of the DCT11
+make -C sim csl && python3 tests/console/run.py conspack.dsk   # that console by itself, with a pack
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
@@ -3219,6 +3367,13 @@ the run wrote to its images after the checkpoint), and goes on with
 `SESSION`; the program and key arguments are then not used. An operating
 system's boot that takes an hour to simulate is then run once, and what
 comes after it as often as needed.
+`CONSOLE=halt` (or `boot`, `rb`, `rh`: its restart switch) with a bootable
+console pack in `DISK2` runs the 8600's own console, whose timers go ten times
+as fast there; `UNTIL=IOA1` waits for its last line before the prompt, some
+350 million clocks, and `!K1` / `!K0` in `SESSION` turn its terminal switch to
+Local/Disable and back. `!Mnfile` puts another image in a drive, as the OSD
+does with the machine running: n is 0 or 1 for the RP07s, 2 for the console's
+RL02, 3 or 4 for the tapes, and without a file the drive is empty.
 `PRELOAD=file@hexaddr` puts a file into memory after the memory test, as if an
 earlier program had left it there. `TTOLOG=file` writes everything the CPU
 sent to the console line into a file. `MEMDUMP=addr:count,...` prints memory
@@ -3275,6 +3430,9 @@ them.
 - `software/fuzztest.bin`: `python3 tests/fuzz/mkfuzztest.py` (see *Random
   programs against the reference simulator*).
 - Font ROM: `python3 tools/mkfont.py spleen-8x16.bdf rtl/mister/vt_font.hex`.
+- The firmware of the 8600's console module: `python3 tools/mkcslfw.py`
+  assembles `rtl/mister/cslfw.s` (with `tools/pasm.py`) into `cslfw_lo.hex`,
+  `cslfw_hi.hex` and `cslmarks.hex`.
 - Self-test text: `python3 tools/mkmsg.py rtl/mister/vax_msg.v`.
 - r-vax source fixes: `python3 tools/patch_rvax.py` (idempotent) - four
   incomplete sensitivity lists, the `rtl/` path and `ramstyle` of the microcode

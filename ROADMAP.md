@@ -517,8 +517,8 @@ and passes `mmutest.bin`'s 74 tests there.
   checks of tests 1 and 7): STXCS and STXDB answered as the console
   program answers them, from the console pack's image (`t97`), and DEC's
   CNSL/DIAG pack built from the update tapes (`tools/mkconspack.py`).
-  Left: what needs the console's processor and program (command strings),
-  the EMM, or bad cache parity forced through MDCTL (test 15).
+  Left: what needs parity errors put into DEC's microcode or the cache
+  (tests 11 to 15).
 - DEC's repair diagnostics for the adapters and the devices (README,
   *Running the I/O diagnostics*) - done (in simulation, and on the board
   with bundle 28):
@@ -547,13 +547,19 @@ and passes `mmutest.bin`'s 74 tests there.
   DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
   the scanner, maintenance mode, DC003 interrupts; t85-t88): eight lines,
   line 0 on the MiSTer UART (OSD), and PPP for NetBSD through it.
-- The 8600 console's own command language (`>>>`, BOOT, EXAMINE, DEPOSIT,
-  CONTINUE, HALT), replacing r-vax's minimal monitor - as the 8600 has
-  it: a console processor (the 8600's is a T-11, a PDP-11) with its own
-  program, and the console RL02 (`CSA1:`, an RT-11 volume) holding VMB.EXE
-  and the boot command files (DEFBOO.COM, DB0BOO.COM...) that BOOT runs.
-  After DEC's *VAX 8600/8650 Console Software Specification*
-  (EY-4818E-DX-0001). Later.
+- The 8600's own console (`>>>`, BOOT, EXAMINE, DEPOSIT, CONTINUE, HALT) -
+  done in simulation, the board next ([docs/CONSOLE.md](docs/CONSOLE.md)): the
+  console module, a PDP-11 with the T-11's instructions and 256 KB
+  (`rtl/mister/vax_csl.v`, `t11.v`), runs DEC's own console program, V9.11, under
+  RT-11 from the console pack, bit for bit; what stood around the T-11 -
+  its PROM, the serial ports, the power supplies' monitor, the diagnostic bus
+  into the CPU, the console support microcode - is played by a firmware of
+  our own on the same processor (`cslfw.s`). On with the OSD's *Console*; r-vax's
+  monitor stays for whoever has no pack. It boots VMS, NetBSD and, from
+  4.3BSD's own command files, 4.3BSD; Ctrl+P, HALT, NEXT and CONTINUE work
+  with them running, and VMS's shutdown asks it for the reboot; EDKAX's
+  tests that wait for ever without it (3, 5, 8, 9, 21-26) pass, all but
+  those that break the 8600's parity on purpose (11-15).
 - Console RL02 (`CSA1:`) through STXCS/STXDB - done for the Diagnostic
   Supervisor and EDKAX (`rtl/mister/vax_stx.v`, OSD *Console RL02*);
   *Boot Device* CSA1 boots from it as `BOOT CS1` does (VMB asks for the
