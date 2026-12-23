@@ -5,6 +5,7 @@ pyte VT100 emulator on deterministic and random byte streams.
 Run from sim/:  python3 term_test.py [n_random]
 Requires: pip install pyte
 """
+import os
 import random
 import subprocess
 import sys
@@ -16,6 +17,10 @@ import pyte
 from pyte import charsets as cs
 from pyte import modes as mo
 from pyte.screens import Margins, Savepoint
+
+# the terminal's font is read from the project's root
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UNIT = os.path.join(ROOT, 'sim/obj_unit/Vunit_top')
 
 ESC = '\x1b'
 COLS, ROWS = 80, 30
@@ -162,7 +167,7 @@ def dut(data):
     with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as f:
         f.write(data.encode('latin-1'))
         fn = f.name
-    out = subprocess.run(['obj_unit/Vunit_top', 'term', fn], capture_output=True).stdout.decode('utf-8')
+    out = subprocess.run([UNIT, 'term', fn], capture_output=True, cwd=ROOT).stdout.decode('utf-8')
     lines = out.split('\n')
     text, attr = lines[:ROWS], lines[ROWS:2 * ROWS]
     cur = lines[2 * ROWS].split()
@@ -256,7 +261,7 @@ def reports():
     with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as f:
         f.write(data.encode('latin-1'))
         fn = f.name
-    out = subprocess.run(['obj_unit/Vunit_top', 'term', fn], capture_output=True).stdout.decode('utf-8')
+    out = subprocess.run([UNIT, 'term', fn], capture_output=True, cwd=ROOT).stdout.decode('utf-8')
     got = out.split('answers:')[1].split('\n')[0].split()
     got = ''.join(ESC if a == 'ESC' else a for a in got)
     ok = got == ''.join(want)
@@ -284,8 +289,8 @@ def keys():
         with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as f:
             f.write(modes.encode('latin-1') or b'\0')
             bf = f.name
-        out = subprocess.run(['obj_unit/Vunit_top', 'kbd', kf, 'us', bf],
-                             capture_output=True).stdout.decode().split()
+        out = subprocess.run([UNIT, 'kbd', kf, 'us', bf],
+                             capture_output=True, cwd=ROOT).stdout.decode().split()
         if ' '.join(out) != want:
             print('keys after %r: %s, want %s' % (modes, ' '.join(out), want))
             ok = False

@@ -82,7 +82,7 @@ UNIT = $(addprefix ../rtl/mister/,vt_font.v vt_term.v vax_kbd.v) unit_top.v
 
 obj_unit/Vunit_top: $(UNIT) unit_tb.cpp
 	verilator --cc --exe --build -j 4 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD \
-	  --public-flat-rw --top-module unit_top \
+	  -DMISTER --public-flat-rw --top-module unit_top \
 	  -Mdir obj_unit $(UNIT) unit_tb.cpp -CFLAGS "-O1 -w" -o Vunit_top
 
 # measurement build with the cache forced to always miss

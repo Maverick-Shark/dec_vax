@@ -81,7 +81,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
 | Power-on test | `rtl/mister/vax_selftest.v`, `vax_msg.v` | Memory test and banner |
-| Console terminal | `rtl/mister/vt_term.v`, `vt_font.v` | 80x30 VT100: scrolling region, origin, autowrap, tab stops, cursor key and keypad modes, the VT100's reports; VT102 insert/delete line |
+| Console terminal | `rtl/mister/vt_term.v`, `vt_font.v`, `vt_font.hex` | 80x30 VT100: scrolling region, origin, autowrap, tab stops, cursor key and keypad modes, the VT100's reports; VT102 insert/delete line |
 | Keyboard | `rtl/mister/vax_kbd.v` | USB keyboard, US or ES layout |
 | Serial | `rtl/mister/vax_uart.v` | Internal console line and the MiSTer UART |
 | Integration | `rtl/mister/vax_system.v`, `dec_vax.sv` | Loader, autostart, `emu` top level |
@@ -3274,7 +3274,7 @@ them.
   floating point instructions with your own random cases*).
 - `software/fuzztest.bin`: `python3 tests/fuzz/mkfuzztest.py` (see *Random
   programs against the reference simulator*).
-- Font ROM: `python3 tools/mkfont.py spleen-8x16.bdf rtl/mister/vt_font.v`.
+- Font ROM: `python3 tools/mkfont.py spleen-8x16.bdf rtl/mister/vt_font.hex`.
 - Self-test text: `python3 tools/mkmsg.py rtl/mister/vax_msg.v`.
 - r-vax source fixes: `python3 tools/patch_rvax.py` (idempotent) - four
   incomplete sensitivity lists, the `rtl/` path and `ramstyle` of the microcode
