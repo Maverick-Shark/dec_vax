@@ -45,6 +45,12 @@ sim/obj*/
 *.ppm
 __pycache__/
 
+# the DEUNA's program for MiSTer's Linux (make -C tools/net)
+tools/net/decvax_net
+tools/net/decvax_net.host
+tools/net/dec_vax_net.zip
+tools/net/sdtree/
+
 # keep the generated microcode ROM images (needed by Quartus)
 !rtl/uc-*.hex
 
