@@ -4,12 +4,36 @@
 field service update tapes as DEC's own procedure builds it under VMS, but
 without a VAX.
 
-    python3 tools/mkconspack.py [--nodiag] [--serial N] OUT TAPE...
+    python3 tools/mkconspack.py [--nodiag] [--serial N] [options] OUT TAPE...
+    python3 tools/mkconspack.py --boot [options] PACK
     python3 tools/mkconspack.py --blank [--serial N] OUT
+
+options: --default DEV, --scope, --bsd43 SRCSYS (below).
 
 --blank: an empty RL02 pack instead, all zeros but its bad sector files: a
 new pack for VMS to initialize (STABACKIT CSA1: builds a standalone BACKUP
 kit on it, which boots with the OSD's Boot Device CSA1), or a scratch pack.
+
+--boot: gives a pack built before this tool wrote bootstraps the RT-11
+bootstrap, in place, so that the console's T-11 can boot from it, and does
+what the options say to a pack that is there already.
+
+--default DEV: the console program boots what DEFBOO.COM says when it is told
+BOOT without a device, or when the front panel's restart switch is at Boot;
+as DEC sends the pack that is a disk on the CI. This copies DEVBOO.COM over it:
+DB0, for the core's RP07 unit 0.
+
+--scope: the console's terminal is a screen, not a printing terminal: the
+delete key takes characters off it. DEC's STARTF.COM says SET TT NOSCOPE, and
+is where its help says to change that.
+
+--bsd43 SRCSYS: makes it 4.3BSD's console pack too, as 4.3BSD's own Makefile
+(/sys/consolerl, "build a boot console rl02 from a DEC console rl02 pack")
+does with arff: boot, format, copy, drtest and the boot command files, over
+DEC's files of the same names (ULTRIX's), and defboo.hp as DEFBOO.COM. Then
+BOOT boots 4.3BSD from the RP07, multi-user, BOOT HPS single user, BOOT ANY
+asks; BOOT DB0 is still VMS. SRCSYS is srcsys.tar (or srcsys.tar.gz) of
+4.3BSD's distribution.
 
 TAPE: the update tapes (SIMH .tap images of the ANSI-labelled volumes), in
 order; a file on a later tape replaces one of the same name on an earlier
@@ -33,10 +57,11 @@ What the procedure (RL02.COM on the tapes) does, and this tool after it:
     automatic mode: block mode for fixed 512-byte records, else RT-11
     stream text, each record followed by CR LF unless its tape label says
     the records hold their own carriage control);
-  - the RT-11 bootstrap (COPY/BOOT=DL of RT11FB.SYS): NOT written here
-    (blocks 0 and 2-5 stay zero); only the console's T-11 boots RT-11 from
-    the pack, and the core has none: it serves the pack to the CPU itself
-    (rtl/mister/vax_stx.v).
+  - the RT-11 bootstrap (COPY/BOOT=DL of RT11FB.SYS), with which the
+    console's T-11 boots RT-11 from the pack: the primary bootstrap, that
+    DL.SYS carries for its disk (its block 0 says where: 62 and 64), in
+    block 0, and the secondary one, the monitor's blocks 1-4, in blocks
+    2-5, with the monitor's name in RAD50 where it looks for it (3724).
 
 The RT-11 volume is the RL02's 20460 blocks before its last track, which
 holds the bad sector files (DEC STD 144): the manufacturer's in the
@@ -51,6 +76,8 @@ with the DEC software you have.
 import os
 import struct
 import sys
+import tarfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ansitap  # noqa: E402
@@ -95,6 +122,11 @@ def rt_name(name):
     return [rad50(n[:3]), rad50(n[3:]), rad50(t)]
 
 
+def rt_date_word(year, month, day):
+    y = year - 1972
+    return ((y >> 5) << 14) | (month << 10) | (day << 5) | (y & 31)
+
+
 def rt_date(hdr1):
     """RT-11's date word from an ANSI HDR1's creation date, cyyddd (c ' '
     for 19yy, '0' for 20yy): age <15:14>, month <13:10>, day <9:5>, year
@@ -113,8 +145,7 @@ def rt_date(hdr1):
     while m < 12 and yday > mdays[m]:
         yday -= mdays[m]
         m += 1
-    y = year - 1972
-    return ((y >> 5) << 14) | ((m + 1) << 10) | (yday << 5) | (y & 31)
+    return rt_date_word(year, m + 1, yday)
 
 
 def tape_dir(tapes):
@@ -223,8 +254,152 @@ def write_bad_sector_files(img, serial):
         img[p:p + 256] = bsf
 
 
+def rt_files(img):
+    """An RT-11 volume's directory: name -> (first block, blocks)."""
+    names, seg = {}, 1
+    while seg:
+        p = (6 + 2 * (seg - 1)) * 512
+        nseg, seg, _, extra, blk = struct.unpack_from('<5H', img, p)
+        if nseg != NSEG:
+            raise SystemExit('not a console pack: its directory')
+        p += 10
+        while True:
+            st, a, b, c, n, _, _ = struct.unpack_from('<7H', img, p)
+            if st & E_EOS:
+                break
+            if st & E_PERM:
+                t = ''.join(R50[w // 1600] + R50[w // 40 % 40] + R50[w % 40]
+                            for w in (a, b, c))
+                names[t[:6].strip() + '.' + t[6:].strip()] = (blk, n)
+            blk += n
+            p += 14 + extra
+    return names
+
+
+def add_file(img, name, data, date=0):
+    """Put a file on the volume, in place of the one with its name: its
+    entry becomes an empty one, and the new file goes at the start of the
+    last segment's free space."""
+    n = (len(data) + 511) // 512
+    want, seg = tuple(rt_name(name)), 1
+    while seg:
+        base = (6 + 2 * (seg - 1)) * 512
+        nseg, link, _, extra, blk = struct.unpack_from('<5H', img, base)
+        if nseg != NSEG or extra:
+            raise SystemExit('not a console pack: its directory')
+        p, last = base + 10, None
+        while True:
+            st, a, b, c, m, _, _ = struct.unpack_from('<7H', img, p)
+            if st & E_EOS:
+                break
+            if st & E_PERM and (a, b, c) == want:
+                struct.pack_into('<H', img, p, E_MPTY)
+            if st & E_MPTY:
+                last = (p, blk, m)
+            blk += m
+            p += 14
+        seg = link
+    # base, p and last are the last segment's now
+    if last is None or last[2] < n:
+        raise SystemExit('no room for %s on the pack' % name)
+    if p + 2 + 14 > base + 1024:
+        raise SystemExit("no room for %s in the pack's directory" % name)
+    q, blk, m = last
+    img[q + 14:p + 16] = img[q:p + 2]
+    struct.pack_into('<7H', img, q, E_PERM, *want, n, 0, date)
+    struct.pack_into('<H', img, q + 14 + 8, m - n)
+    img[blk * 512:(blk + n) * 512] = data.ljust(n * 512, b'\0')
+
+
+def write_boot(img, monitor='RT11FB', handler='DL'):
+    names = rt_files(img)
+    for f in (monitor + '.SYS', handler + '.SYS'):
+        if f not in names:
+            raise SystemExit('%s is not on the pack' % f)
+    blk, n = names[handler + '.SYS']
+    h = img[blk * 512:(blk + n) * 512]
+    at, size = struct.unpack_from('<2H', h, 0o62)
+    if not 0 < size <= 512 or at + size > len(h):
+        raise SystemExit('%s.SYS has no bootstrap' % handler)
+    img[0:512] = h[at:at + size].ljust(512, b'\0')
+    blk = names[monitor + '.SYS'][0]
+    img[2 * 512:6 * 512] = img[(blk + 1) * 512:(blk + 5) * 512]
+    struct.pack_into('<HH', img, 2 * 512 + 0o3724, *rt_name(monitor + '.')[:2])
+
+
+def set_default(img, dev):
+    names = rt_files(img)
+    src, dst = dev.upper() + 'BOO.COM', 'DEFBOO.COM'
+    if src not in names or dst not in names:
+        raise SystemExit('%s is not on the pack' % src)
+    (a, n), (b, m) = names[src], names[dst]
+    text = bytes(img[a * 512:(a + n) * 512]).rstrip(b'\0')
+    if len(text) > m * 512:
+        raise SystemExit('%s does not fit in %s' % (src, dst))
+    img[b * 512:(b + m) * 512] = text.ljust(m * 512, b'\0')
+
+
+def set_scope(img):
+    """the console's terminal is a screen: STARTF.COM's SET TT NOSCOPE"""
+    blk, n = rt_files(img)['STARTF.COM']
+    text = bytes(img[blk * 512:(blk + n) * 512])
+    if text.count(b'SET TT NOSCOPE,') == 1:
+        img[blk * 512:(blk + n) * 512] = text.replace(b'SET TT NOSCOPE,NOCRLF,TAB\t',
+                                                      b'SET TT SCOPE,NOCRLF,TAB  \t')
+    elif text.count(b'SET TT SCOPE,') != 1:
+        raise SystemExit('STARTF.COM does not say SET TT NOSCOPE')
+
+
+# 4.3BSD's /sys/consolerl/Makefile: $OBJS, in its order
+BSD43 = ('boot defboo.hp anyboo.com hkmboo.com hksboo.com hpmboo.com hpsboo.com '
+         'ramboo.com rasboo.com upmboo.com upsboo.com format copy drtest').split()
+
+
+def add_bsd43(img, srcsys):
+    with tarfile.open(srcsys) as t:
+        for f in BSD43:
+            m = t.getmember('./consolerl/' + f)
+            d = time.gmtime(m.mtime)
+            name = 'DEFBOO.COM' if f == 'defboo.hp' else f.upper()
+            add_file(img, name if '.' in name else name + '.',
+                     t.extractfile(m).read(),
+                     rt_date_word(d.tm_year, d.tm_mon, d.tm_mday))
+
+
 def main():
     a = sys.argv[1:]
+    scope = '--scope' in a
+    if scope:
+        a.remove('--scope')
+    bsd43 = None
+    if '--bsd43' in a:
+        i = a.index('--bsd43')
+        bsd43 = a[i + 1]
+        del a[i:i + 2]
+    default = None
+    if '--default' in a:
+        i = a.index('--default')
+        default = a[i + 1]
+        del a[i:i + 2]
+    if '--boot' in a:
+        a.remove('--boot')
+        if len(a) != 1:
+            raise SystemExit(__doc__)
+        with open(a[0], 'r+b') as f:
+            img = bytearray(f.read())
+            write_boot(img)
+            if default:
+                set_default(img, default)
+            if scope:
+                set_scope(img)
+            if bsd43:
+                add_bsd43(img, bsd43)
+            f.seek(0)
+            f.write(img)
+        what = '4.3BSD' if bsd43 else default.upper() if default else ''
+        print('%s: the console can boot it%s' %
+              (a[0], ', and boots %s by itself' % what if what else ''))
+        return
     nodiag = '--nodiag' in a
     if nodiag:
         a.remove('--nodiag')
@@ -267,6 +442,13 @@ def main():
     for k, s in enumerate(directory(entries, blk, RT_BLKS - blk)):
         img[(6 + 2 * k) * 512:(8 + 2 * k) * 512] = s
     write_bad_sector_files(img, serial)
+    write_boot(img)
+    if default:
+        set_default(img, default)
+    if scope:
+        set_scope(img)
+    if bsd43:
+        add_bsd43(img, bsd43)
     with open(out, 'wb') as f:
         f.write(img)
     print('%s: %d files, %d of %d blocks used, %d free'
