@@ -146,7 +146,10 @@ module vax_core #(
 	input             eth_tx_fail,
 	input             eth_rx_req,
 	input      [11:0] eth_rx_len,
-	output            eth_rx_ack
+	output            eth_rx_ack,
+	input      [47:0] eth_mac,        // its ROM's address
+	output     [47:0] eth_phys,       // what it listens to
+	output            eth_prom
 );
 
 	/* CPU */
@@ -638,7 +641,10 @@ module vax_core #(
 		.tx_fail  (eth_tx_fail),
 		.rx_req   (eth_rx_req),
 		.rx_len   (eth_rx_len),
-		.rx_ack   (eth_rx_ack)
+		.rx_ack   (eth_rx_ack),
+		.mac      (eth_mac),
+		.phys     (eth_phys),
+		.prom     (eth_prom)
 	);
 
 	/* memory: 32 MB at physical 0x00000000-0x01FFFFFF */

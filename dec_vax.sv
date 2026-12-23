@@ -32,7 +32,6 @@ assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
-assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;
 
 assign VGA_SL = 0;
 assign VGA_F1 = 0;
@@ -75,11 +74,17 @@ assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
 //  22      VMB memory test: 0 = on, 1 = off (R5<7>)
 //  23      terminal: 0 = 8 bits, 1 = 7 bits (the eighth bit is parity)
 //  24      the MiSTer UART: 0 = the console's copy, 1 = the DZ11's line 0
-//  25      the DEUNA on the Unibus: 0 = off, 1 = on (its frames go nowhere
-//          yet: nothing carries them out of the FPGA)
+//  25      the DEUNA on the Unibus: 0 = off, 1 = on
 //  26      the console RL02's WRITE PROT button: 0 = off, 1 = on
 //  28:27   boot device: 0 = DBA0, 1 = DBA1 (RP07 unit 0, 1), 2 = CSA1 (the
 //          console RL02: VMB's device type 40, as BOOT CS1)
+//  29      CPU speed: 0 = full, 1 = a VAX 8600's
+//  30      console: 0 = the monitor, 1 = the 8600's own, from its pack
+//  32:31   the 8600's restart switch: 0 = halt, 1 = boot, 2 = restart/boot,
+//          3 = restart/halt
+//  33      its terminal switch: 0 = local, 1 = local/disable
+//  35:34   the network the DEUNA is on, for the program on the HPS
+//          (tools/net): 0 = eth0, 1 = eth1, 2 = wlan0, 3 = tap0
 //  122:121 aspect ratio
 
 `include "build_id.v"
@@ -110,7 +115,8 @@ localparam CONF_STR = {
 	"O[7],Keyboard,US,ES;",
 	"O[23],Terminal,8 bits,7 bits;",
 	"O[24],UART,Console copy,DZ11 line 0;",
-	"O[25],DEUNA,Off,On (no network);",
+	"O[25],DEUNA,Off,On;",
+	"O[35:34],DEUNA Network,eth0,eth1,wlan0,tap0;",
 	"O[8],UART Console In,Off,On;",
 	"O[15],Ctrl+P,Halts the CPU,Is a character;",
 	"T[14],Halt CPU (Ctrl+P);",
@@ -277,8 +283,6 @@ wire        ce_pix, hs, vs, hblank, vblank;
 wire  [7:0] vr, vg, vb;
 wire [15:0] audio;
 wire        led, led_run, disk_act;
-// the DEUNA's frame port: nothing at the other end yet
-wire        eth_tx_req;
 
 vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CACHEIDX)) vax
 (
@@ -363,17 +367,14 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.tp_mounted     (img_mounted[4:3]),
 
 	.deuna          (status[25]),
-	.eth_fb_ad      (12'd0),
-	.eth_fb_wd      (8'd0),
-	.eth_fb_we      (1'b0),
-	.eth_fb_rd      (),
-	.eth_tx_req     (eth_tx_req),
-	.eth_tx_len     (),
-	.eth_tx_ack     (eth_tx_req),   // sent at once, to no one
-	.eth_tx_fail    (1'b0),
-	.eth_rx_req     (1'b0),
-	.eth_rx_len     (12'd0),
-	.eth_rx_ack     (),
+	.net            (status[35:34]),
+	.ddr_busy       (DDRAM_BUSY),
+	.ddr_addr       (DDRAM_ADDR),
+	.ddr_dout       (DDRAM_DOUT),
+	.ddr_dout_ready (DDRAM_DOUT_READY),
+	.ddr_rd         (DDRAM_RD),
+	.ddr_din        (DDRAM_DIN),
+	.ddr_we         (DDRAM_WE),
 
 	.ce_pix         (ce_pix),
 	.hs             (hs),
@@ -388,6 +389,11 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.led_user       (led),
 	.led_disk       (led_run)
 );
+
+// the HPS's DDR3, a quadword at a time: the DEUNA's mailbox (vax_ethmb.v)
+assign DDRAM_CLK      = clk_sys;
+assign DDRAM_BURSTCNT = 8'd1;
+assign DDRAM_BE       = 8'hFF;
 
 assign CLK_VIDEO = clk_sys;
 assign CE_PIXEL  = ce_pix;

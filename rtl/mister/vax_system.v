@@ -23,9 +23,10 @@
 //  wired as a local line (its carrier always on, its DTR not passed on).
 //
 //  The DEUNA (vax_deuna.v, on the Unibus) is there when deuna is on (the
-//  OSD); its frames leave and arrive on the eth_* ports, which the top
-//  level ties off until something carries them out of the FPGA: a frame
-//  sent then goes out on a segment where no other station answers.
+//  OSD); its frames go through a mailbox in the HPS's DDR3 (vax_ethmb.v,
+//  the ddr_* ports) to a program on MiSTer's Linux, which takes them to the
+//  network. With no such program they are gone once sent, as on a segment
+//  where no other station answers.
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -135,18 +136,16 @@ module vax_system #(
 	output      [7:0] tp_buff_din,
 	input       [1:0] tp_mounted,
 
-	// the DEUNA's frame port (vax_deuna.v)
-	input      [11:0] eth_fb_ad,
-	input       [7:0] eth_fb_wd,
-	input             eth_fb_we,
-	output      [7:0] eth_fb_rd,
-	output            eth_tx_req,
-	output     [11:0] eth_tx_len,
-	input             eth_tx_ack,
-	input             eth_tx_fail,
-	input             eth_rx_req,
-	input      [11:0] eth_rx_len,
-	output            eth_rx_ack,
+	// the network the DEUNA is on (the OSD), and the HPS's DDR3, where its
+	// frames go (vax_ethmb.v): MiSTer's DDRAM_*
+	input       [1:0] net,
+	input             ddr_busy,
+	output     [28:0] ddr_addr,
+	input      [63:0] ddr_dout,
+	input             ddr_dout_ready,
+	output            ddr_rd,
+	output     [63:0] ddr_din,
+	output            ddr_we,
 
 	// video
 	output            ce_pix,
@@ -388,6 +387,13 @@ module vax_system #(
 	wire  [3:0] csl_leds;
 	wire        csl_rxwait;
 
+	// the DEUNA's frame port and addresses (to vax_ethmb.v)
+	wire [11:0] eth_fb_ad, eth_tx_len, eth_rx_len;
+	wire  [7:0] eth_fb_wd, eth_fb_rd;
+	wire        eth_fb_we, eth_tx_req, eth_tx_ack, eth_rx_req, eth_rx_ack;
+	wire        eth_prom;
+	wire [47:0] eth_mac, eth_phys;
+
 	vax_core #(.CLK_HZ(CLK_HZ), .CACHEIDX(CACHEIDX), .TSCALE(TSCALE),
 	           .CSL_HZ(CSL_HZ)) core (
 		.clk        (clk),
@@ -479,10 +485,41 @@ module vax_system #(
 		.eth_tx_req   (eth_tx_req),
 		.eth_tx_len   (eth_tx_len),
 		.eth_tx_ack   (eth_tx_ack),
-		.eth_tx_fail  (eth_tx_fail),
+		.eth_tx_fail  (1'b0),
 		.eth_rx_req   (eth_rx_req),
 		.eth_rx_len   (eth_rx_len),
-		.eth_rx_ack   (eth_rx_ack)
+		.eth_rx_ack   (eth_rx_ack),
+		.eth_mac      (eth_mac),
+		.eth_phys     (eth_phys),
+		.eth_prom     (eth_prom)
+	);
+
+	/* the DEUNA's network, by way of the HPS */
+	vax_ethmb ethmb (
+		.clk            (clk),
+		.rst            (rst_mem),
+		.en             (deuna),
+		.net            (net),
+		.mac            (eth_mac),
+		.phys           (eth_phys),
+		.prom           (eth_prom),
+		.fb_ad          (eth_fb_ad),
+		.fb_wd          (eth_fb_wd),
+		.fb_we          (eth_fb_we),
+		.fb_rd          (eth_fb_rd),
+		.tx_req         (eth_tx_req),
+		.tx_len         (eth_tx_len),
+		.tx_ack         (eth_tx_ack),
+		.rx_req         (eth_rx_req),
+		.rx_len         (eth_rx_len),
+		.rx_ack         (eth_rx_ack),
+		.ddr_busy       (ddr_busy),
+		.ddr_addr       (ddr_addr),
+		.ddr_dout       (ddr_dout),
+		.ddr_dout_ready (ddr_dout_ready),
+		.ddr_rd         (ddr_rd),
+		.ddr_din        (ddr_din),
+		.ddr_we         (ddr_we)
 	);
 
 	// --------------------------------------------- console output (TTO)

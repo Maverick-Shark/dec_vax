@@ -409,7 +409,10 @@ module tb_cpu #(
 		.tx_fail  (tx_fail),
 		.rx_req   (rx_req),
 		.rx_len   (rx_len),
-		.rx_ack   (rx_ack)
+		.rx_ack   (rx_ack),
+		.mac      (48'h01_4E_00_2B_00_08),   // 08-00-2B-00-4E-01
+		.phys     (),
+		.prom     ()
 	);
 
 	// the station at the other end of the DEUNA's frame port: every frame

@@ -77,7 +77,9 @@
 //               for the Terminal Switch at Local/Disable)
 //   TAPE0/TAPE1 the tapes of TU78 units 0 and 1 (vax_tm78.v, .tap images)
 //   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
-//               ethpeer.h: a host 10.0.2.2 that answers ARP and ping;
+//               ethpeer.h: a host 10.0.2.2 that answers ARP and ping, by way
+//               of the mailbox in the HPS's DDR3 (hpsddr.h: DDRSHM for the
+//               real program on the host, NETLATE); DENET the OSD's network;
 //               ETHLOG=1 prints the frames; DETRACE=1 its register
 //               references, commands, interrupt bits and interrupts
 //   PROFILE     clocks per opcode, from one decode to the next; STATEPROF
@@ -91,7 +93,7 @@
 #include <vector>
 #include <algorithm>
 #include "hpsdisk.h"
-#include "ethpeer.h"
+#include "hpsddr.h"
 #include "Vtb_top.h"
 #include "Vtb_top___024root.h"
 #include "verilated.h"
@@ -99,7 +101,7 @@
 static Vtb_top *tb;
 static uint64_t cycles = 0;
 static HpsDisk hps;                     // the disk images (hpsdisk.h)
-static EthPeer eth;                     // the DEUNA's network (ethpeer.h)
+static HpsDdr eth;                      // the DEUNA's network (hpsddr.h, ethpeer.h)
 static uint64_t nhit = 0, nmiss = 0, nrun = 0, ninst = 0;
 static FILE *itr = 0;                   // ITRACE file
 static int      halted_d = 1, state_d = 0;
@@ -596,6 +598,7 @@ static void save_state(const char *fn) {
 	os << *tb;
 	os << cycles << nhit << nmiss << nrun << ninst << (uint32_t)halted_d
 	   << (uint32_t)state_d << (uint32_t)ps2_toggle << tto_log << uart_log;
+	eth.save(os);
 	os.close();
 	for (int u = 0; u < HpsDisk::NU; u++) {
 		const char *spec = getenv(HpsDisk::envname(u));
@@ -616,6 +619,7 @@ static void restore_state(const char *fn) {
 	uint32_t hd, sd, pt;
 	os >> *tb;
 	os >> cycles >> nhit >> nmiss >> nrun >> ninst >> hd >> sd >> pt >> tto_log >> uart_log;
+	eth.restore(os);
 	os.close();
 	halted_d = hd; state_d = sd; ps2_toggle = pt;
 	printf("[%llu] --- restored from %s\n", (unsigned long long)cycles, fn);
@@ -847,6 +851,7 @@ int main(int argc, char **argv) {
 	tb->selftest_go = 0; tb->uart_rxd = 1;
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
 	tb->deuna = getenv("DEUNA") ? 1 : 0;	// the OSD's DEUNA: on
+	tb->net = getenv("DENET") ? atoi(getenv("DENET")) & 3 : 0;	// and its network
 	tb->cs_wprot = getenv("CSWPROT") ? 1 : 0;	// the console RL02's WRITE PROT
 	// the OSD's Console: VAX 8600, with its Restart Switch at CONSOLE: halt,
 	// boot, rb (Restart/Boot), rh (Restart/Halt); LOCDIS: the terminal switch

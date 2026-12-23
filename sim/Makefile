@@ -1,20 +1,20 @@
 # Verilator simulation of the MiSTer port (run from the project root:
 #   make -C sim   then   sim/obj/Vtb_top software/hello.bin 0 "1000P~"   )
 MISTER = vax_uart.v vax_kbd.v vt_font.v vt_term.v vax_msg.v vax_selftest.v \
-         vax_sdram.v vax_cache.v vax_sbi.v vax_uba.v vax_dz11.v vax_deuna.v vax_mba.v vax_rp07.v vax_tm78.v vax_io.v vax_stx.v \
+         vax_sdram.v vax_cache.v vax_sbi.v vax_uba.v vax_dz11.v vax_deuna.v vax_ethmb.v vax_mba.v vax_rp07.v vax_tm78.v vax_io.v vax_stx.v \
          vax_toy.v t11.v vax_csl.v vax_core.v vax_system.v
 RVAX = div.v ucode.v intrpt.v intclk.v constx.v consrx.v cons86.v console.v mmu.v \
        argdecode.v alu.v vcache.v decunit.v fpunit.v cmdecode.v cpu.v
 SRC = $(addprefix ../rtl/,$(RVAX)) $(addprefix ../rtl/mister/,$(MISTER)) sdram_model.v tb_top.v
 
-obj/Vtb_top: $(SRC) tb.cpp hpsdisk.h ethpeer.h
+obj/Vtb_top: $(SRC) tb.cpp hpsdisk.h hpsddr.h ethpeer.h
 	verilator --cc --exe --build -j 4 -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD \
 	  -DMISTER -DCLKPERBIT=16 -DCACHEIDX=10 --public-flat-rw -I../rtl --top-module tb_top \
 	  -Mdir obj $(SRC) tb.cpp -CFLAGS "-O1 -w" -o Vtb_top
 
 # the same, optimized harder: for long runs (the Diagnostic Supervisor and
 # EVKAE, tests/evkae/run_sim.sh)
-obj_fast/Vtb_top: $(SRC) tb.cpp hpsdisk.h ethpeer.h
+obj_fast/Vtb_top: $(SRC) tb.cpp hpsdisk.h hpsddr.h ethpeer.h
 	verilator --cc --exe --build -j 4 -O3 --x-assign fast --x-initial fast \
 	  -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD -DMISTER -DCLKPERBIT=16 -DCACHEIDX=10 \
 	  --public-flat-rw -I../rtl --top-module tb_top -Mdir obj_fast $(SRC) tb.cpp \
@@ -25,7 +25,7 @@ fast: obj_fast/Vtb_top
 # the same with checkpoints (--savable): "!Cfile" in SESSION writes one,
 # RESTORE=file starts from it (tb.cpp, save_state); for runs of hours, the
 # operating systems
-obj_save/Vtb_top: $(SRC) tb.cpp hpsdisk.h ethpeer.h
+obj_save/Vtb_top: $(SRC) tb.cpp hpsdisk.h hpsddr.h ethpeer.h
 	verilator --cc --exe --build -j 4 -O3 --x-assign fast --x-initial fast --savable \
 	  -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD -DMISTER -DCLKPERBIT=16 -DCACHEIDX=10 \
 	  --public-flat-rw -I../rtl --top-module tb_top -Mdir obj_save $(SRC) tb.cpp \
@@ -67,6 +67,16 @@ obj_csl/Vcsl: ../rtl/mister/vax_csl.v ../rtl/mister/t11.v csl_tb.cpp
 	  -GCLK_HZ=5000000 -Mdir obj_csl ../rtl/mister/vax_csl.v ../rtl/mister/t11.v \
 	  csl_tb.cpp -CFLAGS "-O2 -w" -o Vcsl
 
+# the DEUNA and its mailbox in the HPS's DDR3, with random frames
+# (sim/obj_net/Vnet_top [seed] [rounds])
+net: obj_net/Vnet_top
+
+obj_net/Vnet_top: ../rtl/mister/vax_deuna.v ../rtl/mister/vax_ethmb.v net_top.v net_tb.cpp hpsddr.h ethpeer.h
+	verilator --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
+	  -Wno-fatal -Wno-WIDTH --public-flat-rw --top-module net_top -Mdir obj_net \
+	  ../rtl/mister/vax_deuna.v ../rtl/mister/vax_ethmb.v net_top.v net_tb.cpp \
+	  -CFLAGS "-O2 -w -I.." -o Vnet_top
+
 # unit test of vax_toy.v (TODR from the RTC) against the C library
 toytb: obj_toy/Vvax_toy
 
@@ -94,7 +104,7 @@ obj_fpu/Vfpunit: ../rtl/fpunit.v fpu_tb/fpu_tb.cpp
 	  -CFLAGS "-O1 -w" -o Vfpunit
 
 clean:
-	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf obj_t11 obj_csl
+	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf obj_t11 obj_csl obj_net
 
 UNIT = $(addprefix ../rtl/mister/,vt_font.v vt_term.v vax_kbd.v) unit_top.v
 

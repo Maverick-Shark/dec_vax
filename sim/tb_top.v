@@ -80,18 +80,15 @@ module tb_top #(
 	input  [63:0] img_size,
 	output        disk_active,
 
-	// the DEUNA's frame port: tb.cpp's network (ethpeer.h)
-	input  [11:0] eth_fb_ad,
-	input   [7:0] eth_fb_wd,
-	input         eth_fb_we,
-	output  [7:0] eth_fb_rd,
-	output        eth_tx_req,
-	output [11:0] eth_tx_len,
-	input         eth_tx_ack,
-	input         eth_tx_fail,
-	input         eth_rx_req,
-	input  [11:0] eth_rx_len,
-	output        eth_rx_ack
+	// the HPS's DDR3, with the DEUNA's mailbox: tb.cpp's (hpsddr.h)
+	input   [1:0] net,
+	input         ddr_busy,
+	output [28:0] ddr_addr,
+	input  [63:0] ddr_dout,
+	input         ddr_dout_ready,
+	output        ddr_rd,
+	output [63:0] ddr_din,
+	output        ddr_we
 );
 
 	wire [12:0] sd_a;
@@ -135,10 +132,9 @@ module tb_top #(
 		.tp_lba(dk_lba3), .tp_rd(dk_rd[4:3]), .tp_wr(dk_wr[4:3]),
 		.tp_ack(dk_ack[4:3]), .tp_buff_din(dk_buff_din3),
 		.tp_mounted(img_mounted[4:3]),
-		.eth_fb_ad(eth_fb_ad), .eth_fb_wd(eth_fb_wd), .eth_fb_we(eth_fb_we),
-		.eth_fb_rd(eth_fb_rd), .eth_tx_req(eth_tx_req), .eth_tx_len(eth_tx_len),
-		.eth_tx_ack(eth_tx_ack), .eth_tx_fail(eth_tx_fail),
-		.eth_rx_req(eth_rx_req), .eth_rx_len(eth_rx_len), .eth_rx_ack(eth_rx_ack)
+		.net(net), .ddr_busy(ddr_busy), .ddr_addr(ddr_addr),
+		.ddr_dout(ddr_dout), .ddr_dout_ready(ddr_dout_ready),
+		.ddr_rd(ddr_rd), .ddr_din(ddr_din), .ddr_we(ddr_we)
 	);
 
 	// DQM_ON_A models the modules (128 MB among them) whose chips take their

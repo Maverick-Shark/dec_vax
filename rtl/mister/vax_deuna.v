@@ -59,9 +59,19 @@
 //  STOP and START; on a buffer it is UBTO in the entry. Counters as UG
 //  table 4-21 (no collisions or deferrals on this wire).
 //
-//  Not done: the maintenance protocol the DEUNA's microcode answers on
-//  its own (loop messages, request ID and system ID, remote boot,
-//  down-line load); the collision test (ECT: it always passes).
+//  Maintenance messages (UG 4.10), which the DEUNA's microcode answers on
+//  its own, ready or running, with nothing of it seen by the VAX, unless
+//  DMNT or DTCR is set in the mode: a loop message (type 90-00, to its
+//  physical address or to everybody) whose function is Forward goes on to
+//  the forward address, 8 more in its skip count; a request ID (60-02,
+//  code 5, to its physical address) gets the system ID message, made of
+//  the system ID parameters, with the request's receipt number; and every
+//  T_SYSID seconds the system ID goes to the remote console multicast
+//  address, AB-00-00-02-00-00. Any other message, a loop Reply, a boot
+//  message (the board's switches say that remote boot is off) is a
+//  datagram like the rest. None of this is counted.
+//
+//  Not done: down-line load; the collision test (ECT: it always passes).
 //
 //  The frame port: the module's 4 KB buffer, its second port (fb_*), and
 //  two handshakes.
@@ -80,6 +90,8 @@
 //  does not take a received packet, so the other side must answer tx_ack
 //  without waiting for rx_ack. With the port tied off (tx_ack = tx_req,
 //  tx_fail = rx_req = 0) the DEUNA works with nothing at the other end.
+//  mac is the default physical address, the one in the DEUNA's ROM; phys
+//  and prom tell the other side what the DEUNA listens to.
 //
 //  en: the OSD's switch; with it off the DEUNA does not answer at all
 //  (the Unibus times out at 774510, as with no DEUNA in the machine).
@@ -97,9 +109,10 @@
 module vax_deuna #(
 	parameter [17:0] BASE       = 18'o774510,
 	parameter [15:0] VEC        = 16'o120,
-	parameter [47:0] MAC        = 48'h01_4E_00_2B_00_08,  // 08-00-2B-00-4E-01 (byte 0 low)
 	parameter        CLK_HZ     = 50000000,
-	parameter [31:0] T_SELFTEST = 32'd350000000           // 7 s (UG 3.3.1: 7 to 10)
+	parameter        CLK_SEC    = CLK_HZ,                 // a second (less in benches)
+	parameter [31:0] T_SELFTEST = 32'd350000000,          // 7 s (UG 3.3.1: 7 to 10)
+	parameter  [9:0] T_SYSID    = 10'd540                 // 9 min (UG 4.10.2: 8 to 10)
 ) (
 	input  wire         clk,
 	input  wire         pwr,               // power-up: the self-test
@@ -140,7 +153,10 @@ module vax_deuna #(
 	input  wire         tx_fail,
 	input  wire         rx_req,
 	input  wire  [11:0] rx_len,
-	output reg          rx_ack
+	output reg          rx_ack,
+	input  wire  [47:0] mac,               // byte 0 low
+	output reg   [47:0] phys,
+	output wire         prom
 );
 
 	assign ub_vec = VEC;
@@ -277,7 +293,10 @@ module vax_deuna #(
 	// ==================================================================
 	//  the buffer: port A for the engine, port B for the frame port
 	// ==================================================================
-	reg   [7:0] mem [0:4095];
+	// (no_rw_check: both ports write, and Quartus makes a block RAM of that
+	// only if nothing is promised of a read at the address being written;
+	// nothing here looks at one)
+	(* ramstyle = "M10K, no_rw_check" *) reg [7:0] mem [0:4095];
 	reg  [11:0] a_ad;
 	reg   [7:0] a_wd;
 	reg         a_we;
@@ -432,7 +451,8 @@ module vax_deuna #(
 
 	// the system ID parameters after a reset (UG table 4-27), word k
 	function [15:0] sid_def;
-		input [6:0] k;
+		input  [6:0] k;
+		input [47:0] m;
 		case (k)
 		7'd11: sid_def = 16'h0260;       // TYPE: 60-02, MOP remote console
 		7'd12: sid_def = 16'd28;         // CCOUNT
@@ -443,9 +463,9 @@ module vax_deuna #(
 		7'd19: sid_def = 16'h0502;       // FVAL1 5, FLEN 2
 		7'd20: sid_def = 16'h0700;       // HATYPE <07:00> 7, FVAL2 0
 		7'd21: sid_def = 16'h0600;       // HALEN 6, HATYPE <15:08> 0
-		7'd22: sid_def = MAC[15:0];      // HA: the default physical address
-		7'd23: sid_def = MAC[31:16];
-		7'd24: sid_def = MAC[47:32];
+		7'd22: sid_def = m[15:0];        // HA: the default physical address
+		7'd23: sid_def = m[31:16];
+		7'd24: sid_def = m[47:32];
 		7'd25: sid_def = 16'h0064;       // DTYPE
 		7'd26: sid_def = 16'h0101;       // DVALUE 1, DLEN 1
 		default: sid_def = 16'd0;        // VC, SOFTID, the rest
@@ -456,7 +476,6 @@ module vax_deuna #(
 	//  the engine
 	// ==================================================================
 	reg   [6:0] st, ret, mret, aret, tret;
-	reg  [47:0] phys;
 	reg  [15:0] mode;
 	reg   [3:0] mc_n;                // multicast addresses in the list
 	reg         mc_sel;              // the list in use: MCB0 or MCB1
@@ -475,8 +494,9 @@ module vax_deuna #(
 
 	// the mode (UG table 4-22)
 	wire        m_prom = mode[15], m_enal = mode[14], m_drdc = mode[13],
-	            m_tpad = mode[12], m_dtcr = mode[3], m_loop = mode[2],
-	            m_hdpx = mode[0];
+	            m_tpad = mode[12], m_dmnt = mode[9], m_dtcr = mode[3],
+	            m_loop = mode[2], m_hdpx = mode[0];
+	assign prom = m_prom && state == ST_RUN;
 
 	// the port status (UG table 4-23)
 	reg         s_merr, s_cerr, s_tmot, s_rrng, s_trng;
@@ -497,7 +517,16 @@ module vax_deuna #(
 	reg  [31:0] st_cnt;              // the self-test
 	reg         sid_init;            // the system ID parameters to their defaults
 	reg   [7:0] sb;
-	wire [15:0] sid_w = sid_def(sb[7:1]);
+	wire [15:0] sid_w = sid_def(sb[7:1], mac);
+
+	// what comes in is for the rings, or a maintenance message perhaps
+	wire        r_dg  = state == ST_RUN && !susp;
+	wire        r_mnt = (state == ST_RUN || state == ST_READY) &&
+	                    !m_dmnt && !m_dtcr;
+	reg   [9:0] sid_t;               // seconds since the last system ID
+	reg         sid_due;             // time for one
+	reg         mnt_rx;              // a received message is being answered
+	reg   [2:0] mk;                  // a byte of a maintenance message
 
 	// counters (UG table 4-21)
 	reg  [31:0] sec_t;
@@ -567,6 +596,8 @@ module vax_deuna #(
 	reg   [3:0] fe;
 	reg  [11:0] fa;
 	reg         fmatch, fmine, fm_e;
+	reg         fphys, fphbc;        // to our physical address; or broadcast
+	wire        d_phys = dst == phys, d_bcst = &dst;
 
 	reg   [3:0] lk;
 
@@ -595,7 +626,15 @@ module vax_deuna #(
 		S_R0   = 7'd67, S_R1   = 7'd68, S_R2   = 7'd69, S_R3   = 7'd70,
 		S_RW   = 7'd71, S_RW1  = 7'd72, S_RL1  = 7'd73, S_RL2  = 7'd74,
 		S_RL3  = 7'd75, S_RL4  = 7'd76, S_RF   = 7'd77, S_RF1  = 7'd78,
-		S_RF2  = 7'd79, S_RZ   = 7'd80, S_RXW  = 7'd81, S_TE2B = 7'd82;
+		S_RF2  = 7'd79, S_RZ   = 7'd80, S_RXW  = 7'd81, S_TE2B = 7'd82,
+		S_RD   = 7'd83,
+		S_CP   = 7'd84, S_CP1  = 7'd85, S_CP2  = 7'd86,
+		S_MP   = 7'd87, S_MP1  = 7'd88, S_MP2  = 7'd89, S_MP3  = 7'd90,
+		S_MP4  = 7'd91,
+		S_ML1  = 7'd92, S_ML2  = 7'd93, S_ML3  = 7'd94,
+		S_MI0  = 7'd95, S_MI1  = 7'd96, S_MI2  = 7'd97, S_MI3  = 7'd98,
+		S_MI4  = 7'd99, S_MI5  = 7'd100,
+		S_MS   = 7'd101, S_MS1 = 7'd102, S_MS2 = 7'd103, S_MS3 = 7'd104;
 
 	task dma;
 		input  [1:0] c;
@@ -615,7 +654,7 @@ module vax_deuna #(
 	// everything a reset puts back (UG 4.9.1, table 4-37)
 	task reset_all;
 		begin
-			phys <= MAC;
+			phys <= mac;
 			mode <= 16'd0;
 			mc_n <= 4'd0;
 			mc_sel <= 1'b0;
@@ -633,6 +672,7 @@ module vax_deuna #(
 			tx_req <= 1'b0;
 			pcto <= 1'b0;
 			sid_init <= 1'b1;
+			sid_due <= 1'b0;
 			sb <= 8'd0;
 			sec_t <= 32'd0;
 			c_secs <= 16'd0; c_rxe <= 16'd0; c_lostl <= 16'd0; c_txa <= 16'd0;
@@ -684,9 +724,11 @@ module vax_deuna #(
 		ev_int <= 8'd0;
 		ev_cmd_done <= 1'b0;
 		rx_ack <= 1'b0;
-		if (sec_t >= CLK_HZ - 1) begin
+		if (sec_t >= CLK_SEC - 1) begin
 			sec_t <= 32'd0;
 			c_secs <= inc16(c_secs);
+			sid_t <= (sid_t >= T_SYSID - 10'd1) ? 10'd0 : sid_t + 10'd1;
+			if (sid_t >= T_SYSID - 10'd1) sid_due <= 1'b1;
 		end else
 			sec_t <= sec_t + 32'd1;
 		if (eng_rst) begin
@@ -697,6 +739,7 @@ module vax_deuna #(
 			if (rq_rst == 2'd3) begin
 				state <= ST_RESET;
 				st_cnt <= T_SELFTEST;
+				sid_t <= 10'd0;
 			end else if (rq_rst == 2'd2 || st_cnt == 32'd0) begin
 				state <= ST_READY;
 				st_cnt <= 32'd0;
@@ -726,6 +769,10 @@ module vax_deuna #(
 			else if (state == ST_RUN && !susp && rx_poll && !rx_acq) begin
 				aret <= S_IDLE;
 				st <= S_A0;
+			end else if (sid_due) begin
+				sid_due <= 1'b0;
+				mnt_rx <= 1'b0;
+				if (r_mnt && !m_loop) st <= S_MI0;
 			end
 		end
 
@@ -812,7 +859,7 @@ module vax_deuna #(
 			else case (pcb0[7:0])
 			8'o0, 8'o3: st <= S_OK;          // no-operation
 			8'o2: begin                      // read the default physical address
-				dw1 <= MAC[15:0]; dw2 <= MAC[31:16]; dw3 <= MAC[47:32];
+				dw1 <= mac[15:0]; dw2 <= mac[31:16]; dw3 <= mac[47:32];
 				lk <= 4'd3; st <= S_PCW;
 			end
 			8'o4: begin                      // read the physical address
@@ -1093,10 +1140,10 @@ module vax_deuna #(
 			end
 		end
 		S_FLT2: begin
-			fmine  <= (m_enal && dst[0]) || dst == phys ||
-			          dst == 48'hFFFF_FFFF_FFFF;
-			fmatch <= m_prom || (m_enal && dst[0]) || dst == phys ||
-			          dst == 48'hFFFF_FFFF_FFFF;
+			fmine  <= (m_enal && dst[0]) || d_phys || d_bcst;
+			fmatch <= m_prom || (m_enal && dst[0]) || d_phys || d_bcst;
+			fphys  <= d_phys;
+			fphbc  <= d_phys || d_bcst;
 			fk <= 3'd0; fe <= 4'd0; fm_e <= 1'b1;
 			fa <= mcb; a_ad <= mcb;
 			st <= (mc_n == 4'd0) ? mret : S_FLTV;
@@ -1371,7 +1418,9 @@ module vax_deuna #(
 			r_crc <= 1'b1;
 			r_crcerr <= 1'b0;
 			flen <= rx_len;
-			if (state != ST_RUN || susp || rx_len < 12'd14 || rx_len > 12'd1514)
+			// (LOOP: the DEUNA is not on the wire)
+			if (!(r_dg || r_mnt) || m_loop || rx_len < 12'd14 ||
+			    rx_len > 12'd1514)
 				st <= S_RZ;                  // not taken
 			else begin
 				mv_base <= RXB;
@@ -1379,7 +1428,14 @@ module vax_deuna #(
 				st <= S_FLT;
 			end
 		end
-		S_R1: if (!fmatch) st <= S_RZ;       // not for us
+		S_R1: begin                          // a maintenance message?
+			mnt_rx <= 1'b1;
+			fa <= RXB + 12'd12;
+			mk <= 3'd0;
+			mret <= S_MP3;
+			st <= (r_mnt && fphbc) ? S_MP : S_RD;
+		end
+		S_RD: if (!r_dg || !fmatch) st <= S_RZ;   // not for us
 		else begin
 			mv_base <= RXB;
 			mv_p <= flen;
@@ -1515,6 +1571,130 @@ module vax_deuna #(
 			st <= S_RXW;
 		end
 		S_RXW: if (!rx_req) st <= S_IDLE;
+
+		// ---------------------------------------------------- maintenance
+		// mv_n bytes of the buffer from fa to mv_ma, then mret
+		S_CP: if (mv_n == 12'd0) st <= mret; else begin
+			a_ad <= fa;
+			st <= S_CP1;
+		end
+		S_CP1: st <= S_CP2;
+		S_CP2: begin
+			a_we <= 1'b1;
+			a_ad <= mv_ma[11:0];
+			a_wd <= a_rd;
+			fa <= fa + 12'd1;
+			mv_ma <= mv_ma + 18'd1;
+			mv_n <= mv_n - 12'd1;
+			st <= S_CP;
+		end
+		// six bytes from fa into nw0, nw1, nw2, then mret
+		S_MP: begin a_ad <= fa; st <= S_MP1; end
+		S_MP1: st <= S_MP2;
+		S_MP2: begin
+			{nw2, nw1, nw0} <= {a_rd, nw2, nw1, nw0[15:8]};
+			fa <= fa + 12'd1;
+			mk <= mk + 3'd1;
+			st <= (mk == 3'd5) ? mret : S_MP;
+		end
+		// the type, and the next four bytes: a loop message's skip count,
+		// with its function that many bytes after it; or a remote console
+		// message's character count and code
+		S_MP3: begin
+			aw0 <= nw1;
+			mk <= 3'd0;
+			if (nw0 == 16'h0090 && nw1 <= {4'd0, flen} - 16'd24 &&
+			    flen >= 12'd24) begin
+				fa <= RXB + 12'd16 + nw1[11:0];
+				mret <= S_MP4;
+				st <= S_MP;
+			end else                         // (code 5: request ID)
+				st <= (nw0 == 16'h0260 && nw2[7:0] == 8'd5 && fphys) ?
+				      S_MI0 : S_RD;
+		end
+		S_MP4: if (nw0 != 16'd2 || nw1[0]) st <= S_RD;   // Reply, or no
+		else begin                           // physical address: a datagram
+			fa <= RXB;                       // Forward: the message ...
+			mv_ma <= {6'd0, TXB};
+			mv_n <= flen;
+			mret <= S_ML1;
+			st <= S_CP;
+		end
+		S_ML1: begin                         // ... to its forward address
+			fa <= RXB + 12'd18 + aw0[11:0];
+			mv_ma <= {6'd0, TXB};
+			mv_n <= 12'd6;
+			mret <= S_ML2;
+			st <= S_CP;
+		end
+		S_ML2: begin                         // 8 more to skip
+			aw0 <= aw0 + 16'd8;
+			st <= S_ML3;
+			mk <= 3'd0;
+		end
+		S_ML3: begin
+			a_we <= 1'b1;
+			a_ad <= TXB + 12'd14 + {9'd0, mk};
+			a_wd <= mk[0] ? aw0[15:8] : aw0[7:0];
+			mk <= mk + 3'd1;
+			mv_p <= flen;
+			if (mk[0]) st <= S_MS;
+		end
+		// the system ID message: the parameters from TYPE on, CCOUNT and
+		// four bytes more, then zeros up to the least a packet has
+		S_MI0: begin a_ad <= SIDB + 12'd24; st <= S_MI1; end
+		S_MI1: st <= S_MI2;
+		S_MI2: begin
+			fa <= SIDB + 12'd22;
+			mv_ma <= {6'd0, TXB + 12'd12};
+			mv_n <= ((a_rd > 8'd174) ? 12'd174 : {4'd0, a_rd}) + 12'd4;
+			mv_p <= ((a_rd > 8'd174) ? 12'd174 : {4'd0, a_rd}) + 12'd16;
+			mret <= S_MI3;
+			st <= S_CP;
+		end
+		S_MI3: begin                         // to the one that asked ...
+			fa <= RXB + 12'd6;
+			mv_ma <= {6'd0, TXB};
+			mv_n <= 12'd6;
+			mk <= 3'd0;
+			mret <= S_MI4;
+			st <= mnt_rx ? S_CP : S_MI5;
+		end
+		S_MI4: begin                         // ... with its receipt number
+			fa <= RXB + 12'd18;
+			mv_ma <= {6'd0, TXB + 12'd18};
+			mv_n <= 12'd2;
+			mret <= S_MS;
+			st <= S_CP;
+		end
+		S_MI5: begin                         // or to AB-00-00-02-00-00
+			a_we <= 1'b1;
+			a_ad <= TXB + {9'd0, mk};
+			a_wd <= (mk == 3'd0) ? 8'hAB : (mk == 3'd3) ? 8'h02 : 8'h00;
+			mk <= mk + 3'd1;
+			if (mk == 3'd5) st <= S_MS;
+		end
+		// sent: mv_p bytes, 60 at least, from us
+		S_MS: begin
+			mv_base <= TXB;
+			mret <= S_MS1;
+			st <= S_PAD;
+		end
+		S_MS1: begin
+			tx_len <= mv_p;
+			lk <= 4'd0;
+			mret <= S_MS2;
+			st <= S_SRC;
+		end
+		S_MS2: begin
+			tx_req <= 1'b1;
+			st <= S_MS3;
+		end
+		S_MS3: if (tx_ack) begin
+			tx_req <= 1'b0;
+			r_self <= 1'b0;
+			st <= mnt_rx ? S_RZ : S_IDLE;
+		end
 		default: st <= S_IDLE;
 		endcase
 	end
