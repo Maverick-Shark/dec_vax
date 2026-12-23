@@ -566,8 +566,9 @@ clear.
 | 10 | SN | its serial number, BCD, from the same SENSE: 2001 and 2002 |
 | 13 | NER | a non-data command's status: <15:10> failure code, <9:8> the transport, <5:0> interrupt code |
 | 14-17 | NCS | a non-data command for transport 0, 1, 2 or 3: <15:8> count (0 the same as 1), <5:1> function, <0> GO; afterwards the count is what was not done |
-| 21 | ID | <15> TM RDY, <14> TM CLR (write only), <12> ILR, <9> HLDA, <8> HOLD |
-| 03, 11, 12, 20 | | maintenance registers and the internal address: 0 |
+| 20 | IA | an address of the formatter's own memory |
+| 21 | ID | <15> TM RDY, <14> TM CLR (write only), <12> ILR, <9> HLDA, <8> HOLD, <7:0> while it is held, the byte at IA: the revisions of its eight ROMs, 6 5 6 4 2 3 8 3, at the last byte but one of each 2 KB (03776, 07776...), and 0 anywhere else. VMS's driver, TFDRIVER, looks at them, and tells the operator `Microcode for device _MFA0: (TM78 controller) is not up to the current revision level` when they are lower than those |
+| 03, 11, 12 | | maintenance registers: 0 |
 | 22-37 | | no such register: ILR in ID |
 
 A data transfer command ends as the adapter's transfer ends, with DT COMP;

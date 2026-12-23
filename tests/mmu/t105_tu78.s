@@ -16,7 +16,9 @@
 ;     (retry), the tape before the record again;
 ;   - EXC while writing: the record is not on the tape;
 ;   - a data transfer command's code where non-data commands go (30, failure
-;     code 01) and the other way round.
+;     code 01) and the other way round;
+;   - the formatter's memory, held: the revisions of its ROMs, as VMS reads
+;     them.
 ;@ noref
 ;@ tape0=blank:600@600000
 ;@ rtl=18000:0000C441,18004:00008000,18008:00000015,1800C:0000000F,18010:00000000
@@ -26,7 +28,8 @@
 ;@ rtl=1805C:00000000,18060:00002000,18064:00000101,18068:00000000,1806C:00000000
 ;@ rtl=18070:00003090,18074:00000112,18078:00000080,1807C:00001000,18080:0000E480
 ;@ rtl=18084:00003090,18088:00000112,1808C:0000040D,18090:0000E480
-;@ rtl=18094:0000050D,18098:00000418,1809C:00000518,180A0:0000C0DE
+;@ rtl=18094:0000050D,18098:00000418,1809C:00000518
+;@ rtl=180A0:00008303,180A4:65642383,180A8:00008300,180AC:00000100,180B0:0000C0DE
 ;@ board=skip
 ;@ clocks=40000000
 LOG	= ^x18000
@@ -49,6 +52,7 @@ DS	= ^x1C
 SN	= ^x20
 NER	= ^x2C
 NCS	= ^x30
+IA	= ^x40
 ID	= ^x44
 BAD	= ^x48			; register 22 (octal)
 
@@ -227,6 +231,25 @@ cmp2:	sobgtr	r3, cmp
 	movl	#200, r1
 w3:	sobgtr	r1, w3
 	bicl3	#^xFFFF0000, ER(r10), (r11)+	; 0518
+
+; -------------------------------------------------- the ROMs' revisions
+	movl	#^x100, ID(r10)		; HOLD
+	movl	#^x7FE, r1
+	clrl	r2
+	movl	#8, r3
+revs:	movl	r1, IA(r10)
+	bicl3	#^xFFFF0000, ID(r10), r0
+	ashl	#4, r2, r2
+	bicl3	#^xFFFFFFF0, r0, r4
+	bisl2	r4, r2
+	addl2	#^x800, r1
+	sobgtr	r3, revs
+	movl	r0, (r11)+		; 8303
+	movl	r2, (r11)+		; 65642383
+	movl	#^x100, IA(r10)
+	bicl3	#^xFFFF0000, ID(r10), (r11)+	; 8300
+	bicl3	#^xFFFF0000, IA(r10), (r11)+	; 0100
+	clrl	ID(r10)
 	movl	#^xC0DE, (r11)+
 	halt
 

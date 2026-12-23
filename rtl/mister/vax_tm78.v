@@ -36,8 +36,11 @@
 //            <5:0> interrupt code
 //    14-17   a non-data command for transport 0, 1, 2, 3: <15:8> count
 //    NCS     (0 the same as 1), <5:1> function, <0> GO
-//    20 IA   internal address, 21 ID <7:0> internal data: the formatter's
-//            own memory, for its repair diagnostic (not modelled: 0)
+//    20 IA   internal address, 21 ID <7:0> internal data, while the
+//            formatter is held: its own memory. Of it only the revisions
+//            of its eight 2 KB ROMs are modelled, in the last byte but one
+//            of each, which VMS looks at when it finds the TM78 (it tells
+//            the operator when they are old); the rest is 0
 //    21 ID   <15> TM RDY, <14> TM CLR (write only), <12> ILR,
 //            <9> HLDA, <8> HOLD
 //    03, 11, 12 maintenance (not modelled: 0); 22-37 no such register (ILR)
@@ -220,6 +223,21 @@ module vax_tm78 #(
 	reg   [3:0] n_act;               // given, no final interrupt yet
 	reg         ata;
 	reg         rdy, ilr, hold;
+	reg  [15:0] r_ia;
+	// the ROMs' revisions: those VMS wants, V4.6 as V7.3 (TFDRIVER)
+	reg   [3:0] rom_rev;
+	always @*
+		case (r_ia[13:11])
+		3'd0: rom_rev = 4'd6;
+		3'd1: rom_rev = 4'd5;
+		3'd2: rom_rev = 4'd6;
+		3'd3: rom_rev = 4'd4;
+		3'd4: rom_rev = 4'd2;
+		3'd5: rom_rev = 4'd3;
+		3'd6: rom_rev = 4'd8;
+		3'd7: rom_rev = 4'd3;
+		endcase
+	wire        at_rev = hold && r_ia[15:14] == 2'd0 && r_ia[10:0] == 11'h7FE;
 	reg  [19:0] ini_t;               // initialization: until TM RDY
 
 	/* ------------------------------------------------ the transports */
@@ -356,7 +374,9 @@ module vax_tm78 #(
 		5'o15: reg_q = {n_cnt1, 2'b00, n_fn1, n_act[1]};
 		5'o16: reg_q = {n_cnt2, 2'b00, n_fn2, n_act[2]};
 		5'o17: reg_q = {n_cnt3, 2'b00, n_fn3, n_act[3]};
-		5'o21: reg_q = {rdy, 2'b00, ilr, 2'b00, hold, hold, 8'd0};
+		5'o20: reg_q = r_ia;
+		5'o21: reg_q = {rdy, 2'b00, ilr, 2'b00, hold, hold, 4'd0,
+		                at_rev ? rom_rev : 4'd0};
 		default: reg_q = 16'd0;
 		endcase
 	end
@@ -625,6 +645,7 @@ module vax_tm78 #(
 			{n_fn0, n_fn1, n_fn2, n_fn3} <= 20'd0;
 			n_new <= 4'd0; n_act <= 4'd0;
 			ata <= 1'b0; rdy <= 1'b0; ilr <= 1'b0; hold <= 1'b0;
+			r_ia <= 16'd0;
 			ini_t <= T_INI[19:0];
 			tra_r <= 1'b0; tra_t <= 8'd0;
 			st <= S_IDLE; ph <= 2'd0; k <= 3'd0; dt <= 1'b0;
@@ -702,6 +723,7 @@ module vax_tm78 #(
 						n_cnt3 <= mb_cw[15:8]; n_fn3 <= mb_cw[5:1];
 						n_new[3] <= mb_cw[0]; n_act[3] <= mb_cw[0];
 					end
+					5'o20: r_ia <= mb_cw;
 					5'o21: begin
 						hold <= mb_cw[8];
 						if (mb_cw[14])
