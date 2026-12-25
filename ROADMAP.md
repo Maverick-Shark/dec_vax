@@ -33,8 +33,9 @@ the Unibus, its line 0 on the MiSTer UART, the 8600's eight-byte
 instruction buffer with its prefetch (speed, M11), and a DEUNA on the
 Unibus. Then DEC's repair diagnostics for the adapters and the devices,
 tapes, a core no slower than a real 8600 and an option to be no faster
-either, the 8600's own console running DEC's console program, and the
-DEUNA's frames out on the MiSTer's network.
+either, the 8600's own console running DEC's console program, the
+DEUNA's frames out on the MiSTer's network, and terminals on the DZ11's
+lines, telnet sessions to the MiSTer.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -460,7 +461,8 @@ simulation.
   (its branch `arty-s7`). `tools/bsd43/mkimage.py` installs 4.3BSD from
   its distribution tape's files on the reference simulator's 8600, the
   whole distribution on one RP07, with no getty on the DZ11 lines the core
-  did not have then (now, with the DZ11, a getty on tty00); 4.3BSD boots as the 8600's console booted it, with the
+  did not have then (now it has them, a getty on each); 4.3BSD boots as the
+  8600's console booted it, with the
   command files and the /boot of 4.3BSD's `/sys/consolerl`: the console
   loaded /boot at 0 and started it at 2 with the boot device in R10 and
   the flags in R11, which `tools/bsd43/mkboot43.py` turns into a program
@@ -550,11 +552,20 @@ and passes `mmutest.bin`'s 74 tests there.
   the PC, and gets files off them. The simulator has no TM78 to compare with:
   `tests/tape` gives it random commands and compares with a model of it, and
   `t105` is about what those leave out.
-- A DZ11 on the Unibus - done in simulation, the board next
-  (`rtl/mister/vax_dz11.v`, from Akio Itoh's `arty_dz11.v`, after DEC's
-  DZ11 manuals: the master clear, the UARTs' holding registers, the silo,
-  the scanner, maintenance mode, DC003 interrupts; t85-t88): eight lines,
-  line 0 on the MiSTer UART (OSD), and PPP for NetBSD through it.
+- A DZ11 on the Unibus - done (`rtl/mister/vax_dz11.v`, from Akio Itoh's
+  `arty_dz11.v`, after DEC's DZ11 manuals: the master clear, the UARTs'
+  holding registers, the silo, the scanner, maintenance mode, DC003
+  interrupts; t85-t88): eight lines, line 0 on the MiSTer UART (OSD), and
+  PPP for NetBSD through it.
+- Terminals on the DZ11's other seven lines - done in simulation, the board
+  next (README, *More terminals: the DZ11*): each is a telnet session to the
+  MiSTer, port 8600, with a program on its Linux
+  (`tools/net/decvax_tty.c`) and a mailbox in the DDR3 beside the DEUNA's
+  (`rtl/mister/vax_dzmb.v`, `vax_ddrarb.v`). Modem signals and flow control as
+  a modem's and a terminal's. Tried with random characters
+  (`sim/dz_tb.cpp`), with t107 on null modems, with the program on a PC
+  (`tests/net/tty.py`), and with both together, sessions on simulated VAXes
+  with VMS V4.6, OpenVMS 7.3, 4.3BSD and NetBSD.
 - The 8600's own console (`>>>`, BOOT, EXAMINE, DEPOSIT, CONTINUE, HALT) -
   done (on the board, with VAX/VMS V4.6, since the build of 23 December
   2026: [docs/CONSOLE.md](docs/CONSOLE.md)): the
@@ -577,9 +588,10 @@ and passes `mmutest.bin`'s 74 tests there.
   (bundle 27: EXCHANGE on the console pack, a standalone BACKUP kit
   written with STABACKIT and booted from CSA1).
 - 64 or 128 MB with larger SDRAM modules.
-- Ethernet - done in simulation, the board next (README, *Ethernet: the
-  DEUNA*). A DEUNA on the Unibus (on the board already: 4.3BSD's `de0`,
-  VMS's `XEA0`), on with the OSD: `rtl/mister/vax_deuna.v`, from Akio
+- Ethernet - done (README, *Ethernet: the DEUNA*): on the board, with the
+  build of 24 December 2026, 4.3BSD and the PCs of a wired network ping each
+  other; the other systems there next. A DEUNA on the Unibus, on with the OSD:
+  `rtl/mister/vax_deuna.v`, from Akio
   Itoh's `arty_deuna.v`, after DEC's *DEUNA User's Guide*
   (EK-DEUNA-UG-001): the port commands and the INTE interlock, the
   self-test's seven seconds, every port control block function with its
@@ -667,7 +679,7 @@ and passes `mmutest.bin`'s 74 tests there.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (107 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), the TM78 (t105) and both Massbuses transferring at once (t106), compared with the reference simulator | pass now |
+| `tests/mmu` (108 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88 and t107, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), the TM78 (t105) and both Massbuses transferring at once (t106), compared with the reference simulator | pass now |
 | `tests/fuzz` | random programs: any instruction, any operands, any addressing mode, PDP-11 code, access modes and protections, with timer interrupts that take their pages away and the disk transferring meanwhile, compared with the reference simulator | some 10 000 programs pass |
 | `tests/tape` | random commands for the TM78 and its two TU78s: every function, both directions, records of any length, bad records, short tapes, transfers with other byte counts; registers, memory and the tape images compared with a model written after DEC's guide | some 230 programs of 60 commands pass |
 | `software/fuzztest.bin` | 40 of them on the core itself, 100 times each with other interrupts, while a disk is read if there is one | passes on the full-system model, and on the board without the disk (bundle 30's) |

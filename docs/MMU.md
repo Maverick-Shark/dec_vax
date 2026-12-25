@@ -527,6 +527,7 @@ fault, its parameter, VA, PC, PSL and the PSL the handler ran with.
 | t86_dz_maint | The DZ11's maintenance loop: character formats, the silo alarm, a full silo and an overrun |
 | t87_dz_intr | The DZ11's receiver and transmitter interrupts, one for each character and each TRDY |
 | t88_dz_line0 | The DZ11's line 0 through the bench's null modem: carrier, characters, a break (bench only) |
+| t107_dz_lines | The DZ11's lines 1-7 through the bench's null modems, all at once: carrier and ring, speeds and formats, breaks, a receiver off, 200 characters in a row (bench only) |
 | t100_pfva | A data fault in the last instruction of a page whose next page is missing: the frame has the data's address, not the prefetch's |
 | t101_ediv | EDIV with every combination of 22 divisors and 22 x 22 dividends around the signs, the carry and the overflow |
 | t102_calls | CALLS, CALLG and RET at every stack alignment with several entry masks, the frame, IV and DV; PUSHR and POPR with SP and with nothing |

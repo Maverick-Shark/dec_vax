@@ -36,8 +36,10 @@ The 8600's **I/O side** is there too: the physical address memory map,
 SBIA 0 with its interrupts and DMA, the 8600's machine checks, an **RH780
 Massbus adapter with two RP07 disks** whose contents are disk images on the
 SD card, mounted from the OSD, another one with **two TU78 tape drives**,
-their tapes images too, and a **DW780 Unibus adapter** with a DZ11
-and a DEUNA on its Unibus ([docs/IO.md](docs/IO.md)); DEC's repair
+their tapes images too, and a **DW780 Unibus adapter** with a **DZ11** and a
+**DEUNA** on its Unibus ([docs/IO.md](docs/IO.md)): the VAX has terminals,
+telnet sessions from anywhere on the MiSTer's network (*More terminals: the
+DZ11*), and is itself on that network (*Ethernet: the DEUNA*). DEC's repair
 diagnostics for the adapters and the devices pass on them, but where they
 need what a disk image or the DEUNA's processor does not hold (*Running
 the I/O diagnostics*). The OSD boots a disk as the 8600's console does,
@@ -74,7 +76,7 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Massbus | `rtl/mister/vax_mba.v`, `vax_rp07.v` | RH780 at TR 8, two RP07 disks on SD card images |
 | Tapes | `rtl/mister/vax_mba.v`, `vax_tm78.v` | A second RH780, at TR 9: a TM78 and two TU78 tape drives on SD card images |
 | Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
-| Terminal lines | `rtl/mister/vax_dz11.v` | DZ11 on the Unibus (760100): eight lines, line 0 on the MiSTer UART (OSD) |
+| Terminal lines | `rtl/mister/vax_dz11.v`, `vax_dzmb.v` | DZ11 on the Unibus (760100): eight lines, seven for terminals on the network (telnet, through a program on the MiSTer's Linux), line 0 on the MiSTer UART (OSD) |
 | Ethernet | `rtl/mister/vax_deuna.v`, `vax_ethmb.v` | DEUNA on the Unibus (774510), on with the OSD; its frames go through the DDR3 to a program on the MiSTer's Linux, and out on its network |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Console RL02 | `rtl/mister/vax_stx.v` | STXCS and STXDB, the console block storage, from the console pack's image on the SD card |
@@ -265,8 +267,13 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
 
 * **`vax_dz11.v`** is a DZ11 on that Unibus, at 760100 with vectors 300
   and 304 on BR5: eight terminal lines, line 0 a real one on the MiSTer
-  UART (see *A second terminal: the DZ11*). The CPU test bench adds a
+  UART (see *More terminals: the DZ11*). The CPU test bench adds a
   Unibus test device of its own.
+
+* **`vax_dzmb.v`** is what is at the other end of the DZ11's lines 1 to 7:
+  a mailbox in the DDR3 that the FPGA shares with the MiSTer's Linux, where
+  a program, `tools/net/decvax_tty.c`, makes a terminal of each telnet
+  session. `vax_ddrarb.v` gives the DDR3 to it and to the DEUNA's in turns.
 
 * **`vax_deuna.v`** is a DEUNA, DEC's Unibus Ethernet port, at 774510 with
   vector 120 on BR5, when the OSD's *DEUNA* is on: its rings and buffers
@@ -832,9 +839,9 @@ management, 41 % before the floating point unit, and with it (milestone 7)
 **22 374 of 41 910 ALMs (53 %)**, 24 128 registers, 917 309 block memory
 bits (16 %) and 48 of the 112 DSP blocks (43 %; the framework's video
 scaler and audio filters use DSP blocks too). Since then the I/O side, the
-speed and the 8600's console have come: the build of 23 December 2026 takes
-**36 914 ALMs (88 %)**, 35 091 registers, 439 of the 553 RAM blocks (79 %)
-and 53 DSP blocks (47 %), and has 2.5 ns of setup slack on `clk_sys`.
+speed, the 8600's console and the network have come: the build of 24 December
+2026 takes **38 237 ALMs (91 %)**, 35 685 registers, 459 of the 553 RAM blocks
+(83 %) and 53 DSP blocks (47 %), and has 1.8 ns of setup slack on `clk_sys`.
 
 ### What `dec_vax.sdc` constrains
 
@@ -930,8 +937,8 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | CPU Speed | *Full* (default): as fast as the core goes, from 1.2 to 2.6 times a real VAX 8600. *VAX 8600*: each instruction takes the time it took on one (see *A VAX 8600's speed*). Taken when the CPU is reset: the *Reset* entries, a *Load Program* or a *Boot* after changing it |
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
-| Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same |
-| UART | *Console copy* (default): the console's output goes to the MiSTer UART (`/dev/ttyS1`) too, at 115200 baud. *DZ11 line 0*: the UART is the DZ11's line 0 instead, a second terminal line (*A second terminal: the DZ11*) |
+| Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same, and the terminals on the DZ11's lines are set the same way |
+| UART | *Console copy* (default): the console's output goes to the MiSTer UART (`/dev/ttyS1`) too, at 115200 baud. *DZ11 line 0*: the UART is the DZ11's line 0 instead, a terminal line (*More terminals: the DZ11*) |
 | UART Console In | With *Console copy*: also accept keystrokes from `/dev/ttyS1` |
 | DEUNA | *Off* (default): no DEUNA on the Unibus. *On*: DEC's Ethernet port at 774510, on the network with the program of *Ethernet: the DEUNA*; without it, on a cable with no one at the other end. Change it before the system boots |
 | DEUNA Network | Which of the MiSTer's networks: *eth0* (default), *eth1*, *wlan0* or *tap0* (*Ethernet: the DEUNA*). It can be changed at any time |
@@ -1601,10 +1608,10 @@ system on unit 0 and restores the root dump from the tape; then, single
 user on the new root, `/usr` on hp0h (usr.tar, with srcsys.tar in
 `/usr/sys`, vfont.tar in `/usr/lib/vfont` and ingres.tar in `/usr/ingres`)
 and `/usr/src` on hp0g (src.tar, with new.tar in `/usr/src/new`): the whole
-distribution, some 100 MB of the RP07's 516. Two things are changed for the
-core: `/etc/fstab` for the RP07's three file systems, and a getty only on
-the DZ11's line 0, `tty00`, the one that leaves the core (`/etc/ttys`, the
-original in `/etc/ttys.orig`; `MAKEDEV dz0` makes the device files). Then
+distribution, some 100 MB of the RP07's 516. Two things are for the core:
+`/etc/fstab` for the RP07's three file systems, and the DZ11's device files
+(`MAKEDEV dz0`; `/etc/ttys` has a getty on each of its lines, `tty00` to
+`tty07`, as it comes: *More terminals: the DZ11*). Then
 the image boots once more on the reference simulator with only what the
 core has (one DZ11 on the DW780), multi-user to `login:`, and root halts
 it. The way through the installation is Akio Itoh's
@@ -1777,42 +1784,146 @@ line to end. Akio Itoh's README (`arty/README.md` in his branch) has a
 quick reference of DCL for V4.6, and how he installed VAX C and VAX
 FORTRAN.
 
-### A second terminal: the DZ11
+### More terminals: the DZ11
 
 An 8600's terminals other than the console hung on DZ11s on its Unibus.
 The core has one, at 760100 with vectors 300 and 304 on BR5, where
 4.3BSD's GENERIC kernel, NetBSD and VMS look for the first DZ11
-(`dz0 at uba0 csr 160100 vec 300, ipl 15` in 4.3BSD's boot messages, TTA0
-to TTA7 on VMS, `dz0` and `tty00`-`tty07` on NetBSD). Its line 0 can be
-the MiSTer UART: OSD *UART* = *DZ11 line 0*. The line runs at the speed
-and format the system gives it - 9600 baud, 7 bits with even parity for
-4.3BSD's getty, 8 bits without parity for VMS's - so the other end has to
-be set the same. Lines 1-7 are there for the software, with nothing at the
-other end. Line 0 is wired as a local line: its carrier is on, its DTR
-does not leave the core. How the DZ11 works, after DEC's manuals, is in
+(`dz0 at uba0 csr 160100 vec 300, ipl 15` in 4.3BSD's boot messages, `dz1
+at uba1 csr 160100` in NetBSD's): eight lines, each at the speed and format
+the system gives it. How it works, after DEC's manuals, is in
 [docs/IO.md](docs/IO.md).
+
+| | VMS | 4.3BSD | NetBSD |
+|---|---|---|---|
+| line 0, the MiSTer UART | TTA0 | `tty00` | `tty08` |
+| lines 1 to 7, telnet | TTA1 to TTA7 | `tty01` to `tty07` | `tty09` to `tty15` |
+
+**Lines 1 to 7: telnet.** Seven terminals, wherever there is a PC on the
+MiSTer's network: PuTTY, or any other telnet program, is a terminal on one of
+the lines. The VAX needs no network for it, no TCP/IP and no DEUNA: it
+has terminals on cables. (With 4.3BSD's or NetBSD's TCP/IP one can also log in
+through the network, as in *Ethernet: the DEUNA*; that is another thing.)
+A small program on the MiSTer's Linux, `decvax_tty`
+(`tools/net/decvax_tty.c`), has the other end of the lines, through a corner
+of the DDR3 memory that both see. It comes with the network's program and is
+installed with it:
+
+1. Copy the `Scripts` folder of `dec_vax_net.zip` onto the SD card, over
+   the one that is there.
+2. Run `dec_vax_net_on` from the MiSTer's *Scripts* menu, once. It starts
+   both programs, now and every time the MiSTer starts; `dec_vax_net_off`
+   undoes that. (A program that runs cannot be written over: for a newer
+   version run `dec_vax_net_off` first, copy, and `dec_vax_net_on`.)
+3. When the system is up on the VAX: PuTTY, *Connection type* Telnet (*Other*,
+   in newer ones), the MiSTer's address, port 8600.
+
+Port 8600 is the first line that is free and that the VAX listens to; ports
+8601 to 8607 are lines 1 to 7.
+
+```
+VAX 8600, line 1 of the DZ11: TTA1 in VMS, tty01 in 4.3BSD, tty09 in NetBSD
+```
+
+says the program, and from there on it is the VAX: press Return, and it
+answers. It is a terminal on a cable, for better and worse. Characters come
+and go at the line's speed, 9600 baud (19200 at the most, a DZ11 has no
+more), typed or pasted, and a paste needs the VAX to send an XOFF when it
+cannot take more: that is a setting of the line, below. PuTTY's *Special
+Command*, *Break* is the break key. In PuTTY nothing is to be set; its
+window, 80 by 24, is a VT100's.
+
+A session that gets no line is told why (`All the lines are in use`, `The
+VAX does not listen to any of its lines: is the system up?`, which is also what
+a system without gettys there gives) and ends ten seconds later.
+
+Whoever reaches those ports has what somebody had who walked into the
+computer room: a terminal with a login prompt. Give the accounts passwords,
+and leave the ports inside the house: telnet sends all of it as it is.
+What happens on the lines is in `/tmp/decvax_tty.log`:
+
+```
+12:01:07 waiting for the VAX
+12:03:40 the VAX is there
+12:03:40 telnet to port 8600: the first free line; 8601 to 8607: that line
+12:06:02 line 1: 192.168.1.20
+12:31:45 line 1: 192.168.1.20: gone
+```
+
+Its options, for who starts it by hand
+(`/media/fat/Scripts/.config/dec_vax/decvax_tty`): `-p 2300` takes that port
+and the seven after it, `-a 127.0.0.1` lets only the MiSTer itself in (or
+whoever comes through an ssh tunnel), `-v` says each option of telnet, `-b`
+goes to the background, `-k` stops the one that is running.
+
+- **VAX/VMS V4.6.** A Return brings `Username:`. `LOGOUT` ends the VMS
+  session, not the telnet one: another Return, another `Username:`. The other
+  way round, closing PuTTY does not log out: VMS does not see that the
+  terminal went, and who comes next to that line finds the session as it was,
+  as with a terminal that somebody switched off. `SHOW USERS` says who is on
+  which line. Inside, `SET TERMINAL/INQUIRE` makes VMS ask the terminal what
+  it is (EDT and MAIL then use the whole screen), and `SET TERMINAL/HOSTSYNC`
+  makes it send XOFFs: before pasting more than a line or two. For a line
+  that logs out who hangs up, tell VMS that it is one with modem control (in
+  `SYS$MANAGER:SYSTARTUP.COM` for every boot):
+
+  ```
+  $ SET TERMINAL TTA1:/PERMANENT/MODEM/HANGUP
+  ```
+
+  Then closing PuTTY logs out, `LOGOUT` closes PuTTY's session, and the
+  line rests five seconds between two of them, as VMS needs.
+- **OpenVMS VAX 7.3.** The same, with a licence. Without one it lets nobody in
+  but on `OPA0:`, the console: `No license is active for this software
+  product` after the password.
+- **4.3BSD.** The OSD's *Terminal* on *7 bits*, as for its console. An image
+  `tools/bsd43` makes now has a getty on every line. One made before has
+  none, and no device files for the DZ11 if it is older than that; as root:
+
+  ```
+  cd /dev; sh MAKEDEV dz0
+  cp /etc/ttys.orig /etc/ttys
+  kill -1 1
+  ```
+
+  A Return brings `login:`. `logout` closes PuTTY's session: getty has the
+  line hung up. Closing PuTTY does not log out: the GENERIC kernel has the
+  DZ11's lines for hard-wired ones, and the shell stays for who comes next.
+  `/etc/ttys` calls the lines `secure`, so that root can log in on them,
+  and the distribution's root has no password: `passwd root`. `setenv TERM
+  vt100` for `vi`, `stty tandem` before pasting more than a line or two.
+- **NetBSD** calls the DZ11 `dz1`, and has neither device files nor gettys
+  for its lines; as root (the first line takes half a minute):
+
+  ```
+  cd /dev; sh MAKEDEV dz1; dev_mkdb; cd /
+  for i in 09 10 11 12 13 14 15; do
+    echo "tty$i \"/usr/libexec/getty std.9600\" vt100 on secure"
+  done >> /etc/ttys
+  kill -HUP 1
+  ```
+
+  `login:` comes by itself: getty waits for the carrier. `exit` closes
+  PuTTY's session, and closing PuTTY logs out. Here too the lines are
+  `secure`, and root has no password in the image `tools/netbsd` makes:
+  `passwd`. `stty ixoff` before pasting more than a line or two.
+
+**Line 0: the MiSTer UART**, with the OSD's *UART* on *DZ11 line 0*. The
+line runs at the speed and format the system gives it - 9600 baud, 7 bits
+with even parity for 4.3BSD's getty, 8 bits without parity for VMS's - so the
+other end has to be set the same. It is wired as a local line: its carrier is
+on, its DTR does not leave the core.
 
 The other end is the MiSTer's Linux: from a shell on the MiSTer (ssh),
 `screen /dev/ttyS1 9600` (with the MiSTer's own *UART connection* set to
 *None*). The core's configuration string offers the MiSTer's UART
 settings the DZ11's speeds (9600 first, and 115200 for the console's
 copy); *PPP* there runs the MiSTer's `pppd` on the line at that speed, for
-a system on the core with its own `pppd` on `tty00` (NetBSD; not tried
-yet).
-
-- **4.3BSD.** An image `tools/bsd43` makes now has a getty on `tty00`.
-  One made before the DZ11 has none on `tty00`-`tty07` and no device
-  files for them; as root: `cd /dev; sh MAKEDEV dz0`, in `/etc/ttys` `off`
-  changed to `on` on the `tty00` line, and `kill -1 1`. Init starts a getty
-  there and `login:` comes on the line. 4.3BSD's getty sends 7 bits with
-  even parity, as on its console: `screen /dev/ttyS1 9600,istrip` takes
-  the parity bit off.
-- **VAX/VMS V4.6 and OpenVMS.** TTA0 is there at boot (8 bits, no parity):
-  a Return on the line brings `Username:`. `SHOW TERMINAL TTA0:` shows its
-  settings.
-- **NetBSD.** `/dev/tty00`: `on` for `tty00` in `/etc/ttys` and `kill -HUP
-  1` for a login, or `pppd /dev/tty00 9600` with the MiSTer's UART
-  connection on *PPP* for the network.
+a system on the core with its own `pppd` on `/dev/tty08` (NetBSD; not tried
+yet). To log in on it is the same as on the others: `tty00` in 4.3BSD's
+`/etc/ttys`, `tty08` in NetBSD's, TTA0 on VMS. 4.3BSD's getty sends 7 bits
+with even parity, as on its console: `screen /dev/ttyS1 9600,istrip` takes
+the parity bit off.
 
 ### Ethernet: the DEUNA
 
@@ -1871,7 +1982,8 @@ install it:
    the one that is there (`make -C tools/net zip` makes the file, on a Linux
    with an ARM compiler).
 2. Run `dec_vax_net_on` from the MiSTer's *Scripts* menu, once. It starts
-   the program, now and every time the MiSTer starts (a line in
+   the program, and the terminals' (*More terminals: the DZ11*), now and
+   every time the MiSTer starts (two lines in
    `/media/fat/linux/user-startup.sh`). `dec_vax_net_off` undoes that.
 3. In the core's OSD, *DEUNA* to *On*, before the system boots.
 
@@ -2995,8 +3107,8 @@ and `t49`, those that need generated disks, `t52`-`t54`, `t59`, `t83` and
 while a device is master for a DMA burst, which hung the DW780 until Akio
 Itoh's DEUNA found it, `t95` one while the device does burst after burst,
 which held the read off past the SBI timeout until his second fix -, and
-`t88`, the DZ11's line 0 through the bench's null modem, are only run in
-simulation.)
+`t88` and `t107`, the DZ11's lines through the bench's null modems, are only
+run in simulation.)
 
 1. OSD: *Load Address* = `0x00001000`, *Start Address* = *Load address*,
    *Autostart* = Yes (the settings for `hello.bin`).
@@ -3400,9 +3512,8 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   command strings either (the logical console's request 20, which
   diagnostics such as EDKAX use).
 - **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
-  DZ11's lines 1-7 have nothing at the other end, line 0 no modem
-  control. The DEUNA does not boot the VAX over the network, nor load its
-  own microcode from it. No UDA50.
+  DZ11's line 0 has no modem control. The DEUNA does not boot the VAX over
+  the network, nor load its own microcode from it. No UDA50.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
@@ -3432,6 +3543,8 @@ make -C sim t11 && sim/obj_t11/Vt11 1 40000      # the 8600's console's processo
 make -C sim csl && python3 tests/console/run.py conspack.dsk   # that console by itself, with a pack
 make -C sim net && sim/obj_net/Vnet_top 1 2000   # the DEUNA and its mailbox under random traffic (seed, rounds)
 sudo python3 tests/net/run.py    # the program that takes its frames to the network, on this PC's Linux
+make -C sim dz && sim/obj_dz/Vdz_top 1 100       # the DZ11's lines and the terminals' mailbox, random characters
+python3 tests/net/tty.py         # the program with those terminals, on this PC's Linux
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
@@ -3559,7 +3672,8 @@ For finding where the core and a reference simulator part ways:
 | `PROFILE=1` | At the end, the clocks spent per opcode |
 | `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
 | `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); behind its mailbox (`sim/hpsddr.h`) a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame, `ETHLOG=2` its bytes too, `DETRACE=1` the DEUNA's register references, port commands, interrupt bits and interrupts, `DETRACE=2` its DMA too |
-| `DDRSHM=file` | The mailbox in a file, for the real program: `decvax_net -m file` on the same PC, and the simulated VAX is on its network (`NETLATE=never`: nobody at the other end; `DENET=n`: the OSD's *DEUNA Network*) |
+| `DZTRACE=1` | The DZ11's register references, but for the ones every character makes (CSR, RBUF, TBUF); `DZTRACE=2` those too |
+| `DDRSHM=file` | The two mailboxes in a file, for the real programs on the same PC: with `decvax_net -m file` the simulated VAX is on its network (`NETLATE=never`: nobody at the other end; `DENET=n`: the OSD's *DEUNA Network*), with `decvax_tty -m file -a 127.0.0.1` it has terminals at `telnet localhost 8600` (`-r 100000`: a hundred of the PC's seconds are one or two of the simulation's) |
 
 `tb.cpp` plays the part of `hps_io`: it downloads through the ioctl port, sends
 PS/2 events, serves the disk images block by block, decodes both the internal

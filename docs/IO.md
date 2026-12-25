@@ -875,11 +875,10 @@ those 200 ns ticks.
 on the DW780's Unibus at 760100 with vectors 300 (receiver) and 304
 (transmitter) on BR5 - the first DZ11 of 4.3BSD's, NetBSD's and VMS's
 configurations. Line 0 is a real serial line (the MiSTer UART, OSD *UART*
-= *DZ11 line 0*); lines 1-7 have their registers, their UARTs' timing
-and the maintenance loop, with nothing at the other end. It starts from
-Akio Itoh's `arty_dz11.v` (his Arty S7 port, BSD 2-Clause): its bus side,
-line 0's UART and the interrupt requests; what follows DEC's manuals was
-added or changed here.
+= *DZ11 line 0*); lines 1-7 are the terminals of the MiSTer's Linux (*The
+DZ11's terminals*, below). It starts from Akio Itoh's `arty_dz11.v` (his
+Arty S7 port, BSD 2-Clause): its bus side, line 0's UART and the interrupt
+requests; what follows DEC's manuals was added or changed here.
 
 **Registers** (UG chapter 3): CSR (TRDY, TIE, SA, SAE, TLINE, RDONE, RIE,
 MSE, CLR, MAINT), RBUF (read: DATA VALID, OVRN, FE, PE, the line, the
@@ -907,6 +906,10 @@ bits, the parity bit if enabled, one or two stop bits (two also for the
 1.5 of 5-bit codes). Speeds are the DZ11's, 50 to 9600 baud; code 15,
 "not used" on the DZ11, is 19200 here, which 4.3BSD's driver asks for
 EXTA. A break holds line 0's output at space, except in maintenance mode.
+Lines 1-7 have no serial line behind them, but a character takes the same
+time: one engine looks at the fourteen UARTs' halves, a transmitter and a
+receiver for each line, every sixteen clocks and counts their bits (0.2 %
+of a bit at 19200 baud is the most it is off).
 
 **Receiving.** A character a line's receiver (RCVR ON) assembles waits
 in its UART until the receiver scanner (MSE set) moves it into the silo;
@@ -920,7 +923,11 @@ RDONE. SA is set by the 16th character into the silo since RBUF was last
 read; a read clears it and its count.
 
 **Maintenance mode** (MAINT) turns every line around: the transmitter's
-serial output is its own receiver's input (line 0's still goes out too).
+serial output is its own receiver's input (it still goes out on the line
+too).
+
+**Modem signals.** DTR of each line, in TCR; carrier and ring of each line
+in MSR. Lines 1-7 have the three (below).
 
 **Interrupts** are DEC's interrupt chip's (DC003): a request for each
 time a condition becomes true - the receiver's when RIE and (SAE ? SA :
@@ -932,7 +939,74 @@ returns with TRDY still set.
 **Line 0 on the MiSTer** is wired as a local line: its carrier (MSR<8>)
 is on while the MiSTer UART is the DZ11's, and DTR does not leave the
 core. On the CPU bench its output is looped back to its input and its DTR
-to its carrier, a null modem.
+to its carrier, a null modem; lines 1 and 2, 3 and 4, 5 and 6 have null
+modems between them there, and line 7 one to itself
+(`sim/cpu_tb/dz_cables.v`).
+
+### The DZ11's terminals
+
+What an 8600 had on its DZ11s was terminals. Here a program on the
+MiSTer's Linux, `tools/net/decvax_tty.c`, makes one of each telnet session
+it gets, on port 8600 of the MiSTer the first free line of 1-7, on ports
+8601 to 8607 that line. It reaches the lines as the DEUNA's program reaches
+its frames (*The DEUNA's network*): through a mailbox in the DDR3 that the
+FPGA and the HPS share, 64 KB at 1FF10000 of the HPS's addresses, after the
+DEUNA's. `rtl/mister/vax_dzmb.v` is the core's side of it, and
+`vax_ddrarb.v` gives the DDR3 to the two mailboxes in turns.
+
+| Offset | Quadword | Written by | |
+|---|---|---|---|
+| 0000 | MAGIC | core | `VXTTY001`, written again at every look, every 200 us: the program clears it now and then, and when it does not come back the core is not there any more |
+| 0008 | GEN | core | one more each time the core puts the mailbox up |
+| 0010 | TXW | core | characters put into each line's transmit ring, a byte for each line, line 0's in <7:0> |
+| 0018 | TXR | HPS | characters taken out of it |
+| 0020 | RXW | HPS | characters put into each line's receive ring |
+| 0028 | RXR | core | characters taken out of it |
+| 0030 | LINE | core | how the VAX has the eight lines, a bit for each: <7:0> DTR, <15:8> break, <23:16> line enable, <31:24> RCVR ON; <63:32> their speeds, the LPR's code, four bits each |
+| 0038 | MODEM | HPS | <7:0> carrier, <15:8> ring |
+| 1000 | transmit rings | core | 200 bytes (hex) for each line: 256 characters of 16 bits, the character in <7:0> |
+| 2000 | receive rings | HPS | the same; <8> is a break |
+
+A character the DZ11 has sent, with the bits its line's length has, goes
+into the DDR3 as its last stop bit ends; when the line's ring is full, since
+there is no program or it is stuck, it is gone, as on a cable with nothing
+at its other end. At every look the core takes one character from the DDR3
+for each line that has none waiting, and the line's receiver takes that when
+it is free and has it a frame's time later: what is typed at once comes in
+at the line's speed. No matter how the VAX sets a line the terminal is set
+the same, so there are no framing or parity errors but a break's, a
+character 0 with FE, and PE too if the parity is odd. (With the OSD's
+*Terminal* on 7 bits the eighth bit is left out on the way to the terminal,
+as on the console: 4.3BSD's getty has the line at 8 bits and puts the parity
+there itself.) A receiver that is off loses what comes, a VAX that does not
+read the silo gets overruns: only an XOFF holds a terminal back. The core
+obeys it, by the end of its last bit, as a terminal does: nothing more is
+received until an XON, or until the line's carrier goes. The program could
+not: when it sees the XOFF there may be 250 characters of a paste in the
+ring, and VMS sends it when it has room for a few more only. The other way
+round, the program sends the XOFF: when a session does not take what the VAX
+writes and 8 KB wait in it.
+
+**Modem signals.** A line's carrier is there while its session lasts. When
+it begins depends on DTR. On a line on which the VAX does not raise it (VMS
+without `/MODEM`) nobody looks at the carrier, and it comes at once. On one
+on which it does (VMS with `/MODEM`, the BSDs from when they open the line)
+the carrier answers DTR, as a modem does: it comes while DTR is on, and not
+until five seconds after the last session, since a system has to see that
+the carrier went and have done with it before it comes again. VMS looks at
+it every second, waits two seconds more and then has DTR off for two (*More
+terminals: the DZ11* in the README). DTR that goes off in a session has hung
+up, and the session ends, after the last characters. Ring stays off: what
+VMS and the BSDs do with a call they do on the carrier.
+
+`make -C sim dz` builds a bench for the DZ11 and this mailbox
+(`sim/dz_tb.cpp`): random characters both ways on the seven lines at
+random speeds and formats, breaks, XOFFs, receivers off, a driver that does
+not keep up, no program at the other end, resets, the modem signals, the DDR3
+shared with another user, everything compared at the other end.
+`tests/net/tty.py` tries the program on a PC (`tests/net/faketty.c` is the
+VAX). In the full-system simulation nobody is at the terminals but with
+`DDRSHM=file` and the program itself, `decvax_tty -m file`.
 
 ## The DEUNA (Unibus 774510)
 
@@ -1383,11 +1457,14 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t86_dz_maint.s` | maintenance mode: 7 bits with even parity, 8 bits, 5 bits with odd parity and two stop bits, a receiver off, a break with no effect; the silo alarm at the 16th character; a full silo, the next character waiting in its UART and overrun by another (OVRN). 13 longwords |
 | `tests/mmu/t87_dz_intr.s` | the interrupts in maintenance mode: three characters, three receiver interrupts (RDONE for each); SAE: none for RDONE, one at the 16th; the transmitter's for each TRDY (four for three characters). 23 longwords |
 | `tests/mmu/t88_dz_line0.s` | line 0 through the bench's null modem: the carrier following DTR, characters out and in at 9600 baud (8 bits, and 7 bits with parity), a break: one character 0 with a framing error. Simulation only. 7 longwords |
+| `tests/mmu/t107_dz_lines.s` | lines 1-7 through the bench's null modems: carrier and ring from the other line's DTR and break; a character from every line at once, each pair with its own speed and format; breaks (FE, and PE with odd parity), a character sent during one; a receiver that is off; 200 characters one after another at 19200 baud. Simulation only. 20 longwords |
 | `tests/mmu/t89_deuna.s` | the DEUNA as 4.3BSD's and VMS's drivers use it, polled: the port commands and functions they give it, a frame sent and the bench's station's answer received, the status words, the CRC. 47 longwords |
 | `tests/mmu/t90_deuna_cmd.s` | its port commands and functions one by one, with what the UG says each refuses; the INTE interlock; the defaults; a Unibus timeout (PCTO); the self-test. The word of memory that can be read |
 | `tests/mmu/t91_deuna_io.s` | its rings: packets that wait for a receive buffer, the thirteenth lost; packets in several entries both ways, DRDC, buffers not owned, lengths without TPAD, a packet the wire refuses, LOOP, HDPX, the counters |
 | `make -C sim net` | the DEUNA and its mailbox, random traffic and functions (*The DEUNA's network*) |
+| `make -C sim dz` | the DZ11's lines 1-7 and their mailbox, random characters (*The DZ11's terminals*) |
 | `tests/net/run.py` | `decvax_net` on a PC's Linux, between network namespaces: `eth0` with and without a `tap`, `wlan0` |
+| `tests/net/tty.py` | `decvax_tty` on a PC's Linux: telnet's options, the return key, breaks, the lines taken in turn, a line with modem control, XOFF both ways, sessions cut from either side |
 | `tests/mmu/t93_evmqsav.s` | machine checks on non-existent memory by the E-box's references (a BSBB's, PUSHL's and JSB's push, an RSB's pop) and by the I-box's (a MOVL's `-(R6)` write, a TSTL's read): EVMQSAV (the failing address, or for the I-box's the last REI's pop), IVASAV, and what is put back (SP left decremented after a failing push, R6 restored). 20 longwords |
 | `tests/mmu/t94_pamacc.s` | a PAMACC write goes to the entry its own <29:20> names, wherever PAMLOC points; PAMLOC selects the entry PAMACC reads; the remapped megabyte reaches its array, and goes back to non-existent. 4 longwords |
 | `tests/mmu/t95_brvdma2.s` | a BRRVR read (BR5, polled) while the bench's device does a DATI of 512 words in bursts of 16, asking for the bus again after each (CSR<8>): the vector during the DMA (WC not yet 0), the DMA complete (no NXM, the sum of the words, WC 0, BA), no error. Failed (a machine check) before the fix. 8 longwords |
@@ -1406,9 +1483,9 @@ DEC's documents give (`tests/mmu/gen/mk_t*.py`). t52 to t54 run with
 generated disks on the CPU bench (`;@ disk0=pattern`, see `sim/hpsdisk.h`)
 and are left out of the board suite, which cannot know what is mounted; t51
 compares DS without MOL and VV for the same reason. t59 needs the bench's
-Unibus test device and is left out of the board suite too, as are t83, t95
-and t88 (the bench's null modem on the DZ11's line 0). The DZ11's t85-t87
-need nothing outside the core: they run on the board.
+Unibus test device and is left out of the board suite too, as are t83, t95,
+t88 and t107 (the bench's null modems on the DZ11's lines). The DZ11's
+t85-t87 need nothing outside the core: they run on the board.
 `tests/mmu/run.py` now dumps every longword a test checks, so a test cannot
 pass without being compared.
 
@@ -1445,9 +1522,8 @@ pass without being compared.
 ## Not done yet
 
 - Unibus devices: the DZ11 and the DEUNA are there, perhaps a UDA50
-  later. The DZ11's lines 1-7 have nothing at the other end, line 0 no
-  modem control. The DEUNA has no remote boot and no down-line load (see
-  *The DEUNA*).
+  later. The DZ11's line 0 has no modem control. The DEUNA has no remote
+  boot and no down-line load (see *The DEUNA*).
 - The DW780's own power supply (AD PDN, AD PUP), Unibus parity but for the
   data path parity error it makes, CRD and RDTO (nothing on this SBI
   returns them), DMA to SBI I/O space but its own registers (no other
@@ -1480,6 +1556,10 @@ pass without being compared.
 | `rtl/mister/vax_rp07.v` | an RP07: registers, commands, rotation and seeks, its two sector buffers and the SD card requests |
 | `rtl/mister/vax_uba.v` | the DW780: registers, the map and data paths (two M10K RAMs), the microsequencer, the adapter as Unibus master, interrupts, initialization and the power fail sequence |
 | `rtl/mister/vax_dz11.v` | the DZ11: registers, the eight UARTs (line 0 real), the silo, the scanners, maintenance mode, interrupts |
+| `rtl/mister/vax_dzmb.v` | what is at the other end of its lines 1-7: a mailbox in the HPS's DDR3 |
+| `rtl/mister/vax_ddrarb.v` | the DDR3 for the two mailboxes, this one and the DEUNA's |
+| `tools/net/decvax_tty.c` | the program on MiSTer's Linux with the terminals: telnet sessions |
+| `sim/dz_top.v`, `sim/dz_tb.cpp` | the bench of the DZ11 and its terminals' mailbox with random characters |
 | `rtl/mister/vax_deuna.v` | the DEUNA: registers, port commands, the port control block's functions, counters, the rings by DMA (transmit polling, receive buffer acquisition, chaining, the packets that wait for a buffer), the address filter, LOOP and HDPX, padding and CRC, the maintenance messages, the frame port |
 | `rtl/mister/vax_ethmb.v` | the DEUNA's network: the frame port tied to a mailbox in the HPS's DDR3 |
 | `tools/net/decvax_net.c` | the program on MiSTer's Linux that carries the frames between the mailbox and the network |
