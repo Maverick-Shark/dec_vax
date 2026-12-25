@@ -22,6 +22,9 @@ in its first blocks, as it does VAX_MINIMUM_DIAGS.dsk. Its [SYSMAINT]:
     EDCLA                   SBI fault coverage of the SBI adapters
     EVCAA, EVCBA            the RH780 and DW780 exercisers
     EVRHA                   the RP07 front end diagnostic
+    EVRLF, EVRLJ            the UDA50's basic diagnostic (its test 1; the
+                            others are programs for the UDA50's own
+                            processors) and the exerciser of its disks
     EVDAA                   the DZ11
     EVDWA                   the DEUNA
     EVDWB, EVDWC            the DEUNA's functions, and the network's
@@ -60,6 +63,7 @@ FILES = ['DIAGBOOT.EXE', 'EDSAA.EXE',
          'EVKAB.EXE', 'EVKAB.HLP', 'EVKAC.EXE', 'EVKAC.HLP', 'EVKAD.EXE', 'EVKAD.HLP',
          'EVKAE.EXE', 'EVKAE.HLP', 'EDKAX.EXE', 'EDKAX.HLP', 'EDCLA.EXE', 'EDCLA.HLP',
          'EVCAA.EXE', 'EVCAA.HLP', 'EVCBA.EXE', 'EVCBA.HLP', 'EVRHA.EXE', 'EVRHA.HLP',
+         'EVRLF.EXE', 'EVRLF.HLP', 'EVRLJ.EXE', 'EVRLJ.HLP',
          'EVDAA.EXE', 'EVDAA.HLP', 'EVDWA.EXE', 'EVDWA.HLP',
          'EVDWB.EXE', 'EVDWB.HLP', 'EVDWC.EXE', 'EVDWC.HLP', 'EVMAA.EXE', 'EVMAA.HLP',
          'EVQTF.EXE', 'EVKAM.EXE', 'EVKAM.HLP']

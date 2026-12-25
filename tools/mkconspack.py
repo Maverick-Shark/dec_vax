@@ -18,10 +18,14 @@ kit on it, which boots with the OSD's Boot Device CSA1), or a scratch pack.
 bootstrap, in place, so that the console's T-11 can boot from it, and does
 what the options say to a pack that is there already.
 
+Either way DU0BOO.COM, DU0GEN.COM and DU0XDT.COM, which boot from the UDA50's
+disk 0, are told that the DW780 is at TR 3, as the core's is: DEC's say 5 and
+that a site with another configuration has to change them.
+
 --default DEV: the console program boots what DEFBOO.COM says when it is told
 BOOT without a device, or when the front panel's restart switch is at Boot;
 as DEC sends the pack that is a disk on the CI. This copies DEVBOO.COM over it:
-DB0, for the core's RP07 unit 0.
+DB0, for the core's RP07 unit 0; DU0, for the UDA50's disk 0.
 
 --scope: the console's terminal is a screen, not a printing terminal: the
 delete key takes characters off it. DEC's STARTF.COM says SET TT NOSCOPE, and
@@ -339,6 +343,23 @@ def set_default(img, dev):
     img[b * 512:(b + m) * 512] = text.ljust(m * 512, b'\0')
 
 
+def set_dw780(img):
+    """the boot files of the UDA50's disk 0: the DW780 is at TR 3 here"""
+    names = rt_files(img)
+    for f in ('DU0BOO.COM', 'DU0GEN.COM', 'DU0XDT.COM'):
+        if f not in names:
+            continue                    # (a pack without diagnostics has them)
+        blk, n = names[f]
+        text = bytes(img[blk * 512:(blk + n) * 512])
+        for old, new in ((b'is set to 5,', b'is set to 3,'),
+                         (b'DEPOSIT R1 5\t', b'DEPOSIT R1 3\t'),
+                         (b'TR of the DW780 is 5 (DW2)', b'TR of the DW780 is 3 (DW0)')):
+            if text.count(old) + text.count(new) != 1:
+                raise SystemExit('%s: not the one DEC sent' % f)
+            text = text.replace(old, new)
+        img[blk * 512:(blk + n) * 512] = text
+
+
 def set_scope(img):
     """the console's terminal is a screen: STARTF.COM's SET TT NOSCOPE"""
     blk, n = rt_files(img)['STARTF.COM']
@@ -388,6 +409,7 @@ def main():
         with open(a[0], 'r+b') as f:
             img = bytearray(f.read())
             write_boot(img)
+            set_dw780(img)
             if default:
                 set_default(img, default)
             if scope:
@@ -443,6 +465,7 @@ def main():
         img[(6 + 2 * k) * 512:(8 + 2 * k) * 512] = s
     write_bad_sector_files(img, serial)
     write_boot(img)
+    set_dw780(img)
     if default:
         set_default(img, default)
     if scope:
