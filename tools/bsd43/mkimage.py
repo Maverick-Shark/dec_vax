@@ -21,10 +21,9 @@ Operating 4.3BSD on the VAX":
 2. Single user on the new root: /usr (hp0h) from usr.tar, /usr/sys from
    srcsys.tar, /usr/lib/vfont from vfont.tar, /usr/src (hp0g) from src.tar
    and new.tar (/usr/src/new), /usr/ingres from ingres.tar. For the core:
-   /etc/fstab for the RP07 (hp0a /, hp0h /usr, hp0g /usr/src), the DZ11's
-   device files (MAKEDEV dz0) and a getty on its line 0 only, tty00 (the
-   MiSTer UART; lines 1-7 have nothing at the other end): tty01-tty07 off
-   in /etc/ttys, the original kept in /etc/ttys.orig.
+   /etc/fstab for the RP07 (hp0a /, hp0h /usr, hp0g /usr/src) and the DZ11's
+   device files (MAKEDEV dz0). /etc/ttys has a getty on each of its lines,
+   tty00 (the MiSTer UART) to tty07, as it comes.
 
 Then the image boots on the reference simulator again with only what the
 core has - the RH780 with two RP07s, the DW780 with a DZ11 on its Unibus -
@@ -180,18 +179,15 @@ def install(files, dsk, work):
         s.run('mkdir /usr/ingres', check=False)
         s.run('cd /usr/ingres; mt fsf; tar xpbf 20 /dev/rmt12', 1800)
         s.run('cd /; chmod 755 / /usr /usr/sys; rm -rf sys; ln -s /usr/sys sys')
-        # for the core: the RP07's file systems, a getty on the DZ11's line 0
+        # for the core: the RP07's file systems, the DZ11's lines
         s.run('echo %s > /etc/fstab' % FSTAB[0])
         for line in FSTAB[1:]:
             s.run('echo %s >> /etc/fstab' % line)
         s.run('cd /dev; sh ./MAKEDEV dz0; cd /', check=False)
-        s.run('cp /etc/ttys /etc/ttys.orig')
-        s.run("sed -e '/^tty0[1-7]/s/on/off/' /etc/ttys.orig > /etc/ttys")
-        if not re.search(r'\n7\s*\n', s.run("grep -c '^tty0[1-7].*off' /etc/ttys")):
-            sys.exit('/etc/ttys: tty01-tty07 are not all off')
-        tty00 = s.run("grep '^tty00' /etc/ttys; ls -l /dev/tty00", check=False)
-        if not re.search(r'^tty00\s.*\son\b', tty00, re.M) or 'crw' not in tty00:
-            sys.exit('tty00: no getty or no device file:\n' + tty00)
+        ttys = s.run("grep '^tty0' /etc/ttys; ls -l /dev/tty0?", check=False)
+        if (len(re.findall(r'^tty0[0-7]\s.*\son\b', ttys, re.M)) != 8 or
+                len(re.findall(r'^crw.*/dev/tty0[0-7]\b', ttys, re.M)) != 8):
+            sys.exit('tty00-tty07: no getty or no device file:\n' + ttys)
         print(s.run('df').split('\n', 1)[1].rsplit('rc=', 1)[0].rstrip(), flush=True)
         s.run('umount /dev/hp0g; umount /dev/hp0h')
         out = s.run('fsck /dev/rhp0g /dev/rhp0h', 1800)
