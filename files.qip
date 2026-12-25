@@ -20,6 +20,8 @@ set_global_assignment -name VERILOG_FILE rtl/mister/vax_uba.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_dz11.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_deuna.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_ethmb.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_dzmb.v
+set_global_assignment -name VERILOG_FILE rtl/mister/vax_ddrarb.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_mba.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_rp07.v
 set_global_assignment -name VERILOG_FILE rtl/mister/vax_tm78.v

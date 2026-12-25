@@ -374,6 +374,7 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.ddr_dout_ready (DDRAM_DOUT_READY),
 	.ddr_rd         (DDRAM_RD),
 	.ddr_din        (DDRAM_DIN),
+	.ddr_be         (DDRAM_BE),
 	.ddr_we         (DDRAM_WE),
 
 	.ce_pix         (ce_pix),
@@ -390,10 +391,10 @@ vax_system #(.CLK_HZ(50000000), .CPB(`CLKPERBIT), .UART_CPB(434), .CACHEIDX(`CAC
 	.led_disk       (led_run)
 );
 
-// the HPS's DDR3, a quadword at a time: the DEUNA's mailbox (vax_ethmb.v)
+// the HPS's DDR3, a quadword at a time: the mailboxes of the DEUNA
+// (vax_ethmb.v) and of the DZ11's terminals (vax_dzmb.v)
 assign DDRAM_CLK      = clk_sys;
 assign DDRAM_BURSTCNT = 8'd1;
-assign DDRAM_BE       = 8'hFF;
 
 assign CLK_VIDEO = clk_sys;
 assign CE_PIXEL  = ce_pix;

@@ -2,9 +2,11 @@
 //  vax_dz11.v - a DZ11 asynchronous multiplexer (eight lines) on the
 //  DW780's Unibus, as DEC describes it in the DZ11 User's Guide
 //  (EK-DZ110-UG-002) and Technical Manual (EK-DZ110-TM-002). Line 0 is a
-//  real serial line (the MiSTer UART, vax_system.v); lines 1-7 have their
-//  registers, their transmitters' and receivers' timing and the
-//  maintenance loop, with nothing at the other end.
+//  real serial line (the MiSTer UART, vax_system.v). Lines 1-7 are the
+//  terminals of vax_dzmb.v, which hands characters over instead of bits:
+//  one takes as long as its bits would on the line, and arrives with them
+//  as the line's own LPR has them, so the terminal at the other end is
+//  always set as the VAX has set the line.
 //
 //  Registers at BASE (760100, the first DZ11 of 4.3BSD's, NetBSD's and
 //  VMS's configurations), vector VEC (300: receiver, 304: transmitter),
@@ -25,7 +27,7 @@
 //             <2:0> the line.
 //    +4 TCR   <15:8> DTR (only INIT clears it), <7:0> line enable.
 //    +6 MSR   (read) <15:8> carrier (CO), <7:0> ring (RI): line 0's
-//             carrier is co0, the others have none.
+//             carrier is co0, and it has no ring.
 //       TDR   (write) <15:8> break, <7:0> TBUF, the character for TLINE.
 //
 //  Transmitting. Each line's UART has a holding register and a shift
@@ -47,7 +49,7 @@
 //  into the silo since RBUF was last read; reading RBUF clears it.
 //
 //  MAINT turns every line around: each transmitter's serial output is
-//  its own receiver's input (line 0's still goes out on txd too); break
+//  its own receiver's input (it still goes out on the line too); break
 //  then has no effect.
 //
 //  Interrupts on BR5, one for each time a condition becomes true, as
@@ -61,6 +63,14 @@
 //  7 1200, 8 1800, 9 2000, 10 2400, 11 3600, 12 4800, 13 7200, 14 9600;
 //  15 is "not used" on the DZ11: 19200 here, which 4.3BSD's driver asks
 //  for EXTA.
+//
+//  Lines 1-7, the other end: a character that has gone out of line lt_line
+//  is lt_ch, with lt_stb for a clock (none while the line sends a break).
+//  Characters to receive wait there, one for each line that has lr_v; the
+//  receiver of line lr_line takes lr_ch with lr_ack when it is free for
+//  the next, and has it a frame's time later. lr_ch<8> is a break: a
+//  character 0 with a framing error. What comes while RCVR ON is off is
+//  lost, at the line's speed.
 //
 //  Based on Akio Itoh's arty_dz11.v, the DZ11 of his Arty S7 port of this
 //  core (itoh5588/dec_vax, branch arty-s7): its registers and bus side,
@@ -102,7 +112,22 @@ module vax_dz11 #(
 	output            txd,
 	input             rxd,
 	output            dtr0,          // its DTR (TCR<8>)
-	input             co0            // its carrier (MSR<8>)
+	input             co0,           // its carrier (MSR<8>)
+
+	// lines 1-7, a character at a time
+	output reg        lt_stb,
+	output reg  [2:0] lt_line,
+	output reg  [7:0] lt_ch,
+	input       [7:1] lr_v,
+	output      [2:0] lr_line,
+	input       [8:0] lr_ch,
+	output            lr_ack,
+	input       [7:1] co,            // carrier (MSR<15:9>)
+	input       [7:1] ri,            // ring (MSR<7:1>)
+
+	// what every line is set to: the speeds (code, four bits a line),
+	// RCVR ON, the line enables, the breaks and DTR
+	output     [63:0] lines
 );
 
 	// ------------------------------------------------------------ timing
@@ -130,6 +155,28 @@ module vax_dz11 #(
 		4'd13: bitclks = CLK_HZ / 7200;
 		4'd14: bitclks = CLK_HZ / 9600;
 		default: bitclks = CLK_HZ / 19200;
+		endcase
+	endfunction
+
+	function [15:0] bitturns;               // a bit, in turns of 16 clocks
+		input [3:0] code;
+		case (code)
+		4'd0:  bitturns = (CLK_HZ / 16 +   25) / 50;
+		4'd1:  bitturns = (CLK_HZ / 16 +   37) / 75;
+		4'd2:  bitturns = (CLK_HZ / 16 +   55) / 110;
+		4'd3:  bitturns = (CLK_HZ /  8 +  134) / 269;
+		4'd4:  bitturns = (CLK_HZ / 16 +   75) / 150;
+		4'd5:  bitturns = (CLK_HZ / 16 +  150) / 300;
+		4'd6:  bitturns = (CLK_HZ / 16 +  300) / 600;
+		4'd7:  bitturns = (CLK_HZ / 16 +  600) / 1200;
+		4'd8:  bitturns = (CLK_HZ / 16 +  900) / 1800;
+		4'd9:  bitturns = (CLK_HZ / 16 + 1000) / 2000;
+		4'd10: bitturns = (CLK_HZ / 16 + 1200) / 2400;
+		4'd11: bitturns = (CLK_HZ / 16 + 1800) / 3600;
+		4'd12: bitturns = (CLK_HZ / 16 + 2400) / 4800;
+		4'd13: bitturns = (CLK_HZ / 16 + 3600) / 7200;
+		4'd14: bitturns = (CLK_HZ / 16 + 4800) / 9600;
+		default: bitturns = (CLK_HZ / 16 + 9600) / 19200;
 		endcase
 	endfunction
 
@@ -192,13 +239,10 @@ module vax_dz11 #(
 
 	// ------------------------------------------------------------ transmitters
 	// line k: holding register thr[k] (full: thf[k]), shift register busy
-	// tsb[k]; line 0 shifts out on txd, the others only take the time
+	// tsb[k]; line 0 shifts out on txd
 	reg  [7:0] thr [0:7];
 	reg  [7:0] thf;
 	reg  [7:0] tsb;
-	reg [19:0] tst [1:7];                   // lines 1-7: the bit's clocks left,
-	reg  [3:0] tsn [1:7];                   // the bits left after it
-	reg  [7:0] tsc [1:7];                   // and their characters
 
 	// line 0's shifter
 	reg [11:0] t0_sh;
@@ -246,6 +290,39 @@ module vax_dz11 #(
 	reg        rx_p;
 	wire [3:0] rx_db = {2'b00, len[0]} + 4'd5;
 
+	// ------------------------------------------------------------ lines 1-7
+	// Their transmitters and receivers take the time of their bits in one
+	// engine, which looks at each of them every sixteen clocks: slot<3> the
+	// receiver, <2:0> the line. What it keeps of each: the bits left of the
+	// frame, the turns left of this one, the character (<8>: a break).
+	reg   [3:0] slot;
+	wire  [2:0] sk   = slot[2:0];
+	(* ramstyle = "MLAB, no_rw_check" *) reg [28:0] lst [0:15];
+	wire [28:0] ls   = lst[slot];
+	wire  [3:0] ls_n = ls[28:25];
+	wire [15:0] ls_t = ls[24:9];
+	reg   [7:0] rsb;                        // receiving (tsb: sending)
+	wire        srun = !(rst || ub_init || clring) && sk != 3'd0;
+	wire        sbsy = slot[3] ? rsb[sk] : tsb[sk];
+	wire        sget = srun && !sbsy &&     // a character to begin with
+	                   (slot[3] ? lr_v[sk] :
+	                    thf[sk] && !(tbuf_wr && tline == sk));
+	wire        snxt = ls_t <= 16'd1;       // the bit's last turn
+	wire        send = srun && sbsy && snxt && ls_n == 4'd0;    // the frame's
+	wire [15:0] sbit = bitturns(spd[sk]);
+	wire  [3:0] sfrm = framebits(len[sk], pen[sk], stop2[sk]) - 4'd1;
+	always @(posedge clk)
+		lst[slot] <= sget ? {sfrm, sbit, slot[3] ? lr_ch : {1'b0, thr[sk]}} :
+		             snxt ? {ls_n - 4'd1, sbit, ls[8:0]} :
+		                    {ls_n, ls_t - 16'd1, ls[8:0]};
+	// received: from the line, or with MAINT from the line's transmitter
+	wire        sdep = send && rcvon[sk] && (slot[3] ^ maint);
+	wire  [7:0] schr = ls[7:0] & lmask(len[sk]);
+	assign lr_line = sk;
+	assign lr_ack  = sget && slot[3];
+	assign lines   = {spd[7], spd[6], spd[5], spd[4], spd[3], spd[2], spd[1],
+	                  spd[0], rcvon, lenab, brk, dtr};
+
 	// ------------------------------------------------------------ the silo
 	reg [13:0] silo [0:63];                 // {OVRN, FE, PE, line, char}
 	reg [13:0] s_head;                      // silo[s_rp], a clock later
@@ -275,7 +352,7 @@ module vax_dz11 #(
 	                     clring, maint, 3'b000};
 	wire [15:0] rbuf_r = rdone ? {1'b1, s_head[13:11], 1'b0, s_head[10:0]}
 	                           : 16'd0;
-	wire [15:0] msr_r = {7'd0, co0, 8'd0};
+	wire [15:0] msr_r = {co, co0, ri, 1'b0};
 
 	integer k;
 
@@ -285,7 +362,9 @@ module vax_dz11 #(
 		trdy = 1'b0; tline = 3'd0; sa = 1'b0; sacnt = 5'd0;
 		lenab = 8'd0; dtr = 8'd0; brk = 8'd0; clr_t = 10'd0;
 		pen = 8'd0; odd = 8'd0; stop2 = 8'd0; rcvon = 8'd0;
-		thf = 8'd0; tsb = 8'd0; t0_d = 1'b1; t0_n = 4'd0; t0_t = 20'd0;
+		thf = 8'd0; tsb = 8'd0; rsb = 8'd0; slot = 4'd0;
+		lt_stb = 1'b0; lt_line = 3'd0; lt_ch = 8'd0;
+		t0_d = 1'b1; t0_n = 4'd0; t0_t = 20'd0;
 		t0_sh = 12'hFFF;
 		rdr = 8'd0; ror = 8'd0; rfe = 8'd0; rpe = 8'd0;
 		rx_s = 3'b111; rx_on = 1'b0; rx_mark = 1'b0; rx_t = 20'd0;
@@ -297,9 +376,6 @@ module vax_dz11 #(
 		tscan = 3'd0; scan_t = 7'd0; s_t = 5'd0;
 		for (k = 0; k < 8; k = k + 1) begin
 			spd[k] = 4'd14; len[k] = 2'd3; thr[k] = 8'd0; rhr[k] = 8'd0;
-		end
-		for (k = 1; k < 8; k = k + 1) begin
-			tst[k] = 20'd0; tsn[k] = 4'd0; tsc[k] = 8'd0;
 		end
 	end
 
@@ -317,6 +393,10 @@ module vax_dz11 #(
 		ub_intr <= 1'b0;
 		pop      = 1'b0;
 		rnew     = 8'd0;
+		slot    <= slot + 4'd1;
+		lt_stb  <= send && !slot[3] && !brk[sk];
+		lt_line <= sk;
+		lt_ch   <= schr;
 
 		// -------------------------------------------- bus cycles
 		if (rst || ub_init || !sel) begin
@@ -344,7 +424,7 @@ module vax_dz11 #(
 			maint <= 1'b0; trdy <= 1'b0; tline <= 3'd0; sa <= 1'b0;
 			sacnt <= 5'd0; lenab <= 8'd0; dtr <= 8'd0; brk <= 8'd0;
 			clr_t <= 10'd0; rcvon <= 8'd0;
-			thf <= 8'd0; tsb <= 8'd0; t0_d <= 1'b1;
+			thf <= 8'd0; tsb <= 8'd0; rsb <= 8'd0; t0_d <= 1'b1;
 			rdr <= 8'd0; ror <= 8'd0;
 			s_wp <= 6'd0; s_rp <= 6'd0; s_n <= 7'd0; rdone <= 1'b0;
 			fall_t <= 7'd0; rscan <= 3'd0;
@@ -357,7 +437,7 @@ module vax_dz11 #(
 			tie <= 1'b0; sae <= 1'b0; rie <= 1'b0; mse <= 1'b0;
 			maint <= 1'b0; trdy <= 1'b0; tline <= 3'd0; sa <= 1'b0;
 			sacnt <= 5'd0; lenab <= 8'd0; brk <= 8'd0; rcvon <= 8'd0;
-			thf <= 8'd0; tsb <= 8'd0; t0_d <= 1'b1;
+			thf <= 8'd0; tsb <= 8'd0; rsb <= 8'd0; t0_d <= 1'b1;
 			rdr <= 8'd0; ror <= 8'd0;
 			s_wp <= 6'd0; s_rp <= 6'd0; s_n <= 7'd0; rdone <= 1'b0;
 			fall_t <= 7'd0; rscan <= 3'd0;
@@ -427,33 +507,25 @@ module vax_dz11 #(
 				t0_t  <= bitclks(spd[0]);
 			end
 
-			// lines 1-7: a frame's time; with MAINT the character comes
-			// back to the line's own receiver
-			for (k = 1; k < 8; k = k + 1) begin
-				if (!tsb[k]) begin
-					if (thf[k] && !(tbuf_wr && tline == k[2:0])) begin
-						tst[k] <= bitclks(spd[k]);
-						tsn[k] <= framebits(len[k], pen[k], stop2[k]) - 4'd1;
-						tsc[k] <= thr[k];
-						tsb[k] <= 1'b1;
-						thf[k] <= 1'b0;
-					end
-				end else if (tst[k] > 20'd1)
-					tst[k] <= tst[k] - 20'd1;
-				else if (tsn[k] != 4'd0) begin
-					tsn[k] <= tsn[k] - 4'd1;    // the next bit
-					tst[k] <= bitclks(spd[k]);
-				end else begin
-					tsb[k] <= 1'b0;
-					if (maint && rcvon[k]) begin
-						rnew[k] = 1'b1;
-						rhr[k] <= tsc[k] & lmask(len[k]);
-						rdr[k] <= 1'b1;
-						ror[k] <= rdr[k];
-						rfe[k] <= 1'b0;
-						rpe[k] <= 1'b0;
-					end
+			// lines 1-7
+			if (sget) begin
+				if (slot[3]) rsb[sk] <= 1'b1;
+				else begin
+					tsb[sk] <= 1'b1;
+					thf[sk] <= 1'b0;
 				end
+			end
+			if (send) begin
+				if (slot[3]) rsb[sk] <= 1'b0;
+				else tsb[sk] <= 1'b0;
+			end
+			if (sdep) begin
+				rnew[sk] = 1'b1;
+				rhr[sk] <= schr;
+				rdr[sk] <= 1'b1;
+				ror[sk] <= rdr[sk];
+				rfe[sk] <= ls[8];
+				rpe[sk] <= ls[8] && pen[sk] && odd[sk];
 			end
 
 			// ---------------------------------------- line 0's receiver

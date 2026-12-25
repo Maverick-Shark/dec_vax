@@ -39,8 +39,10 @@ module net_top (
 	input  wire         ddr_dout_ready,
 	output wire         ddr_rd,
 	output wire  [63:0] ddr_din,
+	output wire   [7:0] ddr_be,
 	output wire         ddr_we
 );
+	assign ddr_be = 8'hFF;
 	wire [11:0] fb_ad, tx_len, rx_len;
 	wire  [7:0] fb_wd, fb_rd;
 	wire        fb_we, tx_req, tx_ack, rx_req, rx_ack, prom;

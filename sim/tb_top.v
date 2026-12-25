@@ -88,6 +88,7 @@ module tb_top #(
 	input         ddr_dout_ready,
 	output        ddr_rd,
 	output [63:0] ddr_din,
+	output  [7:0] ddr_be,
 	output        ddr_we
 );
 
@@ -134,7 +135,7 @@ module tb_top #(
 		.tp_mounted(img_mounted[4:3]),
 		.net(net), .ddr_busy(ddr_busy), .ddr_addr(ddr_addr),
 		.ddr_dout(ddr_dout), .ddr_dout_ready(ddr_dout_ready),
-		.ddr_rd(ddr_rd), .ddr_din(ddr_din), .ddr_we(ddr_we)
+		.ddr_rd(ddr_rd), .ddr_din(ddr_din), .ddr_be(ddr_be), .ddr_we(ddr_we)
 	);
 
 	// DQM_ON_A models the modules (128 MB among them) whose chips take their

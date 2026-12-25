@@ -303,6 +303,31 @@ static void tick() {
 			       R->tb_top__DOT__sys__DOT__core__DOT__de__DOT__dma_err ? " (no answer)" : "");
 		}
 	}
+	// DZTRACE: the DZ11's register references, but for the ones there are
+	// for every character (CSR, RBUF, TBUF); DZTRACE=2: those too
+	static int dztrace = getenv("DZTRACE") ? atoi(getenv("DZTRACE")) : 0;
+	if (dztrace) {
+		static int ss_d = 0;
+		int ss = R->tb_top__DOT__sys__DOT__core__DOT__dz__DOT__ub_ssyn;
+		if (ss && !ss_d) {
+			unsigned a = R->tb_top__DOT__sys__DOT__core__DOT__dz__DOT__ub_a;
+			unsigned c = R->tb_top__DOT__sys__DOT__core__DOT__dz__DOT__ub_c;
+			unsigned d = R->tb_top__DOT__sys__DOT__core__DOT__dz__DOT__ub_d;
+			static const char *const rn[4] = { "CSR", "RBUF", "TCR", "MSR" },
+			                  *const wn[4] = { "CSR", "LPR", "TCR", "TDR" };
+			unsigned r = a >> 1 & 3;
+			bool often = c & 2 ? r == 0 || (r == 3 && (c & 1) && !(a & 1)) : r < 2;
+			if (dztrace > 1 || !often) {
+				if (c & 2)
+					printf("\n[%llu] DZ11 write %s%s %04X\n", (unsigned long long)cycles,
+					       wn[r], !(c & 1) ? "" : a & 1 ? "<15:8>" : "<7:0>", d);
+				else
+					printf("\n[%llu] DZ11 read %s = %04X\n", (unsigned long long)cycles, rn[r],
+					       (unsigned)R->tb_top__DOT__sys__DOT__core__DOT__dz__DOT__ub_rd);
+			}
+		}
+		ss_d = ss;
+	}
 	// ITRACE=file: PC, PSL and opcode of every instruction, from cycle
 	// ITRACE_FROM on (for comparing with a reference simulator's trace);
 	// ITRACE_CYC puts the clock count first on each line (timing a

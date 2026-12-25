@@ -1,13 +1,14 @@
-// hpsddr.h - the HPS's side of the DEUNA's network in the full-system
-// simulation (tb.cpp): the DDR3 the FPGA reaches through MiSTer's DDRAM_*
-// port, of which there are the 64 KB at 1FF00000 where the mailbox is
-// (rtl/mister/vax_ethmb.v), and in place of the program on MiSTer's Linux
+// hpsddr.h - the HPS's side of the DEUNA's network and of the DZ11's
+// terminals in the full-system simulation (tb.cpp): the DDR3 the FPGA
+// reaches through MiSTer's DDRAM_* port, of which there are the 128 KB at
+// 1FF00000 where the two mailboxes are (rtl/mister/vax_ethmb.v, and
+// vax_dzmb.v at 1FF10000), and in place of the program on MiSTer's Linux
 // (tools/net/decvax_net.c) a few lines that move the frames between the
-// mailbox and the host of ethpeer.h.
+// first mailbox and the host of ethpeer.h. Nobody is at the terminals.
 //
-//   DDRSHM=file  the memory is that file (64 KB, made if it is not there)
-//                and nobody here looks at the mailbox: the real program does,
-//                started with -m file
+//   DDRSHM=file  the memory is that file (128 KB, made if it is not there)
+//                and nobody here looks at the mailboxes: the real programs do,
+//                started with -m file (decvax_net, decvax_tty)
 //   NETLATE=n    the program starts at clock n (0: from the beginning);
 //                NETLATE=never: there is no program
 //
@@ -66,14 +67,19 @@ public:
 			uint32_t a = tb->ddr_addr;
 			tb->ddr_busy = 0;
 			busy = (rnd >> 20) % 12;
-			if ((a >> 13) != (BASE >> 16)) {
+			bool in = (a >> 14) == (BASE >> 17);
+			if (!in) {
 				if (nbad++ < 10)
 					printf("\n[%llu] hpsddr: a reference to %08X\n",
 					       (unsigned long long)cycle, a << 3);
-			} else if (tb->ddr_we)
-				mem[a & 0x1FFF] = tb->ddr_din;
+			} else if (tb->ddr_we && tb->ddr_be == 0xFF)
+				mem[a & 0x3FFF] = tb->ddr_din;
+			else if (tb->ddr_we)            // some bytes, and no others
+				for (int k = 0; k < 8; k++)
+					if (tb->ddr_be >> k & 1)
+						((volatile uint8_t *)&mem[a & 0x3FFF])[k] = tb->ddr_din >> (8 * k);
 			if (tb->ddr_rd) {
-				rdata = (a >> 13) == (BASE >> 16) ? mem[a & 0x1FFF] : 0;
+				rdata = in ? mem[a & 0x3FFF] : 0;
 				rwait = 4 + (rnd >> 24) % 24;
 			}
 		}
@@ -107,7 +113,7 @@ public:
 	virtual ~HpsDdr() {}
 
 protected:
-	static const uint32_t BASE = 0x1FF00000, SIZE = 0x10000;
+	static const uint32_t BASE = 0x1FF00000, SIZE = 0x20000;
 	enum { MAGIC = 0, GEN, TXW, TXR, RXW, RXR, MAC, PMAC, OPT };
 	volatile uint64_t *mem = nullptr;
 	bool outside = false;

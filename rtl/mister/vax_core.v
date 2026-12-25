@@ -10,9 +10,9 @@
 //                                                                                              DEUNA (vax_deuna)
 //
 //  The DZ11's line 0 leaves on the dz_* ports (vax_system.v puts it on the
-//  MiSTer UART); its lines 1-7 have nothing at the other end. The DEUNA's
-//  frames leave and arrive on the eth_* ports (its frame port, see
-//  vax_deuna.v); de_en switches it on (the OSD).
+//  MiSTer UART), its lines 1-7, a character at a time, on the tt_* ports
+//  (vax_dzmb.v). The DEUNA's frames leave and arrive on the eth_* ports (its
+//  frame port, see vax_deuna.v); de_en switches it on (the OSD).
 //
 //  The RP07s' disks are images on the SD card, served by the HPS (hps_io's
 //  block devices 0 and 1; the dk_* ports).
@@ -133,6 +133,18 @@ module vax_core #(
 	input             dz_rxd,
 	output            dz_dtr,
 	input             dz_co,
+
+	// its lines 1-7 (vax_dz11.v)
+	output            tt_tstb,
+	output      [2:0] tt_tline,
+	output      [7:0] tt_tch,
+	input       [7:1] tt_rv,
+	output      [2:0] tt_rline,
+	input       [8:0] tt_rch,
+	output            tt_rack,
+	input       [7:1] tt_co,
+	input       [7:1] tt_ri,
+	output     [63:0] tt_lines,
 
 	// the DEUNA: on (OSD), and its frame port
 	input             de_en,
@@ -603,7 +615,17 @@ module vax_core #(
 		.txd     (dz_txd),
 		.rxd     (dz_rxd),
 		.dtr0    (dz_dtr),
-		.co0     (dz_co)
+		.co0     (dz_co),
+		.lt_stb  (tt_tstb),
+		.lt_line (tt_tline),
+		.lt_ch   (tt_tch),
+		.lr_v    (tt_rv),
+		.lr_line (tt_rline),
+		.lr_ch   (tt_rch),
+		.lr_ack  (tt_rack),
+		.co      (tt_co),
+		.ri      (tt_ri),
+		.lines   (tt_lines)
 	);
 
 	/* the DEUNA at 774510, vector 120, BR5 */

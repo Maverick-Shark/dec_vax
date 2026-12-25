@@ -21,12 +21,14 @@
 //  uart_dz, it is the DZ11's line 0 (vax_dz11.v, on the Unibus): a second
 //  terminal line at the speed and format the operating system gives it,
 //  wired as a local line (its carrier always on, its DTR not passed on).
+//  The DZ11's lines 1-7 go through a mailbox in the HPS's DDR3 (vax_dzmb.v)
+//  to a program on MiSTer's Linux, which has the terminals: telnet sessions.
 //
 //  The DEUNA (vax_deuna.v, on the Unibus) is there when deuna is on (the
 //  OSD); its frames go through a mailbox in the HPS's DDR3 (vax_ethmb.v,
-//  the ddr_* ports) to a program on MiSTer's Linux, which takes them to the
-//  network. With no such program they are gone once sent, as on a segment
-//  where no other station answers.
+//  the ddr_* ports, which vax_ddrarb.v shares out) to another, which takes
+//  them to the network. With no such program they are gone once sent, as on
+//  a segment where no other station answers.
 //
 //  Part of the MiSTer port of r-vax (VAX CPU in Verilog by Anders Magnusson).
 //  SPDX-License-Identifier: BSD-2-Clause
@@ -137,7 +139,8 @@ module vax_system #(
 	input       [1:0] tp_mounted,
 
 	// the network the DEUNA is on (the OSD), and the HPS's DDR3, where its
-	// frames go (vax_ethmb.v): MiSTer's DDRAM_*
+	// frames go (vax_ethmb.v) and the DZ11's lines 1-7 (vax_dzmb.v):
+	// MiSTer's DDRAM_*
 	input       [1:0] net,
 	input             ddr_busy,
 	output     [28:0] ddr_addr,
@@ -145,6 +148,7 @@ module vax_system #(
 	input             ddr_dout_ready,
 	output            ddr_rd,
 	output     [63:0] ddr_din,
+	output      [7:0] ddr_be,
 	output            ddr_we,
 
 	// video
@@ -370,6 +374,14 @@ module vax_system #(
 
 	wire       dz_txd;           // the DZ11's line 0 (the MiSTer UART, OSD)
 
+	// its lines 1-7 (to vax_dzmb.v)
+	wire        tt_tstb, tt_rack;
+	wire  [2:0] tt_tline, tt_rline;
+	wire  [7:0] tt_tch;
+	wire  [8:0] tt_rch;
+	wire  [7:1] tt_rv, tt_co, tt_ri;
+	wire [63:0] tt_lines;
+
 	// the 8600's own console: chosen at a reset; it starts when the memory
 	// test is over
 	reg         csl_on;
@@ -393,6 +405,13 @@ module vax_system #(
 	wire        eth_fb_we, eth_tx_req, eth_tx_ack, eth_rx_req, eth_rx_ack;
 	wire        eth_prom;
 	wire [47:0] eth_mac, eth_phys;
+
+	// the DDR3 port of each of the two mailboxes (to vax_ddrarb.v)
+	wire        en_busy, en_ready, en_rd, en_we;
+	wire        tn_busy, tn_ready, tn_rd, tn_we;
+	wire [28:0] en_addr, tn_addr;
+	wire [63:0] en_din, tn_din;
+	wire  [7:0] tn_be;
 
 	vax_core #(.CLK_HZ(CLK_HZ), .CACHEIDX(CACHEIDX), .TSCALE(TSCALE),
 	           .CSL_HZ(CSL_HZ)) core (
@@ -476,6 +495,17 @@ module vax_system #(
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),
 		.dz_dtr       (),
 		.dz_co        (uart_dz),
+		// its lines 1-7
+		.tt_tstb      (tt_tstb),
+		.tt_tline     (tt_tline),
+		.tt_tch       (tt_tch),
+		.tt_rv        (tt_rv),
+		.tt_rline     (tt_rline),
+		.tt_rch       (tt_rch),
+		.tt_rack      (tt_rack),
+		.tt_co        (tt_co),
+		.tt_ri        (tt_ri),
+		.tt_lines     (tt_lines),
 		// the DEUNA
 		.de_en        (deuna),
 		.eth_fb_ad    (eth_fb_ad),
@@ -513,12 +543,62 @@ module vax_system #(
 		.rx_req         (eth_rx_req),
 		.rx_len         (eth_rx_len),
 		.rx_ack         (eth_rx_ack),
+		.ddr_busy       (en_busy),
+		.ddr_addr       (en_addr),
+		.ddr_dout       (ddr_dout),
+		.ddr_dout_ready (en_ready),
+		.ddr_rd         (en_rd),
+		.ddr_din        (en_din),
+		.ddr_we         (en_we)
+	);
+
+	/* the terminals on the DZ11's lines 1-7, the same way; set to 7 bits
+	   when the console's is (see tto_char) */
+	vax_dzmb dzmb (
+		.clk            (clk),
+		.rst            (rst_mem),
+		.lt_stb         (tt_tstb),
+		.lt_line        (tt_tline),
+		.lt_ch          ({tt_tch[7] & ~term_7bit, tt_tch[6:0]}),
+		.lr_v           (tt_rv),
+		.lr_line        (tt_rline),
+		.lr_ch          (tt_rch),
+		.lr_ack         (tt_rack),
+		.co             (tt_co),
+		.ri             (tt_ri),
+		.lines          (tt_lines),
+		.ddr_busy       (tn_busy),
+		.ddr_addr       (tn_addr),
+		.ddr_dout       (ddr_dout),
+		.ddr_dout_ready (tn_ready),
+		.ddr_rd         (tn_rd),
+		.ddr_din        (tn_din),
+		.ddr_be         (tn_be),
+		.ddr_we         (tn_we)
+	);
+
+	/* the DDR3 for both */
+	vax_ddrarb ddrarb (
+		.clk            (clk),
+		.rd0            (en_rd),
+		.we0            (en_we),
+		.a0             (en_addr),
+		.d0             (en_din),
+		.busy0          (en_busy),
+		.ready0         (en_ready),
+		.rd1            (tn_rd),
+		.we1            (tn_we),
+		.a1             (tn_addr),
+		.d1             (tn_din),
+		.be1            (tn_be),
+		.busy1          (tn_busy),
+		.ready1         (tn_ready),
 		.ddr_busy       (ddr_busy),
 		.ddr_addr       (ddr_addr),
-		.ddr_dout       (ddr_dout),
 		.ddr_dout_ready (ddr_dout_ready),
 		.ddr_rd         (ddr_rd),
 		.ddr_din        (ddr_din),
+		.ddr_be         (ddr_be),
 		.ddr_we         (ddr_we)
 	);
 
@@ -547,8 +627,9 @@ module vax_system #(
 	// each character for parity and leaves it out. 4.3BSD needs that: its
 	// console driver sends every character it prints for a program with
 	// even parity in bit 7 (cnstart, partab), so on 8 bits half of them
-	// would come out as other, Latin-1, characters. The MiSTer UART gets
-	// the same 7 bits.
+	// would come out as other, Latin-1, characters; its getty does it on
+	// the DZ11's lines. The MiSTer UART gets the same 7 bits, and so do the
+	// terminals of the DZ11 (vax_dzmb).
 	wire [7:0] tto_char = term_7bit ? {1'b0, rx_data[6:0]} : rx_data;
 
 	// the terminal's cursor key and keypad modes, for the keyboard

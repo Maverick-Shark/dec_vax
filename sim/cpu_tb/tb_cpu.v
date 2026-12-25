@@ -348,7 +348,30 @@ module tb_cpu #(
 		.ub_init  (ub_init)
 	);
 
-	// the DZ11, first on the grant chain
+	// the DZ11, first on the grant chain; its line 0 with a null modem to
+	// itself, the others with dz_cables.v's
+	wire        lt_stb, lr_ack;
+	wire  [2:0] lt_line, lr_line;
+	wire  [7:0] lt_ch;
+	wire  [8:0] lr_ch;
+	wire  [7:1] lr_v, dz_co, dz_ri;
+	wire [63:0] dz_lines;
+	dz_cables cables (
+		.clk     (clk),
+		.rst     (rst),
+		.lt_stb  (lt_stb),
+		.lt_line (lt_line),
+		.lt_ch   (lt_ch),
+		.lr_v    (lr_v),
+		.lr_line (lr_line),
+		.lr_ch   (lr_ch),
+		.lr_ack  (lr_ack),
+		.co      (dz_co),
+		.ri      (dz_ri),
+		.dtr     (dz_lines[7:0]),
+		.brk     (dz_lines[15:8]),
+		.over    ()
+	);
 	vax_dz11 #(.CLK_HZ(50000000)) dz (
 		.clk     (clk),
 		.rst     (rst),
@@ -366,7 +389,17 @@ module tb_cpu #(
 		.txd     (dz_txd),
 		.rxd     (dz_txd),
 		.dtr0    (dz_dtr0),
-		.co0     (dz_dtr0)
+		.co0     (dz_dtr0),
+		.lt_stb  (lt_stb),
+		.lt_line (lt_line),
+		.lt_ch   (lt_ch),
+		.lr_v    (lr_v),
+		.lr_line (lr_line),
+		.lr_ch   (lr_ch),
+		.lr_ack  (lr_ack),
+		.co      (dz_co),
+		.ri      (dz_ri),
+		.lines   (dz_lines)
 	);
 
 	// the DEUNA, after the DZ11 on the grant chain
