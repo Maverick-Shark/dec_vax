@@ -34,8 +34,9 @@ instruction buffer with its prefetch (speed, M11), and a DEUNA on the
 Unibus. Then DEC's repair diagnostics for the adapters and the devices,
 tapes, a core no slower than a real 8600 and an option to be no faster
 either, the 8600's own console running DEC's console program, the
-DEUNA's frames out on the MiSTer's network, and terminals on the DZ11's
-lines, telnet sessions to the MiSTer.
+DEUNA's frames out on the MiSTer's network, terminals on the DZ11's
+lines, telnet sessions to the MiSTer, and a UDA50 with the disks of DEC's
+later years.
 
 Relative size: **S** a change in one module, **M** a new module or a block of
 microcode, **L** a subsystem, **XL** the largest pieces.
@@ -86,11 +87,11 @@ OpenVMS VAX 7.3, the last VAX release, still supports the 8600.
 - **The 8600's I/O side** (M8, below): the physical address memory map,
   SBIA 0 with interrupts and DMA, the 8600's machine checks, an RH780
   Massbus adapter with two RP07 disks on SD card images, and a DW780
-  Unibus adapter with a DZ11 and a DEUNA on its Unibus (M11)
+  Unibus adapter with a DZ11, a DEUNA and a UDA50 on its Unibus (M11)
   ([docs/IO.md](docs/IO.md)). Its tests in `mmutest.bin` pass on the
   board (the disk transfers of t52-t54 need generated disks and run in
   simulation only).
-- 107 directed and random tests (`tests/mmu`) give the same results as the
+- 109 directed and random tests (`tests/mmu`) give the same results as the
   reference simulator, or the values DEC's documents give where the
   simulator models the 8600 differently; `software/mmutest.bin` runs them on
   the core, in simulation and on the board. DEC's exercisers run under the
@@ -315,7 +316,7 @@ EVKAC passes - both true in simulation.
   Unibus interrupts through the BRRVRs, the adapter's initialization and
   the Unibus power fail sequence. Tests t55-t59; t59 with a test device on
   the CPU bench's Unibus. Behind it, later: a DZ11 for more terminals on
-  the MiSTer UART (there now, M11), a UDA50 if MSCP disks are ever wanted.
+  the MiSTer UART, a UDA50 for MSCP disks (both there now, M11).
 
 All of it in [docs/IO.md](docs/IO.md).
 
@@ -557,8 +558,9 @@ and passes `mmutest.bin`'s 74 tests there.
   holding registers, the silo, the scanner, maintenance mode, DC003
   interrupts; t85-t88): eight lines, line 0 on the MiSTer UART (OSD), and
   PPP for NetBSD through it.
-- Terminals on the DZ11's other seven lines - done in simulation, the board
-  next (README, *More terminals: the DZ11*): each is a telnet session to the
+- Terminals on the DZ11's other seven lines - done, on the board with VMS
+  V4.6 since the build of 25 December 2026
+  (README, *More terminals: the DZ11*): each is a telnet session to the
   MiSTer, port 8600, with a program on its Linux
   (`tools/net/decvax_tty.c`) and a mailbox in the DDR3 beside the DEUNA's
   (`rtl/mister/vax_dzmb.v`, `vax_ddrarb.v`). Modem signals and flow control as
@@ -587,6 +589,16 @@ and passes `mmutest.bin`'s 74 tests there.
   console driver (CVDRIVER: EXCHANGE, STABACKIT CSA1:) - on the board too
   (bundle 27: EXCHANGE on the console pack, a standalone BACKUP kit
   written with STABACKIT and booted from CSA1).
+- A UDA50, the Unibus's controller for the RA disks (MSCP) - done in
+  simulation, the board next (README, *The UDA50 and its RA disks*;
+  docs/IO.md): `rtl/mister/vax_uda.v` and its firmware, `udafw.s`, on a T-11
+  as the real one's is on its own processors, after DEC's port description,
+  the MSCP specification and the UDA50's manuals; two disks mounted with the
+  OSD, from an RA80 to an RA92 by the size of their images, and *Boot Device*
+  DUA0. VMS V4.6 and 7.3, 4.3BSD and NetBSD use them and start from them, and
+  DEC's own exerciser of the UDA50 and its disks, EVRLJ, passes. To make room
+  for it the terminal on the screen became a program too, on the same
+  processor (`vtfw.s`): the FPGA was at 92 %.
 - 64 or 128 MB with larger SDRAM modules.
 - Ethernet - done (README, *Ethernet: the DEUNA*): on the board, with the
   build of 24 December 2026, 4.3BSD and the PCs of a wired network ping each
@@ -679,9 +691,10 @@ and passes `mmutest.bin`'s 74 tests there.
 | Program | What it exercises | When |
 |---|---|---|
 | EVKAA V8.0 | basic instructions | passes now |
-| `tests/mmu` (108 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88 and t107, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), the TM78 (t105) and both Massbuses transferring at once (t106), compared with the reference simulator | pass now |
+| `tests/mmu` (109 programs) | memory management, faults and restart, FPD, PROBE, LDPCTX/SVPCTX (also LDPCTX on the kernel stack, as NetBSD uses it), REI, CHMx, BPT, XFC, halt codes, IPRs, reserved addressing modes, CASE, BBx, ACB, arithmetic traps, trace, the string, queue and decimal instructions, the octaword and floating point instructions (random operands), the I/O side, PDP-11 compatibility mode (random operands too), the 8600 console's transmitter with no line enabled, INSQUE and REMQUE faulting halfway, the interrupt level race, code on kernel read-only pages (Akio Itoh's t69-t82), a vector read during a device's DMA burst (t83), the logical console's memory array configuration (t84), the DZ11 (t85-t88 and t107, after DEC's manuals), the DEUNA (t89-t91, after DEC's User's Guide, its frames sent back by the bench), the fault address with the prefetch at work (t100), EDIV, CALLS and RET at every stack alignment, MOVC interrupted at every point, INSQUE's condition codes (t101-t104), the TM78 (t105) and both Massbuses transferring at once (t106), the UDA50 (t108), compared with the reference simulator | pass now |
 | `tests/fuzz` | random programs: any instruction, any operands, any addressing mode, PDP-11 code, access modes and protections, with timer interrupts that take their pages away and the disk transferring meanwhile, compared with the reference simulator | some 10 000 programs pass |
 | `tests/tape` | random commands for the TM78 and its two TU78s: every function, both directions, records of any length, bad records, short tapes, transfers with other byte counts; registers, memory and the tape images compared with a model written after DEC's guide | some 230 programs of 60 commands pass |
+| `make -C sim uda` | the UDA50 with a host and four disks: initializations, MSCP commands and mistakes at random, compared with a model of its server | 200 rounds, 34 000 commands, pass |
 | `software/fuzztest.bin` | 40 of them on the core itself, 100 times each with other interrupts, while a disk is read if there is one | passes on the full-system model, and on the board without the disk (bundle 30's) |
 | `software/mmutest.bin` | the same programs on the core itself, self-checking | passes on the full-system model and on the board |
 | EVKAB (Basic Instructions Exerciser) | every integer, branch, bit field, queue, character string and decimal instruction, with every addressing mode, page faults on the operands, timer interrupts and trace | all 161 tests pass under the Diagnostic Supervisor image, and loaded from the RP07 (QUICK in simulation, in full on the board) |

@@ -28,7 +28,7 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 - 8.4: the DW780 at TR 3: its registers, software references to the
   Unibus, the map, the direct and buffered data paths, Unibus interrupts,
   the adapter's initialization and the Unibus power fail sequence. (Its
-  devices, a DZ11 and a DEUNA, came later);
+  devices, a DZ11, a DEUNA and a UDA50, came later);
 - later: the RH780's maintenance mode (EVCAA), the console's block storage,
   and a second RH780 at TR 9 with a TM78 tape formatter and two TU78s.
 
@@ -50,6 +50,7 @@ t47 to t59, the whole regression, the board suite and EVKAE):
 | DEC's magtape reliability diagnostic, EVMAA, and its TU78 driver, EVQTF | The bits of every register, by the names EVMAA prints them with; what a driver of DEC's expects of them |
 | 4.3BSD's TU78 driver (`vaxmba/mt.c`, `mtreg.h`) | The failure codes' meanings one by one; the counts left after a tape mark |
 | *DZ11 User's Guide*, EK-DZ110-UG-002 (1979), and *DZ11 Asynchronous Multiplexer Technical Manual*, EK-DZ110-TM-002 (1978) | The DZ11's registers bit by bit, what CLR and INIT clear, the master clear's 15 us, the silo (64 characters, the alarm at 16, RDONE for each character at its output, overrun), the line parameters and speeds, the transmitter scanner (TRDY, TLINE, a new line 1.9 us after at the soonest), maintenance mode, the interrupts (BR5, vectors 300 and 304), the byte and word rules for each register |
+| *Storage System UNIBUS Port Description*, AA-L621A-TK, *Mass Storage Control Protocol* (AA-L619A-TK, 1982, and version 2.4.0, 1992), *Storage System Diagnostics and Utilities Protocol*, AA-L620A-TK; *UDA50 User Guide*, EK-UDA50-UG, *Service Manual*, EK-UDA50-SV, *Maintenance Guide*, AA-M185B-TC | The UDA50: its port, what it does with each command, and the numbers that are its own (*The UDA50*) |
 | DEC's TOPS-20 RP07 support (`rp07.mac`) | What the RP07 changes in the Massbus registers: drive type 042, DA's sector field <6:0> and track field <13:8>, the look-ahead sector count <12:6>, no offset magnitude in OF; MR's diagnostic mode <15>, routine number <14:8> and parameter <7:0>; ER2's error code <7:0> |
 | DEC's RP07 basic device diagnostic for the KL10, DFRPN (its help file, AH-T102C-DD) | Diagnostic mode cleared by INIT and drive clear (test 12); the three maintenance cylinders past the last, reached in diagnostic mode (3.23); the communication wrapback that every error code goes through (test 29) |
 
@@ -60,7 +61,8 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── PAMM 00-07: va
      (aligner)                          │       ^
                                         │       │ DMA (PAMM 00-07 only; CPU and DMA take turns)
                                         │       │
-                                        ├── PAMM 18: vax_sbi (SBIA 0) ── SBI ──┬── TR 3 vax_uba (DW780) ── Unibus: vax_dz11 (DZ11)
+                                        ├── PAMM 18: vax_sbi (SBIA 0) ── SBI ──┬── TR 3 vax_uba (DW780) ── Unibus: vax_dz11 (DZ11),
+                                        │                                      │      vax_deuna (DEUNA), vax_uda (UDA50, images)
                                         │                                      ├── TR 8 vax_mba (RH780)
                                         │                                      │    └── Massbus ── vax_rp07 units 0, 1
                                         │                                      │                   (images: hps_io)
@@ -863,7 +865,9 @@ grant's first clock, and only if the DZ11 is not asking then; the DZ11
 drops its request the clock after it takes the grant, and the adapter
 drops the grant a clock later, a clock the DEUNA would otherwise take as a
 grant of its own and lose its interrupt (found by Akio Itoh with a NIC on
-the same chain). PB reaches only the
+the same chain). The UDA50 is the last one, as its User Guide wants it. For
+DMA the DEUNA goes before the UDA50; who has been given the bus keeps it
+until he lets go of his request. PB reaches only the
 adapter's own master cycles (a wraparound read through a buffer with a
 data path parity error), which return it to the SBI as read data
 substitute. The microsequencer steps at 5 MHz, its timeouts counted in
@@ -1207,6 +1211,148 @@ simulation (`DEUNA=1`) has a host at 10.0.2.2 behind the mailbox that
 answers ARP and ping (`sim/hpsddr.h`, `sim/ethpeer.h`), or the program
 itself (`DDRSHM=file`).
 
+## The UDA50 (Unibus 772150)
+
+`rtl/mister/vax_uda.v` is a UDA50-A, DEC's Unibus controller for the disks
+of its Digital Storage Architecture, with its first address, 772150, on BR5,
+and the vector that the host gives it. VMS calls it PUA0: and its disks
+DUA0: to DUA3:, 4.3BSD and NetBSD `uda0` and `ra0` to `ra3`. It is on the
+Unibus when the OSD's *UDA50* is on (`en`), whether it has disks or not.
+
+A UDA50 is not a set of registers that move data, as an RH780 and an RP07
+are, but a computer: the host leaves it commands in memory, "read these
+blocks into this buffer", and takes its answers from there. The two bit
+slice processors of the real one run a *port*, which carries messages
+between the host's memory and the controller, and a *server*, which does
+what they ask of the disks. Here a processor runs a program too,
+`rtl/mister/udafw.s`: the core's T-11 (`t11.v`, the processor of the 8600's
+console), a second one, with 32 KB of memory, half of it buffers for the
+disks' data. `vax_uda.v` is the hardware
+around it: the two registers, the interrupt, a DMA engine and the block
+transfers to the SD card. The T-11 has two sets of registers; with the
+other one, whenever the UDA50 has nothing to do, it runs the terminal on the
+screen (`vtfw.s`, `vt_term.v`), whose state machines took more of the FPGA
+than all of this does.
+
+Sources: *Storage System UNIBUS Port Description*, AA-L621A-TK (1982), the
+port; *Mass Storage Control Protocol*, version 2.4.0 (1992), and its 1982
+edition (AA-L619A-TK), the server; *Storage System Diagnostics and Utilities
+Protocol*, AA-L620A-TK (1982); *UDA50 User Guide*, EK-UDA50-UG, *UDA50
+Service Manual*, EK-UDA50-SV, and *UDA50 Maintenance Guide*, AA-M185B-TC:
+its addresses, model and microcode numbers, the limit of 21 commands, the
+bursts, its place on the bus (the last one), the codes it leaves in SA;
+the drives' sizes and geometries, and their media identifiers, from their
+own guides and as VMS, 4.3BSD (`disktab`) and NetBSD have them.
+
+### The port
+
+**Registers.** IP (772150): written, whatever is written, it starts the
+initialization over, at any moment; read (as 0), it has the port look at the
+command ring. SA (772152): what the port shows while it initializes, 0 when
+it runs, <15> and a code after a fatal error; written by the host in the
+initialization and to say that a purge is done. INIT on the Unibus, and the
+adapter's own initialization, start it over too.
+
+**The initialization**, in the four steps of the document: 0900 (step 1, the
+UDA50's extended diagnostics), then the host's ring sizes, interrupt enable
+and vector; each following step echoes the host's word before, with an
+interrupt if it was asked for; the rings' address and whether the host wants
+to be asked for purges (<0> of step 2's word); the purge/poll test; the DMA
+test, which leaves the rings and the words before them zero, and fails with
+122240 in SA if the memory is not there; step 4 shows model 6, a UDA50-A,
+microcode 5 (4065), and the host's GO with the burst length and whether it
+wants the last fatal error's message. The wrap mode of step 1 (<14>) gives
+back in SA whatever is written to it.
+
+**The rings.** The host owns a descriptor, or the port does (<31>); the port
+gives a command's back when it has read it, and a response's when it has
+written it, with the interrupt when the command ring stops being full or the
+response ring being empty, if the descriptor's F says so. Commands are read
+when IP is and after each one is done; up to 21 at a time, the one more than
+the 20 for an immediate command, by credits in the end messages. Data go in
+bursts of the length that step 4 gives, the bus given back after each: the
+DEUNA and the UDA50 share the adapter's port.
+
+**Purges.** A transfer through a buffered data path (<27:24> of the buffer's
+descriptor say which) leaves its last bytes in the adapter; the UDA50 asks
+the host to purge it, with the path's number at ringbase - 5 and an
+interrupt, and waits for SA to be written, after each transfer and between a
+transfer and its comparison, if the host said that it wants that. (VMS and
+4.3BSD do; NetBSD does not use a buffered path. The reference simulator's
+never asks.)
+
+**Fatal errors** stop the port, <15> and the code in SA (octal): 1 and 2, a
+packet's memory read or written; 6 and 7, a ring's; 11, nobody has polled
+for as long as the host said it would (the host access timeout); 12, more
+commands than credits; 16, a connection that there is not; 17, an interrupt
+word; 25, the purge/poll test.
+
+### The server
+
+The connection 0 is MSCP's. Commands are done one after another in the
+order they come, but the immediate ones at once, even in the middle of a
+transfer: ABORT, GET COMMAND STATUS (the bytes still to go), GET UNIT
+STATUS (of a unit, or of the next one that there is), SET CONTROLLER
+CHARACTERISTICS (versions, the host's timeout; the UDA50's is 60 s).
+AVAILABLE, ONLINE and SET UNIT CHARACTERISTICS; ACCESS, COMPARE HOST DATA,
+ERASE, READ and WRITE, of any even number of bytes; REPLACE; and COMPARE
+CONTROLLER DATA, FLUSH and DETERMINE ACCESS PATHS, which have nothing to do.
+A READ or a WRITE compared, because the command or the unit's flags say so,
+is read again from the disk and compared with the host's memory. Write
+protection by the host's flag; a read only image is a drive with its Write
+Protect switch in. The end messages have the status codes and byte counts of
+the specification: an odd address or count, memory that is not there (with
+its error log message, if they are wanted), blocks past the end, a compare
+error with the byte where it is, and so on. A unit whose image comes or
+changes is no longer on line, and an attention message says that it is
+available.
+
+**Bad blocks.** A UDA50 leaves their replacement to the host. There are none
+here, but hosts look: after the volume's blocks a drive has its replacement
+control table, in several copies, and VMS reads it when it mounts a disk and
+writes in its first block. The table is not in the image: it is made up, with
+nothing replaced; what the host writes in the first 32 bytes of its first
+block stays while the image is mounted. A block can be written so that
+reading it gives an error (a *forced error*, which BACKUP copies from one
+disk to another): the last sixteen of these are remembered, while the image
+is mounted.
+
+**The other protocols.** DUP, connection 2: GET DUST STATUS answers that
+programs for it are of the kind "U52" and that it takes none; what DEC's
+diagnostics would run in the real one is code for its bit slice processors.
+The maintenance messages, connection 255: reading and writing the
+controller's memory, region 1, the sixteen kilobytes of the two buffers, which
+DEC's EVRLJ tests so.
+
+### The drives
+
+A unit is a port of the UDA50 with an image. The image has the volume's
+blocks, 512 bytes each, in order, and nothing else, as other simulators'
+images of these disks do. Its size says which drive it is: the smallest one
+where it fits (sixteen blocks more are allowed: some simulators add a block
+of their own at the end); an image that is shorter than its drive is a
+smaller volume.
+
+| Drive | Blocks | Bytes | Sectors, tracks | Copies of the RCT, blocks each |
+|---|---|---|---|---|
+| RA80 | 237 212 | 121 452 544 | 31, 14 | 4, 806 |
+| RA60 (its pack comes out) | 400 176 | 204 890 112 | 42, 4 | 4, 504 |
+| RA70 | 547 041 | 280 084 992 | 33, 11 | 7, 198 |
+| RA81 | 891 072 | 456 228 864 | 51, 14 | 4, 1428 |
+| RA82 | 1 216 665 | 622 932 480 | 57, 15 | 4, 855 |
+| RA90 | 2 376 153 | 1 216 590 336 | 69, 13 | 2, 897 |
+| RA92 | 2 940 951 | 1 505 766 912 | 73, 13 | 2, 949 |
+
+The module takes four images; the core's OSD mounts two, DUA0 and DUA1:
+MiSTer's framework tells which image was mounted with one byte whose bit 7
+says that it is read only, so its eighth block device cannot be told from
+that, nor the ones after it at all, and there are five others.
+
+With the OSD's *CPU Speed* at *VAX 8600* a drive's heads take their time too
+(`mech`): 7 ms to the next cylinder of an RA81, 28 ms over a third of it,
+50 ms over all of it, and half a rotation, 8.3 ms, before each transfer. At
+*Full* a transfer takes what the SD card takes.
+
 ## The console block storage (STXCS, STXDB)
 
 On a VAX 8600 the CPU reaches the console's RL02 through two internal
@@ -1461,6 +1607,8 @@ command), no memory interlock, EHSR and MERG 0.
 | `tests/mmu/t89_deuna.s` | the DEUNA as 4.3BSD's and VMS's drivers use it, polled: the port commands and functions they give it, a frame sent and the bench's station's answer received, the status words, the CRC. 47 longwords |
 | `tests/mmu/t90_deuna_cmd.s` | its port commands and functions one by one, with what the UG says each refuses; the INTE interlock; the defaults; a Unibus timeout (PCTO); the self-test. The word of memory that can be read |
 | `tests/mmu/t91_deuna_io.s` | its rings: packets that wait for a receive buffer, the thirteenth lost; packets in several entries both ways, DRDC, buffers not owned, lengths without TPAD, a packet the wire refuses, LOOP, HDPX, the counters |
+| `tests/mmu/t108_uda50.s` | the UDA50 through the adapter, as VMS's driver uses it, with two generated disks: the initialization with its interrupts and the purge/poll test; the units; a read and a write by buffered data paths, with their purges, the write from an odd address with the byte offset; a comparison, equal and not; a write to a read only unit, the replacement control table, a buffer that runs into an invalid map register (IVMR), an odd count, an odd address, a block that there is not; the adapter's initialization. Simulation only. 57 longwords |
+| `make -C sim uda` | the UDA50 by itself, with a host that initializes it in every way the port's document has and sends it commands at random, right and wrong, with others under way, and images that change; a model of the server says what each end message, the host's memory and the images must be |
 | `make -C sim net` | the DEUNA and its mailbox, random traffic and functions (*The DEUNA's network*) |
 | `make -C sim dz` | the DZ11's lines 1-7 and their mailbox, random characters (*The DZ11's terminals*) |
 | `tests/net/run.py` | `decvax_net` on a PC's Linux, between network namespaces: `eth0` with and without a `tap`, `wlan0` |
@@ -1484,7 +1632,8 @@ generated disks on the CPU bench (`;@ disk0=pattern`, see `sim/hpsdisk.h`)
 and are left out of the board suite, which cannot know what is mounted; t51
 compares DS without MOL and VV for the same reason. t59 needs the bench's
 Unibus test device and is left out of the board suite too, as are t83, t95,
-t88 and t107 (the bench's null modems on the DZ11's lines). The DZ11's
+t88 and t107 (the bench's null modems on the DZ11's lines), and t108, whose
+disks are the bench's. The DZ11's
 t85-t87 need nothing outside the core: they run on the board.
 `tests/mmu/run.py` now dumps every longword a test checks, so a test cannot
 pass without being compared.
@@ -1517,13 +1666,16 @@ pass without being compared.
 | console block storage: the error codes | 80 and 81 decimal (50, 51) | 80 and 81 hexadecimal (Handbook; EDKAX test 18) |
 | console block storage: device status | always 4, the CS and the drive's word in turn | 4, then 1 (EDKAX test 18) |
 | console block storage: the word before a write request | not taken (only words written during a write) | taken (the Supervisor's order) |
+| UDA50 | never asks for a purge; does not compare, whatever the command says; says that it replaces bad blocks itself | the port's purges (its document), the comparisons (MSCP), replacement left to the host |
 | DZ11 | CLR at once (reads 0), no maintenance mode, a line found at once, the receive and transmit requests set again by LPR and TCR writes and RBUF reads while their condition holds | the 15 us master clear, maintenance mode, the scanner's 1.9 us, one request for each time a condition becomes true (DC003) |
 
 ## Not done yet
 
-- Unibus devices: the DZ11 and the DEUNA are there, perhaps a UDA50
-  later. The DZ11's line 0 has no modem control. The DEUNA has no remote
-  boot and no down-line load (see *The DEUNA*).
+- Unibus devices: the DZ11's line 0 has no modem control. The DEUNA has no
+  remote boot and no down-line load (see *The DEUNA*). The UDA50 has two of
+  its four disks in the OSD, forgets forced errors when an image is taken
+  out, and does not run the diagnostics that are programs for its bit slice
+  processors (see *The UDA50*).
 - The DW780's own power supply (AD PDN, AD PUP), Unibus parity but for the
   data path parity error it makes, CRD and RDTO (nothing on this SBI
   returns them), DMA to SBI I/O space but its own registers (no other
@@ -1568,9 +1720,12 @@ pass without being compared.
 | `sim/hpsddr.h` | the full-system simulation's DDR3 port, and what stands there for the program |
 | `sim/cpu_tb/echo_station.v` | the CPU bench's station on the DEUNA's frame port: every frame back, addresses swapped; type 99-99 refused |
 | `sim/ethpeer.h` | the full-system simulation's network: a host at 10.0.2.2 that answers ARP and ping |
+| `rtl/mister/vax_uda.v` | the UDA50's hardware: its two registers, the interrupt, DMA, the blocks of its images, the T-11 and its memory |
+| `rtl/mister/udafw.s` | its program: the port, the rings, MSCP, the drives; assembled with the terminal's (`vtfw.s`) by `tools/mkudafw.py` into `udafw_lo.hex` and `udafw_hi.hex` |
+| `sim/uda_tb.cpp` | its bench: a Unibus, a host, the HPS and a model of the server |
 | `sim/cpu_tb/ubdev.v` | the CPU bench's Unibus test device: registers, an interrupt, DMA |
 | `sim/hpsdisk.h` | the HPS's side of the block devices for the benches |
 | `rtl/vcache.v`, `rtl/mmu.v`, `rtl/mister/vax_cache.v` | byte masks: the aligner makes them, the MMU passes them on, the cache writes only those bytes |
 | `rtl/cpu.v` | machine check frame (`mc_frame`), EHSR, MERG, the double error halt, the SBIA interrupt level |
 | `rtl/ucode.def` | `intrq_hw`, `intrq_io` (vector register read), `mcheck` (frame) |
-| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88`, `t93`-`t95` | the tests and their expected values |
+| `tests/mmu/t47_sbia.s` to `t59_ubdev.s`, `gen/mk_t*.py`, `gen/explog.py`; `t83`, `t85`-`t88`, `t93`-`t95`, `t108` | the tests and their expected values |

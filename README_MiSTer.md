@@ -36,13 +36,15 @@ The 8600's **I/O side** is there too: the physical address memory map,
 SBIA 0 with its interrupts and DMA, the 8600's machine checks, an **RH780
 Massbus adapter with two RP07 disks** whose contents are disk images on the
 SD card, mounted from the OSD, another one with **two TU78 tape drives**,
-their tapes images too, and a **DW780 Unibus adapter** with a **DZ11** and a
-**DEUNA** on its Unibus ([docs/IO.md](docs/IO.md)): the VAX has terminals,
-telnet sessions from anywhere on the MiSTer's network (*More terminals: the
-DZ11*), and is itself on that network (*Ethernet: the DEUNA*). DEC's repair
+their tapes images too, and a **DW780 Unibus adapter** with a **DZ11**, a
+**DEUNA** and a **UDA50** on its Unibus ([docs/IO.md](docs/IO.md)): the VAX has
+terminals, telnet sessions from anywhere on the MiSTer's network (*More
+terminals: the DZ11*), is itself on that network (*Ethernet: the DEUNA*), and
+has the disks of DEC's later years, the RA80 to the RA92 (*The UDA50 and its
+RA disks*). DEC's repair
 diagnostics for the adapters and the devices pass on them, but where they
-need what a disk image or the DEUNA's processor does not hold (*Running
-the I/O diagnostics*). The OSD boots a disk as the 8600's console does,
+need what a disk image, or the DEUNA's or the UDA50's own processors, do not
+hold (*Running the I/O diagnostics*). The OSD boots a disk as the 8600's console does,
 through DEC's VMB (*Booting from a disk:
 VMB*): **NetBSD 11.0** (*Booting NetBSD*) and **OpenVMS VAX 7.3**, the last
 VMS for the 8600 (*Booting OpenVMS*), boot from an RP07 on the board.
@@ -78,13 +80,14 @@ See *What is missing*, and [ROADMAP.md](ROADMAP.md) for the plan.
 | Unibus | `rtl/mister/vax_uba.v` | DW780 at TR 3: map, data paths, Unibus interrupts |
 | Terminal lines | `rtl/mister/vax_dz11.v`, `vax_dzmb.v` | DZ11 on the Unibus (760100): eight lines, seven for terminals on the network (telnet, through a program on the MiSTer's Linux), line 0 on the MiSTer UART (OSD) |
 | Ethernet | `rtl/mister/vax_deuna.v`, `vax_ethmb.v` | DEUNA on the Unibus (774510), on with the OSD; its frames go through the DDR3 to a program on the MiSTer's Linux, and out on its network |
+| Later disks | `rtl/mister/vax_uda.v`, `t11.v`, `udafw.s` | UDA50 on the Unibus (772150), a T-11 with a program as the real one had its own processors, with two RA disks on SD card images |
 | Console registers | `rtl/cons86.v` | The 8600's RXCS, RXDB, TXCS, TXDB: four lines, the logical console |
 | Console RL02 | `rtl/mister/vax_stx.v` | STXCS and STXDB, the console block storage, from the console pack's image on the SD card |
 | The 8600's own console | `rtl/mister/vax_csl.v`, `t11.v`, `cslfw.s` | The console module: a PDP-11 (the 8600's was a DCT11) with 256 KB that runs DEC's console program from the console pack, on with the OSD ([docs/CONSOLE.md](docs/CONSOLE.md)) |
 | Time of year | `rtl/mister/vax_toy.v` | TODR from MiSTer's real-time clock at power-up |
 | Bus | `rtl/mister/vax_core.v` | CPU, memory and I/O put together |
 | Power-on test | `rtl/mister/vax_selftest.v`, `vax_msg.v` | Memory test and banner |
-| Console terminal | `rtl/mister/vt_term.v`, `vt_font.v`, `vt_font.hex` | 80x30 VT100: scrolling region, origin, autowrap, tab stops, cursor key and keypad modes, the VT100's reports; VT102 insert/delete line |
+| Console terminal | `rtl/mister/vt_term.v`, `vtfw.s`, `vt_font.v`, `vt_font.hex` | A program too, on the UDA50's T-11. 80x30 VT100: scrolling region, origin, autowrap, tab stops, cursor key and keypad modes, the VT100's reports; VT102 insert/delete line |
 | Keyboard | `rtl/mister/vax_kbd.v` | USB keyboard, US or ES layout |
 | Serial | `rtl/mister/vax_uart.v` | Internal console line and the MiSTer UART |
 | Integration | `rtl/mister/vax_system.v`, `dec_vax.sv` | Loader, autostart, `emu` top level |
@@ -165,7 +168,8 @@ console, the console reboot, the block storage - is DEC's program's work
 (*The 8600's own console*).
 
 What the terminal on the screen adds is only the display and the keyboard: an
-80x30 VT100-subset terminal (`vt_term.v`) decodes the serial line and draws it,
+80x30 VT100-subset terminal (`vt_term.v`, and its program, `vtfw.s`) decodes
+the serial line and draws it,
 and `vax_kbd.v` turns USB keystrokes back into characters. The CPU cannot tell
 the difference between that and a real VT100 on a 25-pin plug: the terminal
 also answers what a VT100 answers - its device attributes for `ESC [ c` and
@@ -228,7 +232,9 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
                                         │                   ├── TR 9: RH780 ── Massbus ── TM78 ── TU78 0, 1
                                         │                   │                  (images on the SD card)
                                         │                   └── TR 3: DW780 ── Unibus ──┬── DZ11
-                                        │                                               └── DEUNA
+                                        │                                               ├── DEUNA
+                                        │                                               └── UDA50 ── RA disks
+                                        │                                                  (images on the SD card)
                                         └── nothing: non-existent memory (machine check)
 ```
 
@@ -280,6 +286,12 @@ cpu ── vcache ── mmu ── vax_io (MBox) ──┬── memory: vax_ca
   in VAX memory through the DW780's map, by DMA. **`vax_ethmb.v`** takes
   its frames to a mailbox in the HPS's DDR3 and back, and a program on the
   MiSTer's Linux to the network (see *Ethernet: the DEUNA*).
+
+* **`vax_uda.v`** is a UDA50, DEC's Unibus controller for the RA disks, at
+  772150 on BR5. The real one is a computer that takes its orders from
+  packets in the host's memory; here it is one too, a T-11 with a program,
+  `udafw.s`. When the disks leave it nothing to do, the same T-11 runs the
+  terminal on the screen (`vtfw.s`).
 
 All of it is described, with the DEC documents it follows, in
 [docs/IO.md](docs/IO.md).
@@ -839,9 +851,13 @@ management, 41 % before the floating point unit, and with it (milestone 7)
 **22 374 of 41 910 ALMs (53 %)**, 24 128 registers, 917 309 block memory
 bits (16 %) and 48 of the 112 DSP blocks (43 %; the framework's video
 scaler and audio filters use DSP blocks too). Since then the I/O side, the
-speed, the 8600's console and the network have come: the build of 24 December
-2026 takes **38 237 ALMs (91 %)**, 35 685 registers, 459 of the 553 RAM blocks
-(83 %) and 53 DSP blocks (47 %), and has 1.8 ns of setup slack on `clk_sys`.
+speed, the 8600's console, the network and the terminals have come: the build
+of 25 December 2026 takes **38 513 ALMs (92 %)**, 459 of the 553 RAM blocks
+(83 %) and 53 DSP blocks (47 %), and has 2.1 ns of setup slack on `clk_sys`.
+The UDA50 came after it, and the terminal's state machines, which took 3 226
+of those ALMs, became a program on the UDA50's processor to make room for it:
+the two together should take some 2 000 ALMs less than the terminal did, and 32
+RAM blocks more.
 
 ### What `dec_vax.sdc` constrains
 
@@ -924,8 +940,10 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Console RL02 (CSA1) | Mount the console pack's image on the console's RL02, which the CPU reaches through STXCS and STXDB: VMS's `CSA1:`, the Diagnostic Supervisor's `CSA0:` (see *The console RL02*) |
 | Console RL02 Write Protect | The RL02's WRITE PROT button: *On*, the console refuses writes to the pack (EDKAX's test 17 asks for it) |
 | TU78 Unit 0, TU78 Unit 1 | Put a tape on a TU78: a tape image, `.tap` (see *Tapes*) |
+| UDA50 Disk 0 (DUA0), UDA50 Disk 1 (DUA1) | Mount a disk image as a disk of the UDA50; its size says which one, from an RA80 to an RA92 (see *The UDA50 and its RA disks*) |
+| UDA50 | *On* (default): the UDA50 is on the Unibus, with disks or without. *Off*: no UDA50. Change it before the system boots |
 | Boot (VMB.EXE) | With the monitor (the 8600's own console has its BOOT command). Boots a disk as the 8600 console does: loads DEC's primary bootstrap, `VMB.EXE`, at 200h and starts it with the boot device in R0-R5 (see *Booting from a disk: VMB*) |
-| Boot Device | What *Boot* starts from: DBA0 (RP07 unit 0, default), DBA1, or CSA1, the console RL02, as the 8600 console's `BOOT CS1` (*The console RL02*) |
+| Boot Device | What *Boot* starts from: DBA0 (RP07 unit 0, default), DBA1, CSA1, the console RL02, as the 8600 console's `BOOT CS1` (*The console RL02*), or DUA0, the UDA50's disk 0 |
 | Boot Flags | R5 for VMB: `0` VMS (default), `10` the Diagnostic Supervisor, `1` conversational (VMS's `SYSBOOT>`), `8` the disk's boot block |
 | VMB Memory Test | *On* (default): VMB tests the memory first, as on an 8600. *Off* sets R5<7> and skips it |
 | Load Address | `0x00001000` (default), `0x00000000`, `0x00000200`, `0x00010000` |
@@ -934,7 +952,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Console | *Monitor* (default): r-vax's console monitor, `>`. *VAX 8600 (pack)*: the 8600's own console, DEC's console program from the pack mounted on *Console RL02 (CSA1)*, `>>>` (*The 8600's own console*). Taken at a *Reset* |
 | Restart Switch | The 8600's front panel: what its console does when it starts, and after a power failure or a halt. *Halt* (default) stops at `>>>`; *Boot* boots; *Restart/Boot* and *Restart/Halt* restart the system in memory, and boot or stop if there is none |
 | Terminal Switch | The other switch of the front panel. *Local* (default); *Local/Disable*: the terminal belongs to the system, Ctrl+P is a character like any other, and the console acts as with *Restart/Boot* |
-| CPU Speed | *Full* (default): as fast as the core goes, from 1.2 to 2.6 times a real VAX 8600. *VAX 8600*: each instruction takes the time it took on one (see *A VAX 8600's speed*). Taken when the CPU is reset: the *Reset* entries, a *Load Program* or a *Boot* after changing it |
+| CPU Speed | *Full* (default): as fast as the core goes, from 1.2 to 2.6 times a real VAX 8600. *VAX 8600*: each instruction takes the time it took on one (see *A VAX 8600's speed*), and the RA disks' heads and platters theirs. Taken when the CPU is reset: the *Reset* entries, a *Load Program* or a *Boot* after changing it |
 | Text Color | Green / Amber / White phosphor |
 | Keyboard | US or ES (Spanish) layout |
 | Terminal | *8 bits* (default), or *7 bits*: the terminal takes the eighth bit of each character it gets for parity and shows the character without it, as a VT100 set to 7 bits does. 4.3BSD needs it (*Booting 4.3BSD*). The MiSTer UART gets the same, and the terminals on the DZ11's lines are set the same way |
@@ -949,7 +967,7 @@ microseconds *before* that reset, and the reset wiped the start of the banner:
 | Ctrl+P | *Halts the CPU* (default): Ctrl+P on the keyboard, or on the MiSTer UART when *UART Console In* is on, stops the running program as a VAX 8600 console does. *Is a character*: it goes to the program like any other key |
 | Halt CPU (Ctrl+P) | Stops the running program now, like Ctrl+P |
 | Aspect Ratio | Original (4:3), Full Screen, or the two custom ratios of the MiSTer's settings |
-| Disk LED | What LED_DISK shows: *Disk activity* (default), an RP07 seeking or transferring, or its image being read or written on the SD card; *CPU running*, on while the CPU runs and off in the monitor - with the 8600's own console, its front panel's VAX STATE light, which flashes while the CPU runs |
+| Disk LED | What LED_DISK shows: *Disk activity* (default), an RP07 seeking or transferring, or a disk's image being read or written on the SD card; *CPU running*, on while the CPU runs and off in the monitor - with the 8600's own console, its front panel's VAX STATE light, which flashes while the CPU runs |
 | Reset | Resets the CPU and clears the screen. RAM keeps its contents |
 
 ### Disks
@@ -975,6 +993,102 @@ with *RP07 Unit 0* / *RP07 Unit 1* in the OSD:
 * Software waits for the RP07 as for a real one: 3633 rpm, 330 us a sector,
   5 to 46 ms a seek. If the SD card is slower than the platter, a sector
   waits for its data.
+
+### The UDA50 and its RA disks
+
+From 1982 on, DEC's big disks were no longer drives on a Massbus but parts of
+its Digital Storage Architecture, and what an 8600 had for them was a
+**UDA50**, a controller on the Unibus. The core has one, at 772150, with two
+disks, whose images are mounted with *UDA50 Disk 0 (DUA0)* and *UDA50 Disk 1
+(DUA1)*:
+
+* VMS calls them `DUA0:` and `DUA1:` (an RA60, whose pack comes out,
+  `DJA0:`), 4.3BSD and NetBSD `ra0` and `ra1`.
+* An image has the disk's 512-byte blocks in order and nothing else, as other
+  simulators' images of these disks do, so theirs can be used as they are.
+* Its size says which disk it is: the smallest one that holds it.
+
+  | Disk | Bytes | Blocks |
+  |---|---|---|
+  | RA80 | 121 452 544 | 237 212 |
+  | RA60 | 204 890 112 | 400 176 |
+  | RA70 | 280 084 992 | 547 041 |
+  | RA81 | 456 228 864 | 891 072 |
+  | RA82 | 622 932 480 | 1 216 665 |
+  | RA90 | 1 216 590 336 | 2 376 153 |
+  | RA92 | 1 505 766 912 | 2 940 951 |
+
+* A new, empty disk is a file of zeros of the right size. An RA81 on the
+  MiSTer, `truncate -s 456228864 ra81.dsk`; on Windows, `fsutil file
+  createnew ra81.dsk 456228864` on the PC's own disk, and then copy it to the
+  SD card. A shorter image is a disk with fewer blocks.
+* An image on a read-only file is a drive with its Write Protect switch in.
+* An image can be put in, changed and taken out while the system runs. The
+  UDA50 tells it that the disk is there.
+* The disks go as fast as the SD card does. With *CPU Speed* at *VAX 8600*
+  their seeks and their rotation take what they took (an RA81's: 28 ms and
+  8.3 ms on average).
+
+**VMS** looks for the UDA50's disks by itself, but takes its time: a minute
+after the system has started they are there. A new disk, then:
+
+```
+$ SHOW DEVICE DU
+$ INITIALIZE DUA0: MYDISK
+$ MOUNT DUA0: MYDISK
+```
+
+VMS can start from one. This makes a system disk of a new RA81, from the RP07
+that it is running from (use `DRA0:` in V4.6 and `SYS$SYSDEVICE:` in 7.3):
+
+```
+$ INITIALIZE DUA0: RASYS
+$ MOUNT/FOREIGN DUA0:
+$ BACKUP/IMAGE/IGNORE=INTERLOCK DRA0: DUA0:
+$ DISMOUNT DUA0:
+```
+
+BACKUP says of a few files that they are open, or marked not to be copied:
+that is well. Then *Boot Device* DUA0 and *Boot (VMB.EXE)* start it as they
+do an RP07 (the monitor's registers: R0 = 11, the type of these disks; R1 =
+3, the DW780's TR; R2 = 0103F468, the UDA50's address on the Unibus; R3 = the
+unit), and so does the 8600's own console with `BOOT DU0`.
+
+**4.3BSD** has the UDA50 and its disks in its GENERIC kernel (an RA80, RA60 or
+RA81: it knows no others). In single user, `cd /dev; sh MAKEDEV ra0`, then
+`newfs ra0a ra81` and `mount /dev/ra0a /mnt`. The whole system goes from its
+RP07 to a new RA81 like this:
+
+```
+# mount /dev/hp0h /usr
+# newfs ra0a ra81; newfs ra0g ra81
+# mount /dev/ra0a /mnt; cd /mnt; dump 0f - /dev/hp0a | restore rf -
+# mkdir /u; mount /dev/ra0g /u; cd /u; dump 0f - /dev/hp0h | restore rf -
+# cd /; rm /mnt/restoresymtable /u/restoresymtable
+# echo /dev/ra0a:/:rw:1:1 > /mnt/etc/fstab
+# echo /dev/ra0g:/usr:rw:1:2 >> /mnt/etc/fstab
+# umount /dev/ra0g; umount /dev/ra0a; rmdir /u
+```
+
+To start from it, `/boot` has to be told so, as `boot43.bin` tells it that it
+comes from an RP07 (*Booting 4.3BSD*): `python3 tools/bsd43/mkboot43.py
+boot43.bin boot43ra.bin --disk ra`. From the 8600's own console, with 4.3BSD's
+files on its pack, it is `B RAM`, or `B RAS` for single user.
+
+**NetBSD** finds them too. A new one: `disklabel -r -w ra1 ra81`, `newfs -I
+/dev/rra1a` (NetBSD's label for an RA81 does not say what its partitions are
+for, and `-I` has newfs do without), `mount /dev/ra1a /mnt`; and `fsck_ffs`, not
+`fsck`, checks it. The image of *Booting NetBSD* was made on such a disk, and as
+*UDA50 Disk 0* it boots, with *Boot Device* DUA0 and *Boot Flags* `8 Boot
+block`. Its `fstab` is an RP07's, though. Once, press a key when `/boot` counts
+down, and
+
+```
+> boot netbsd -s
+# mount -u -o rw /dev/ra0a /
+# sed s/hp0/ra0/ /etc/fstab > /tmp/f; cp /tmp/f /etc/fstab
+# reboot
+```
 
 ### Tapes
 
@@ -1174,7 +1288,7 @@ The ones for every day:
 
 | | |
 |---|---|
-| `BOOT DB0`, `B CS1` | Boot RP07 unit 0, or the console's RL02: what the command file `DB0BOO.COM`, `CS1BOO.COM` of the pack does. `BOOT` alone boots the default. `/R5:n` gives VMB its flags: `B DB0` tests the memory and boots VMS, `B/R5:80 DB0` leaves the test out, `B/R5:1 DB0` boots VMS conversationally, `B/R5:8 DB0` starts the disk's boot block, which is NetBSD, `B/R5:10 DB0` the Diagnostic Supervisor |
+| `BOOT DB0`, `B DU0`, `B CS1` | Boot RP07 unit 0, the UDA50's disk 0, or the console's RL02: what the command file `DB0BOO.COM`, `DU0BOO.COM`, `CS1BOO.COM` of the pack does. (DEC's `DU0BOO.COM` is for a DW780 at TR 5, and says that a site with another one has to change it: `mkconspack.py` does, and `--boot` again does it to a pack made before.) `BOOT` alone boots the default. `/R5:n` gives VMB its flags: `B DB0` tests the memory and boots VMS, `B/R5:80 DB0` leaves the test out, `B/R5:1 DB0` boots VMS conversationally, `B/R5:8 DB0` starts the disk's boot block, which is NetBSD, `B/R5:10 DB0` the Diagnostic Supervisor |
 | Ctrl+P | From a running system to `>>>`; the VAX goes on running |
 | `CONTINUE` | Back to the system; if the VAX was halted it goes on from where it was |
 | `HALT`, `START addr`, `NEXT n` | Halt the VAX, start it at an address, run its instructions one by one (then the space bar runs one more) |
@@ -1220,7 +1334,8 @@ R0 = 0, the device type; R1 = 8, the RH780's TR (SBIA 0 in <7:4>); R2 and
 R3 = the drive's unit (*Boot Device*); R4 = 0; R5 = the boot flags (*Boot
 Flags*, plus R5<7> when *VMB Memory Test* is off); SP = 200; then the PC
 and `G` (with *Boot Device* CSA1, R0 = 40 and R1-R4 = 0, as `CS1BOO.COM`
-deposits them):
+deposits them, or with DUA0 what `DU0BOO.COM` does, *The UDA50 and its RA
+disks*):
 
 ```
 >0R00000000 00000000
@@ -2901,9 +3016,9 @@ FPGA's memories do not need them.
 
 The same tapes carry DEC's repair diagnostics for the adapters and the
 devices behind them, and `mkdiagdisk.py` puts them on `diag86.dsk`:
-EVCAA (the RH780), EVCBA (the DW780), EVRHA (the RP07's front end), EVDAA
-(the DZ11), EVDWA (the DEUNA) and EVMAA (magnetic tapes), with their help
-files. Boot the
+EVCAA (the RH780), EVCBA (the DW780), EVRHA (the RP07's front end), EVRLF
+and EVRLJ (the UDA50 and its disks), EVDAA (the DZ11), EVDWA (the DEUNA) and
+EVMAA (magnetic tapes), with their help files. Boot the
 supervisor and attach the adapters as for EDKAX (*Running the 8600
 diagnostics*), turn memory management off (EVCAA's and EVCBA's help files
 ask for it: they are level 3 programs, run stand-alone with memory
@@ -2942,6 +3057,26 @@ DS> SELECT XEA0
 DS> START/TEST:1:9
 DS> START/TEST:14:14
 ```
+
+EVRLJ exercises the UDA50 and its disks, as many of them as are attached and
+selected, at once (`ATTACH RA80`, `RA60`, `RA70`, `RA81` or `RA82`, what the
+image is):
+
+```
+DS> LOAD EVRLJ
+DS> ATTACH UDA50 DW0 DUA 772150 154 5 2
+DS> ATTACH RA81 DUA DUA0
+DS> SELECT DUA,DUA0
+DS> START/SECTION=VERIFY          tests 1 and 2: the UDA50, then a few blocks
+DS> START                         test 4 too: an hour of transfers at random
+```
+
+It asks what to test with: `Return` to everything only reads. To have it write
+on the disk, whose contents are lost, answer YES to *Do you wish to change the
+device specific test parameters*, *Do you wish to write to the customer data
+area* and *Are you sure*; the hour is one of the global parameters.
+`START/SECTION=FULL` has test 3 as well, which writes and reads every block.
+EVRLF is loaded and attached in the same way.
 
 EVMAA is DEC's reliability test for tapes, and needs one that can be
 written, a blank tape on *TU78 Unit 0* (`tools/tape.py new`): what was on it
@@ -3018,6 +3153,10 @@ give in the full-system simulation, booted and loaded from the disk:
 | EVRHA, RP07 | 1-27, 29, 31, 32 | pass, 0 errors |
 | | 28, 30 | errors: they read the track descriptors and format a track of the maintenance cylinder (commands 75, 63 and 65 with OF<15>, the command modifier), and the image holds data only - no track descriptors, no headers |
 | | 33-35 | sections MICRO, ERROR LOG and MANUAL, which `START` does not run: not tried here (the microdiagnostics would each report no fault, the error log nothing) |
+| EVRLJ, UDA50 | 1, 2 | pass, 0 errors: the bus address, the wrap mode, the interrupts and the UDA50's memory, then reads, writes and comparisons |
+| | 3, 4 | pass, 0 errors: every block of a small disk written with DEC's patterns, read back and accessed; then a minute of reads, writes and comparisons at random |
+| EVRLF, UDA50 | 1 | subtests 1-5 pass: the addresses, the wrap mode, the interrupts, the initialization with the smallest and the largest rings |
+| | 1 (subtest 6), 2, 3 | error 406: they send the UDA50 programs for its own processors, and this one refuses them (status 3) |
 | EVDAA, DZ11 | 1-9, 11-19 | pass, 0 errors |
 | | 10 | baud rate timing: minutes of VAX time, for the board |
 | EVDWA, DEUNA | 1-9, 14 | pass |
@@ -3057,6 +3196,8 @@ the core had them wrong (`docs/IO.md` has the details):
   diagnostic mode reaching the three maintenance cylinders; writing a
   register while an error is there sets ATA again; unload is an illegal
   function on the RP07, as EVRHA's table of its commands has it.
+- The UDA50 (EVRLJ): where a maintenance message has the offset, and as much
+  memory in the controller as DEC's has for its test.
 - The DEUNA (EVDWB): a packet with no receive buffer waits in the DEUNA,
   twelve of them, instead of being lost; the CRC the driver makes is looked
   at in loopback; the word of the board's switches can be read.
@@ -3519,9 +3660,11 @@ The plan for all of this, in order, is in [ROADMAP.md](ROADMAP.md).
   there is no environmental monitoring module and there are no console
   command strings either (the logical console's request 20, which
   diagnostics such as EDKAX use).
-- **Unibus devices.** A DZ11 and a DEUNA are on the DW780's Unibus. The
-  DZ11's line 0 has no modem control. The DEUNA does not boot the VAX over
-  the network, nor load its own microcode from it. No UDA50.
+- **Unibus devices.** A DZ11, a DEUNA and a UDA50 are on the DW780's Unibus.
+  The DZ11's line 0 has no modem control. The DEUNA does not boot the VAX over
+  the network, nor load its own microcode from it. The UDA50 has two of its
+  four disks (MiSTer's framework cannot tell more images apart), and does not
+  run the diagnostics that are programs for its own processors.
 - **Terminal.** No insert/delete character (VT102), double width and height
   lines, 132 columns, smooth scrolling or reverse screen; no answerback
   message for Ctrl+E.
@@ -3553,6 +3696,7 @@ make -C sim net && sim/obj_net/Vnet_top 1 2000   # the DEUNA and its mailbox und
 sudo python3 tests/net/run.py    # the program that takes its frames to the network, on this PC's Linux
 make -C sim dz && sim/obj_dz/Vdz_top 1 100       # the DZ11's lines and the terminals' mailbox, random characters
 python3 tests/net/tty.py         # the program with those terminals, on this PC's Linux
+make -C sim uda && sim/obj_uda/Vvax_uda 1 100    # the UDA50 with a host and four disks, random commands and errors
 make -C sim lint                 # the whole design through Icarus Verilog as well
 python3 tests/mmu/run.py         # the tests/mmu programs, compared with the reference simulator
 python3 tests/fuzz/fuzz.py 1 1000 # random programs, compared with the reference simulator
@@ -3650,7 +3794,8 @@ as fast there; `UNTIL=IOA1` waits for its last line before the prompt, some
 350 million clocks, and `!K1` / `!K0` in `SESSION` turn its terminal switch to
 Local/Disable and back. `!Mnfile` puts another image in a drive, as the OSD
 does with the machine running: n is 0 or 1 for the RP07s, 2 for the console's
-RL02, 3 or 4 for the tapes, and without a file the drive is empty.
+RL02, 3 or 4 for the tapes, 5 to 8 for the UDA50's disks, and without a file
+the drive is empty.
 `PRELOAD=file@hexaddr` puts a file into memory after the memory test, as if an
 earlier program had left it there. `TTOLOG=file` writes everything the CPU
 sent to the console line into a file. `MEMDUMP=addr:count,...` prints memory
@@ -3680,6 +3825,7 @@ For finding where the core and a reference simulator part ways:
 | `PROFILE=1` | At the end, the clocks spent per opcode |
 | `STATEPROF=1` | At the end, the clocks spent in each state of the CPU's state machine, how many times it was entered and the clocks each time |
 | `DEUNA=1` | The DEUNA on (the OSD's *DEUNA*); behind its mailbox (`sim/hpsddr.h`) a host at 10.0.2.2 (`sim/ethpeer.h`) that answers ARP and ICMP echo requests. `ETHLOG=1` prints every frame, `ETHLOG=2` its bytes too, `DETRACE=1` the DEUNA's register references, port commands, interrupt bits and interrupts, `DETRACE=2` its DMA too |
+| `DUA0=image` to `DUA3` | The UDA50's disks, as `DISK0`; `NOUDA=1` takes the UDA50 away, `UDAMECH=1` has the disks take their time. `UDATRACE=1` prints its registers' references and its interrupts, `UDATRACE=a,b`, with the two addresses that `tools/mkudafw.py -s accept` and `-s sent` give, every packet too, `SDTRACE=1` the blocks |
 | `DZTRACE=1` | The DZ11's register references, but for the ones every character makes (CSR, RBUF, TBUF); `DZTRACE=2` those too |
 | `DDRSHM=file` | The two mailboxes in a file, for the real programs on the same PC: with `decvax_net -m file` the simulated VAX is on its network (`NETLATE=never`: nobody at the other end; `DENET=n`: the OSD's *DEUNA Network*), with `decvax_tty -m file -a 127.0.0.1` it has terminals at `telnet localhost 8600` (`-r 100000`: a hundred of the PC's seconds are one or two of the simulation's) |
 
@@ -3712,6 +3858,9 @@ them.
 - The firmware of the 8600's console module: `python3 tools/mkcslfw.py`
   assembles `rtl/mister/cslfw.s` (with `tools/pasm.py`) into `cslfw_lo.hex`,
   `cslfw_hi.hex` and `cslmarks.hex`.
+- The UDA50's firmware, with the terminal's: `python3 tools/mkudafw.py`
+  assembles `rtl/mister/udafw.s` and `vtfw.s` into `udafw_lo.hex` and
+  `udafw_hi.hex` (`-l file` writes a listing).
 - Self-test text: `python3 tools/mkmsg.py rtl/mister/vax_msg.v`.
 - r-vax source fixes: `python3 tools/patch_rvax.py` (idempotent) - four
   incomplete sensitivity lists, the `rtl/` path and `ramstyle` of the microcode
