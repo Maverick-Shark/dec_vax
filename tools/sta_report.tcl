@@ -149,9 +149,13 @@ proc dv_lost {path} {
             "ACLO on the Unibus: no device on this Unibus asks for it" \
         {vax_core:core|vax_csl:csl|leds} {0 1 2} \
             "the 8600's front panel: of its lights only VAX STATE, <3>, is shown" \
+        {vax_core:core|vax_uda:du|sd_rd} {2 3} \
+            "the UDA50's units 2 and 3: MiSTer has no images for them" \
+        {vax_core:core|vax_uda:du|sd_wr} {2 3} \
+            "the UDA50's units 2 and 3: MiSTer has no images for them" \
+        {vax_core:core|vax_uda:du|t11:t11|alt} {} \
+            "the UDA50's processor has one memory for both of its programs" \
         {vt_term:term|frame} {5} "top bit of the cursor's blink counter" \
-        {vt_term:term|tabs} {0} \
-            "tab stop at column 0: the next tab stop is always right of the cursor" \
         {vax_selftest:selftest|pace} {6 7} "top bits of the banner's pace counter"]
     set txt [list]
     set bad [list]

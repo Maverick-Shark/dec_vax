@@ -178,6 +178,7 @@ module cons86 #(
 	output reg	csl_crbt,
 
 	output		tto_tx,
+	input		tto_hold,	/* the terminal has no room */
 	input		tti_rx
 );
 	/* the monitor has the registers: not with the 8600's console */
@@ -235,6 +236,7 @@ module cons86 #(
 		.rst(rst),
 		.iprdb(csl ? csl_out : rb_wr ? rb_byte : wdata[7:0]),
 		.wrtxdb(ct_wr || rb_wr),
+		.hold(tto_hold),
 		.rdy(ct_txrdy),
 		.tto_tx(tto_tx)
 	);

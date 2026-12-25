@@ -15,8 +15,9 @@
 // carrier: a null modem); and the core's DEUNA (vax_deuna.v, 774510,
 // vector 120), between the two on the grant chain, its frame port on a
 // station that sends every frame back with the addresses swapped (below).
-// The DEUNA and the test device share the adapter's DMA port (an NPR
-// arbiter, below; the DEUNA first).
+// And the core's UDA50 (vax_uda.v, 772150), after the DEUNA, its four images
+// served as the others. The DEUNA, the UDA50 and the test device share the
+// adapter's DMA port (an NPR arbiter, below; the DEUNA first).
 //
 // Memory: 32 MB at physical 0. Every access takes MEMLAT clocks; addresses
 // beyond the memory and I/O space are never acknowledged, so they end in the
@@ -41,10 +42,12 @@ module tb_cpu #(
 	output [31:0] sd_lba2,          // the console pack (vax_stx.v)
 	output [31:0] sd_lba3,          // the TU78s' tapes (vax_tm78.v)
 	output [31:0] sd_lba4,
-	output  [4:0] sd_rd,
-	output  [4:0] sd_wr,
-	input   [4:0] sd_ack,
-	input   [8:0] sd_buff_addr,
+	output [31:0] sd_lba5,          // the UDA50's four (vax_uda.v)
+	output  [5:0] sd_blk_cnt5,
+	output  [8:0] sd_rd,
+	output  [8:0] sd_wr,
+	input   [8:0] sd_ack,
+	input  [12:0] sd_buff_addr,
 	input   [7:0] sd_buff_dout,
 	input         sd_buff_wr,
 	output  [7:0] sd_buff_din0,
@@ -52,7 +55,8 @@ module tb_cpu #(
 	output  [7:0] sd_buff_din2,
 	output  [7:0] sd_buff_din3,
 	output  [7:0] sd_buff_din4,
-	input   [4:0] img_mounted,
+	output  [7:0] sd_buff_din5,
+	input   [8:0] img_mounted,
 	input         img_readonly,
 	input  [63:0] img_size
 );
@@ -102,6 +106,7 @@ module tb_cpu #(
 		.IPR_ADR_O  (ipr_adr),
 		.IPR_DAT_O  (ipr_dat),
 		.tto_tx     (tto_tx),
+		.tto_hold   (1'b0),
 		.tti_rx     (1'b1),
 		.halt_req   (1'b0),
 		.con_boot   (1'b0),
@@ -140,7 +145,7 @@ module tb_cpu #(
 		.sd_rd        (sd_rd[2]),
 		.sd_wr        (sd_wr[2]),
 		.sd_ack       (sd_ack[2]),
-		.sd_buff_addr (sd_buff_addr),
+		.sd_buff_addr (sd_buff_addr[8:0]),
 		.sd_buff_dout (sd_buff_dout),
 		.sd_buff_wr   (sd_buff_wr),
 		.sd_buff_din  (sd_buff_din2),
@@ -239,14 +244,14 @@ module tb_cpu #(
 	wire        ub_msyn, ub_ssyn, dv_npr, dv_npg, dv_msyn, dv_ssyn;
 	wire  [3:0] ub_br, ub_bg;
 	wire        ub_intr, ub_init;
-	// the three devices' sides of it
-	wire        dz_ssyn, dz_intr, ud_ssyn, ud_intr, de_ssyn, de_intr;
-	wire [15:0] dz_rd, dz_vec, ud_rd, ud_vec, de_rd, de_vec;
-	wire  [3:0] dz_br, ud_br, de_br;
+	// the four devices' sides of it
+	wire        dz_ssyn, dz_intr, ud_ssyn, ud_intr, de_ssyn, de_intr, du_ssyn, du_intr;
+	wire [15:0] dz_rd, dz_vec, ud_rd, ud_vec, de_rd, de_vec, du_rdat, du_vec;
+	wire  [3:0] dz_br, ud_br, de_br, du_br;
 	wire        dz_txd, dz_dtr0;
-	assign ub_ssyn = dz_ssyn | ud_ssyn | de_ssyn;
-	assign ub_rd   = dz_ssyn ? dz_rd : de_ssyn ? de_rd : ud_rd;
-	assign ub_br   = dz_br | ud_br | de_br;
+	assign ub_ssyn = dz_ssyn | ud_ssyn | de_ssyn | du_ssyn;
+	assign ub_rd   = dz_ssyn ? dz_rd : de_ssyn ? de_rd : du_ssyn ? du_rdat : ud_rd;
+	assign ub_br   = dz_br | ud_br | de_br | du_br;
 	/* the grant chain as vax_core.v's: a device below the DZ11 takes BR5's
 	   grant only in its first clock, if no device above it asks then */
 	reg   [3:0] ub_bg_q;
@@ -254,28 +259,33 @@ module tb_cpu #(
 	always @(posedge clk)
 		ub_bg_q <= ub_bg;
 	wire  [3:0] de_bg = ub_bg & ~ub_bg_q & ~dz_br;
-	wire  [3:0] ud_bg = ub_bg & ~ub_bg_q & ~dz_br & ~de_br;
-	assign ub_intr = dz_intr | ud_intr | de_intr;
-	assign ub_vec  = dz_intr ? dz_vec : de_intr ? de_vec : ud_vec;
+	wire  [3:0] du_bg = de_bg & ~de_br;
+	wire  [3:0] ud_bg = du_bg & ~du_br;
+	assign ub_intr = dz_intr | ud_intr | de_intr | du_intr;
+	assign ub_vec  = dz_intr ? dz_vec : de_intr ? de_vec : du_intr ? du_vec : ud_vec;
 
-	// NPR: the adapter's one DMA port for the DEUNA and the test device.
-	// Free, it sees either's request; when it grants, the DEUNA takes the
-	// bus if it asks, else the test device; the owner keeps it until it
-	// lets go of NPR and the adapter takes the grant back.
-	wire [17:0] de_a, ud_a;
-	wire  [1:0] de_c, ud_c;
-	wire [15:0] de_d, ud_d;
-	wire        de_npr, ud_npr, de_msyn, ud_msyn;
-	reg   [1:0] npr_own;              // 0 none, 1 the DEUNA, 2 the test device
+	// NPR: the adapter's one DMA port for the DEUNA, the UDA50 and the test
+	// device. Free, it sees anybody's request; when it grants, the DEUNA
+	// takes the bus if it asks, else the UDA50, else the test device; the
+	// owner keeps it until it lets go of NPR and the adapter takes the grant
+	// back.
+	wire [17:0] de_a, ud_a, du_a;
+	wire  [1:0] de_c, ud_c, du_c;
+	wire [15:0] de_d, ud_d, du_d;
+	wire        de_npr, ud_npr, de_msyn, ud_msyn, du_npr, du_msyn;
+	reg   [1:0] npr_own;              // 0 none, 1 the DEUNA, 2 the test device,
+	                                  // 3 the UDA50
 	always @(posedge clk)
 		if (rst || !dv_npg) npr_own <= 2'd0;
-		else if (npr_own == 2'd0) npr_own <= de_npr ? 2'd1 : ud_npr ? 2'd2 : 2'd0;
+		else if (npr_own == 2'd0)
+			npr_own <= de_npr ? 2'd1 : du_npr ? 2'd3 : ud_npr ? 2'd2 : 2'd0;
 	assign dv_npr  = (npr_own == 2'd1) ? de_npr : (npr_own == 2'd2) ? ud_npr :
-	                 (de_npr | ud_npr);
-	assign dv_a    = (npr_own == 2'd1) ? de_a : ud_a;
-	assign dv_c    = (npr_own == 2'd1) ? de_c : ud_c;
-	assign dv_d    = (npr_own == 2'd1) ? de_d : ud_d;
-	assign dv_msyn = (npr_own == 2'd1) ? de_msyn : (npr_own == 2'd2) ? ud_msyn : 1'b0;
+	                 (npr_own == 2'd3) ? du_npr : (de_npr | ud_npr | du_npr);
+	assign dv_a    = (npr_own == 2'd1) ? de_a : (npr_own == 2'd3) ? du_a : ud_a;
+	assign dv_c    = (npr_own == 2'd1) ? de_c : (npr_own == 2'd3) ? du_c : ud_c;
+	assign dv_d    = (npr_own == 2'd1) ? de_d : (npr_own == 2'd3) ? du_d : ud_d;
+	assign dv_msyn = (npr_own == 2'd1) ? de_msyn : (npr_own == 2'd2) ? ud_msyn :
+	                 (npr_own == 2'd3) ? du_msyn : 1'b0;
 
 	assign sd_lba4 = sd_lba3;
 	assign sd_buff_din4 = sd_buff_din3;
@@ -312,7 +322,7 @@ module tb_cpu #(
 		.sd_rd    (sd_rd[1:0]),
 		.sd_wr    (sd_wr[1:0]),
 		.sd_ack   (sd_ack[1:0]),
-		.sd_buff_addr(sd_buff_addr),
+		.sd_buff_addr(sd_buff_addr[8:0]),
 		.sd_buff_dout(sd_buff_dout),
 		.sd_buff_wr  (sd_buff_wr),
 		.sd_buff_din0(sd_buff_din0),
@@ -467,8 +477,55 @@ module tb_cpu #(
 		.rx_ack  (rx_ack)
 	);
 
+	// the UDA50, after the DEUNA; its processor's other program, the
+	// terminal's, has no terminal here
+	vax_uda #(.CLK_HZ(50000000)) du (
+		.clk          (clk),
+		.pwr          (1'b0),
+		.rst          (rst),
+		.en           (1'b1),
+		.mech         (1'b0),
+		.ub_a         (ub_a),
+		.ub_c         (ub_c),
+		.ub_d         (ub_d),
+		.ub_msyn      (ub_msyn),
+		.ub_ssyn      (du_ssyn),
+		.ub_rd        (du_rdat),
+		.ub_br        (du_br),
+		.ub_bg        (du_bg),
+		.ub_intr      (du_intr),
+		.ub_vec       (du_vec),
+		.ub_init      (ub_init),
+		.dv_npr       (du_npr),
+		.dv_npg       (dv_npg && npr_own == 2'd3),
+		.dv_a         (du_a),
+		.dv_c         (du_c),
+		.dv_d         (du_d),
+		.dv_msyn      (du_msyn),
+		.dv_ssyn      (dv_ssyn && npr_own == 2'd3),
+		.dv_rd        (dv_rd),
+		.sd_lba       (sd_lba5),
+		.sd_blk_cnt   (sd_blk_cnt5),
+		.sd_rd        (sd_rd[8:5]),
+		.sd_wr        (sd_wr[8:5]),
+		.sd_ack       (sd_ack[8:5]),
+		.sd_buff_addr (sd_buff_addr),
+		.sd_buff_dout (sd_buff_dout),
+		.sd_buff_wr   (sd_buff_wr),
+		.sd_buff_din  (sd_buff_din5),
+		.img_mounted  (img_mounted[8:5]),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.active       (),
+		.io_adr       (),
+		.io_wr        (),
+		.io_rd        (),
+		.io_wdat      (),
+		.io_rdat      (16'h8000)
+	);
+
 	// a test device on the DW780's Unibus (cpu_tb/ubdev.v), at 777400,
-	// after the DZ11 and the DEUNA on the grant chain
+	// the last one on the grant chain
 	ubdev ubd (
 		.clk     (clk),
 		.rst     (rst),

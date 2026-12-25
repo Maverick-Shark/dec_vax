@@ -8,7 +8,8 @@
 //                 after a boot (OSD "Boot", VMB.EXE loaded at 200) it
 //                 deposits the registers the 8600 console gives VMB first
 //    vax_kbd      USB keyboard -> ASCII -> console receive line (TTI)
-//    vt_term      console transmit line (TTO) -> on-screen terminal
+//    vt_term      console transmit line (TTO) -> on-screen terminal; its
+//                 program runs on the UDA50's processor (vax_uda.v)
 //    UART bridge  the same console on the MiSTer UART at 115200 baud, or
 //                 (OSD) the DZ11's line 0 there instead
 //    beeper       BEL -> short tone on the audio output
@@ -16,7 +17,8 @@
 //  Console wiring: the r-vax console is a serial line inside the CPU
 //  (constx/consrx on IPRs 20h-23h). Its bit rate is set by CLKPERBIT and is
 //  deliberately fast here - it never leaves the FPGA, and a slow line would
-//  only make the screen crawl. The MiSTer UART, which does leave the FPGA,
+//  only make the screen crawl. When the terminal falls behind it holds the
+//  transmitter (tto_hold). The MiSTer UART, which does leave the FPGA,
 //  gets its own pair of 115200 baud converters with FIFOs - or, with
 //  uart_dz, it is the DZ11's line 0 (vax_dz11.v, on the Unibus): a second
 //  terminal line at the speed and format the operating system gives it,
@@ -61,7 +63,8 @@ module vax_system #(
 	input             start_200,    // start at 0x200 instead of the load address
 	input             autostart,
 	input       [1:0] boot_dev,     // OSD Boot: 0 DBA0, 1 DBA1 (the RP07
-	                                // units), 2 CSA1 (the console RL02)
+	                                // units), 2 CSA1 (the console RL02),
+	                                // 3 DUA0 (the UDA50's unit 0)
 	input      [31:0] boot_r5,      // OSD Boot: VMB's boot flags (R5)
 	input       [1:0] color,
 	input             kbd_es,
@@ -137,6 +140,20 @@ module vax_system #(
 	input       [1:0] tp_ack,
 	output      [7:0] tp_buff_din,
 	input       [1:0] tp_mounted,
+
+	// the UDA50 (vax_uda.v): on, and its drives' mechanics take their time
+	// (the OSD); its images, hps_io block devices 5 to 8, up to sixteen
+	// blocks at a time; the other signals are the RP07s' as well
+	input             uda,
+	input             du_mech,
+	output     [31:0] du_lba,
+	output      [5:0] du_blk_cnt,
+	output      [3:0] du_rd,
+	output      [3:0] du_wr,
+	input       [3:0] du_ack,
+	input      [12:0] du_buff_addr,
+	output      [7:0] du_buff_din,
+	input       [3:0] du_mounted,
 
 	// the network the DEUNA is on (the OSD), and the HPS's DDR3, where its
 	// frames go (vax_ethmb.v) and the DZ11's lines 1-7 (vax_dzmb.v):
@@ -399,6 +416,11 @@ module vax_system #(
 	wire  [3:0] csl_leds;
 	wire        csl_rxwait;
 
+	// the I/O page of the terminal's program
+	wire [14:1] tm_adr;
+	wire        tm_wr, tm_rd;
+	wire [15:0] tm_wdat, tm_rdat;
+
 	// the DEUNA's frame port and addresses (to vax_ethmb.v)
 	wire [11:0] eth_fb_ad, eth_tx_len, eth_rx_len;
 	wire  [7:0] eth_fb_wd, eth_fb_rd;
@@ -434,6 +456,7 @@ module vax_system #(
 
 		.tti_rx     (tti_rx),
 		.tto_tx     (tto_tx),
+		.tto_hold   (!term_ready),
 		.halt_req   (halt_req),
 		.con_boot   (con_boot),
 		.todr_ld    (todr_ld),
@@ -490,6 +513,22 @@ module vax_system #(
 		.tp_ack       (tp_ack),
 		.tp_buff_din  (tp_buff_din),
 		.tp_mounted   (tp_mounted),
+		// the UDA50, and the terminal's program on its processor
+		.du_en        (uda),
+		.du_mech      (du_mech),
+		.du_lba       (du_lba),
+		.du_blk_cnt   (du_blk_cnt),
+		.du_rd        (du_rd),
+		.du_wr        (du_wr),
+		.du_ack       (du_ack),
+		.du_buff_addr (du_buff_addr),
+		.du_buff_din  (du_buff_din),
+		.du_mounted   (du_mounted),
+		.tm_adr       (tm_adr),
+		.tm_wr        (tm_wr),
+		.tm_rd        (tm_rd),
+		.tm_wdat      (tm_wdat),
+		.tm_rdat      (tm_rdat),
 		// the DZ11's line 0 on the MiSTer UART, a local line: carrier on
 		.dz_txd       (dz_txd),
 		.dz_rxd       (uart_dz ? uart_rxd : 1'b1),
@@ -652,6 +691,11 @@ module vax_system #(
 		.ans_take (ans_take),
 		.cur_app  (term_ckm),
 		.kp_app   (term_kpam),
+		.io_adr   (tm_adr),
+		.io_wr    (tm_wr),
+		.io_rd    (tm_rd),
+		.io_wdat  (tm_wdat),
+		.io_rdat  (tm_rdat),
 		.ce_pix   (ce_pix),
 		.hs       (hs),
 		.vs       (vs),
@@ -789,17 +833,21 @@ module vax_system #(
 
 	// the deposits: a boot types all eight, a program load only the last
 	wire boot_cs = (boot_dev == 2'd2);
+	wire boot_du = (boot_dev == 2'd3);
+	wire boot_u1 = (boot_dev == 2'd1);
 	reg  [3:0] dep_reg;
 	reg [31:0] dep_val;
 	always @* begin
 		case (as_dep)
 		// R0 the device type, R1 the adapter's TR, R2 and R3 the unit:
 		// a Massbus disk on TR 8 (DB0BOO.COM), or the console block
-		// storage device, type 40, the rest 0 (CS1BOO.COM)
-		3'd0: begin dep_reg = 4'h0; dep_val = boot_cs ? 32'h40 : 32'd0; end
-		3'd1: begin dep_reg = 4'h1; dep_val = boot_cs ? 32'd0 : 32'd8; end
-		3'd2: begin dep_reg = 4'h2; dep_val = boot_cs ? 32'd0 : {31'd0, boot_dev[0]}; end
-		3'd3: begin dep_reg = 4'h3; dep_val = boot_cs ? 32'd0 : {31'd0, boot_dev[0]}; end
+		// storage device, type 40, the rest 0 (CS1BOO.COM), or the UDA50's
+		// disks, type 11, on the Unibus adapter of TR 3, R2 its registers'
+		// Unibus address and which controller it is (DU0BOO.COM)
+		3'd0: begin dep_reg = 4'h0; dep_val = boot_cs ? 32'h40 : boot_du ? 32'h11 : 32'd0; end
+		3'd1: begin dep_reg = 4'h1; dep_val = boot_cs ? 32'd0 : boot_du ? 32'd3 : 32'd8; end
+		3'd2: begin dep_reg = 4'h2; dep_val = boot_du ? 32'h0103F468 : {31'd0, boot_u1}; end
+		3'd3: begin dep_reg = 4'h3; dep_val = {31'd0, boot_u1}; end
 		3'd4: begin dep_reg = 4'h4; dep_val = 32'd0; end
 		3'd5: begin dep_reg = 4'h5; dep_val = boot_r5; end
 		3'd6: begin dep_reg = 4'hE; dep_val = 32'h00000200; end

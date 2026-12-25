@@ -207,6 +207,7 @@ module vax_csl #(
 		.rst     (rst),
 		.go0     (go0),
 		.ev1     (ev1),
+		.start1  (1'b0),
 		.ctx     (ctx),
 		.halt0   (halt0),
 		.irq_pri (irq_pri),

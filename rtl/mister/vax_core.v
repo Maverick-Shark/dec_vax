@@ -8,6 +8,7 @@
 //                                                                                  +-- DW780 (vax_uba)
 //                                                                                      Unibus: DZ11 (vax_dz11)
 //                                                                                              DEUNA (vax_deuna)
+//                                                                                              UDA50 (vax_uda)
 //
 //  The DZ11's line 0 leaves on the dz_* ports (vax_system.v puts it on the
 //  MiSTer UART), its lines 1-7, a character at a time, on the tt_* ports
@@ -55,6 +56,7 @@ module vax_core #(
 	// console serial lines
 	input             tti_rx,
 	output            tto_tx,
+	input             tto_hold,      // the terminal has no room for more
 	input             halt_req,      // console halt request (Ctrl+P, OSD): one clock
 	input             con_boot,      // the console begins a bootstrap: one clock
 	input             todr_ld,       // TODR <- todr_val: the time of year at
@@ -128,6 +130,28 @@ module vax_core #(
 	output      [7:0] tp_buff_din,
 	input       [1:0] tp_mounted,
 
+	// the UDA50: on, and its drives' mechanics take their time (the OSD);
+	// its four images, hps_io block devices 5 to 8 (vax_uda.v), up to
+	// sixteen blocks at a time; the other signals are the RP07s' as well
+	input             du_en,
+	input             du_mech,
+	output     [31:0] du_lba,
+	output      [5:0] du_blk_cnt,
+	output      [3:0] du_rd,
+	output      [3:0] du_wr,
+	input       [3:0] du_ack,
+	input      [12:0] du_buff_addr,
+	output      [7:0] du_buff_din,
+	input       [3:0] du_mounted,
+
+	// the I/O page of the terminal's program, which runs on the UDA50's
+	// processor (vt_term.v)
+	output     [14:1] tm_adr,
+	output            tm_wr,
+	output            tm_rd,
+	output     [15:0] tm_wdat,
+	input      [15:0] tm_rdat,
+
 	// the DZ11's line 0
 	output            dz_txd,
 	input             dz_rxd,
@@ -182,7 +206,7 @@ module vax_core #(
 	wire  [6:0] ipr_adr;
 	wire [31:0] ipr_dat;
 	wire [31:0] stx_cs, stx_db;
-	wire        stx_int, stx_iack, stx_active, io_disk_active;
+	wire        stx_int, stx_iack, stx_active, io_disk_active, du_active;
 
 	/* the 8600's own console (below) */
 	wire [31:0] cv_adr, cv_wdat, cv_rdat;
@@ -229,6 +253,7 @@ module vax_core #(
 		.IPR_DAT_O  (ipr_dat),
 
 		.tto_tx     (tto_tx),
+		.tto_hold   (tto_hold),
 		.tti_rx     (tti_rx),
 		.halt_req   (halt_req | cv_halt),
 		.con_boot   (con_boot),
@@ -400,7 +425,7 @@ module vax_core #(
 		.csl_dbo      (cs_dbo),
 		.csl_dset     (cs_dset)
 	);
-	assign disk_active = io_disk_active | stx_active | c_active;
+	assign disk_active = io_disk_active | stx_active | c_active | du_active;
 
 	/* alignment unit: splits unaligned/partial accesses into longwords */
 	wire        va_write, va_stb, va_ack;
@@ -494,34 +519,51 @@ module vax_core #(
 	wire [15:0] ub_d, ub_rd, ub_vec;
 	wire        ub_msyn, ub_ssyn, ub_intr, ub_init;
 	wire  [3:0] ub_br, ub_bg;
-	/* the devices on it: the DZ11 first on the grant chain, then the DEUNA */
-	wire [15:0] dz_rd, dz_vec, de_rd, de_vec;
-	wire        dz_ssyn, dz_intr, de_ssyn, de_intr;
-	wire  [3:0] dz_br, de_br;
-	assign ub_ssyn = dz_ssyn | de_ssyn;
-	assign ub_rd   = dz_ssyn ? dz_rd : de_rd;
-	assign ub_br   = dz_br | de_br;
-	assign ub_intr = dz_intr | de_intr;
-	assign ub_vec  = dz_intr ? dz_vec : de_vec;
+	/* the devices on it: the DZ11 first on the grant chain, then the DEUNA
+	   and, last, as its User Guide wants it, the UDA50 */
+	wire [15:0] dz_rd, dz_vec, de_rd, de_vec, du_rdat, du_vec;
+	wire        dz_ssyn, dz_intr, de_ssyn, de_intr, du_ssyn, du_intr;
+	wire  [3:0] dz_br, de_br, du_br;
+	assign ub_ssyn = dz_ssyn | de_ssyn | du_ssyn;
+	assign ub_rd   = dz_ssyn ? dz_rd : de_ssyn ? de_rd : du_rdat;
+	assign ub_br   = dz_br | de_br | du_br;
+	assign ub_intr = dz_intr | de_intr | du_intr;
+	assign ub_vec  = dz_intr ? dz_vec : de_intr ? de_vec : du_vec;
 	/*
-	 * BR5 is the DZ11's and the DEUNA's: the grant goes to the DZ11 if it
-	 * asks, to the DEUNA only in the grant's first clock and only if the
-	 * DZ11 is not asking then, as a grant passes down a Unibus chain. The
-	 * DZ11 drops BR5 the clock after it has taken the grant, and the
-	 * adapter drops the grant a clock later: the DEUNA must not take that
-	 * clock as a grant of its own (its vector would never be read, its
-	 * interrupt lost). Found by Akio Itoh with his NIC on the same chain.
+	 * BR5 is everybody's: the grant goes to the DZ11 if it asks, to the
+	 * DEUNA only in the grant's first clock and only if the DZ11 is not
+	 * asking then, and to the UDA50 if neither is, as a grant passes down a
+	 * Unibus chain. The DZ11 drops BR5 the clock after it has taken the
+	 * grant, and the adapter drops the grant a clock later: the DEUNA must
+	 * not take that clock as a grant of its own (its vector would never be
+	 * read, its interrupt lost). Found by Akio Itoh with his NIC on the same
+	 * chain.
 	 */
 	reg   [3:0] ub_bg_q;
 	initial ub_bg_q = 4'd0;
 	always @(posedge clk)
 		ub_bg_q <= ub_bg;
 	wire  [3:0] de_bg = ub_bg & ~ub_bg_q & ~dz_br;
-	/* the DEUNA as DMA master */
-	wire [17:0] dv_a;
-	wire  [1:0] dv_c;
-	wire [15:0] dv_d, dv_rd;
+	wire  [3:0] du_bg = de_bg & ~de_br;
+	/*
+	 * The DEUNA and the UDA50 as DMA masters: a grant is the DEUNA's if it
+	 * was asking when the adapter gave it, and stays with who got it.
+	 */
+	wire [17:0] dv_a, de_a, du_a;
+	wire  [1:0] dv_c, de_c, du_c;
+	wire [15:0] dv_d, dv_rd, de_d, du_d;
 	wire        dv_npr, dv_npg, dv_msyn, dv_ssyn;
+	wire        de_npr, de_msyn, du_npr, du_msyn;
+	reg         dv_du;
+	initial dv_du = 1'b0;
+	always @(posedge clk)
+		if (!dv_npg)
+			dv_du <= !de_npr;
+	assign dv_npr  = dv_npg ? (dv_du ? du_npr : de_npr) : de_npr | du_npr;
+	assign dv_msyn = dv_du ? du_msyn : de_msyn;
+	assign dv_a    = dv_du ? du_a : de_a;
+	assign dv_c    = dv_du ? du_c : de_c;
+	assign dv_d    = dv_du ? du_d : de_d;
 
 	vax_io #(.CLK_HZ(CLK_HZ), .MEMMB(32), .TSCALE(TSCALE)) io (
 		.clk      (clk),
@@ -575,7 +617,7 @@ module vax_core #(
 		.tp_ack       (tp_ack),
 		.tp_buff_din  (tp_buff_din),
 		.tp_mounted   (tp_mounted),
-		// the Unibus: the DZ11 and the DEUNA
+		// the Unibus: the DZ11, the DEUNA and the UDA50
 		.ub_a     (ub_a),
 		.ub_c     (ub_c),
 		.ub_d     (ub_d),
@@ -645,13 +687,13 @@ module vax_core #(
 		.ub_intr  (de_intr),
 		.ub_vec   (de_vec),
 		.ub_init  (ub_init),
-		.dv_npr   (dv_npr),
-		.dv_npg   (dv_npg),
-		.dv_a     (dv_a),
-		.dv_c     (dv_c),
-		.dv_d     (dv_d),
-		.dv_msyn  (dv_msyn),
-		.dv_ssyn  (dv_ssyn),
+		.dv_npr   (de_npr),
+		.dv_npg   (dv_npg && !dv_du),
+		.dv_a     (de_a),
+		.dv_c     (de_c),
+		.dv_d     (de_d),
+		.dv_msyn  (de_msyn),
+		.dv_ssyn  (dv_ssyn && !dv_du),
 		.dv_rd    (dv_rd),
 		.fb_ad    (eth_fb_ad),
 		.fb_wd    (eth_fb_wd),
@@ -667,6 +709,52 @@ module vax_core #(
 		.mac      (eth_mac),
 		.phys     (eth_phys),
 		.prom     (eth_prom)
+	);
+
+	/* the UDA50 at 772150, BR5, its vector from the host */
+	vax_uda #(.CLK_HZ(CLK_HZ)) du (
+		.clk          (clk),
+		.pwr          (rst_mem),
+		.rst          (rst_cpu),
+		.en           (du_en),
+		.mech         (du_mech),
+		.ub_a         (ub_a),
+		.ub_c         (ub_c),
+		.ub_d         (ub_d),
+		.ub_msyn      (ub_msyn),
+		.ub_ssyn      (du_ssyn),
+		.ub_rd        (du_rdat),
+		.ub_br        (du_br),
+		.ub_bg        (du_bg),           // the last one
+		.ub_intr      (du_intr),
+		.ub_vec       (du_vec),
+		.ub_init      (ub_init),
+		.dv_npr       (du_npr),
+		.dv_npg       (dv_npg && dv_du),
+		.dv_a         (du_a),
+		.dv_c         (du_c),
+		.dv_d         (du_d),
+		.dv_msyn      (du_msyn),
+		.dv_ssyn      (dv_ssyn && dv_du),
+		.dv_rd        (dv_rd),
+		.sd_lba       (du_lba),
+		.sd_blk_cnt   (du_blk_cnt),
+		.sd_rd        (du_rd),
+		.sd_wr        (du_wr),
+		.sd_ack       (du_ack),
+		.sd_buff_addr (du_buff_addr),
+		.sd_buff_dout (dk_buff_dout),
+		.sd_buff_wr   (dk_buff_wr),
+		.sd_buff_din  (du_buff_din),
+		.img_mounted  (du_mounted),
+		.img_readonly (img_readonly),
+		.img_size     (img_size),
+		.active       (du_active),
+		.io_adr       (tm_adr),
+		.io_wr        (tm_wr),
+		.io_rd        (tm_rd),
+		.io_wdat      (tm_wdat),
+		.io_rdat      (tm_rdat)
 	);
 
 	/* memory: 32 MB at physical 0x00000000-0x01FFFFFF */

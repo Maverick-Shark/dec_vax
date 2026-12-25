@@ -28,8 +28,9 @@
 /*
  * The console terminal's transmitter: a byte written (wrtxdb) goes out on
  * tto_tx, 8N1, one bit every CLKPERBIT clocks; rdy while it can take the
- * next. TXCS, its interrupt enable and the interrupt are the 8600
- * console's, in cons86.v.
+ * next. A byte that has gone keeps it busy while hold is set, as the console
+ * waits for a terminal that has sent XOFF. TXCS, its interrupt enable and
+ * the interrupt are the 8600 console's, in cons86.v.
  */
 `ifndef CLKPERBIT
 `ifdef VERILATOR
@@ -45,6 +46,7 @@ module constx(
 
 	input [7:0]	iprdb,
 	input		wrtxdb,
+	input		hold,
 
 	output		rdy,
 
@@ -107,10 +109,10 @@ module constx(
 			end
 		end else if (clkcnt[15]) begin
 			txdb <= { 1'b1, txdb[8:1] };
-			shce <= 1;
-			if (shiftreg[NCYC-1]) begin
+			if (!shiftreg[NCYC-1])
+				shce <= 1;
+			else if (!hold)
 				xmit_rdy <= 1;
-			end
 		end
 	end
 

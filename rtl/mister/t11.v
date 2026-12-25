@@ -20,9 +20,14 @@
 //               vax_csl.v does not build out of logic. It starts at 0 when
 //               rst ends. WAIT leaves the machine to context 0 until ev1 is
 //               set; while ev1 is set context 1 goes on. It takes no
-//               interrupts.
+//               interrupts, but start1, for a clock, makes it start at 0
+//               again when the instruction under way is done.
 //
 //  The contexts change between instructions only, in one clock.
+//
+//  The disk controller (vax_uda.v) has another of these processors, without
+//  DEC's software: context 1 runs the UDA50's firmware, context 0 that of
+//  the terminal on the screen (vt_term.v).
 //
 //  In context 1, MFPI and MTPI reach the other context, as they reach the
 //  previous mode's space on a bigger PDP-11: the operand of MFPI is taken
@@ -51,6 +56,7 @@ module t11 (
 	// scheduling, looked at between instructions
 	input             go0,          // context 0 may run
 	input             ev1,          // there is work for context 1
+	input             start1,       // one clock: context 1 starts again at 0
 	output reg        ctx,          // the running context
 	output reg        halt0,        // context 0 ran a HALT (one clock)
 
@@ -338,10 +344,11 @@ module t11 (
 	end
 
 	// --------------------------------------------------- the next context
+	reg         again;              // start1, until the next S_FETCH
 	wire        want1 = ev1 || !idle1;
 	wire        irq   = irq_pri > psw0[7:5];
 	wire        run0  = go0 && !halt0;
-	wire        start = state == S_FETCH && ctx == want1 &&
+	wire        start = state == S_FETCH && !again && ctx == want1 &&
 	                    (ctx || (run0 && !tt && !irq && !idle0));
 
 	assign fetch = state == S_IF;
@@ -396,6 +403,7 @@ module t11 (
 		idle0 = 1'b0;
 		idle1 = 1'b0;
 		tt = 1'b0;
+		again = 1'b0;
 		psw0 = 8'hE0;
 		cc1 = 4'd0;
 	end
@@ -409,7 +417,12 @@ module t11 (
 
 		S_FETCH: begin
 			alt <= 1'b0;
-			if (ctx != want1)
+			if (again) begin
+				again <= 1'b0;
+				ctx <= 1'b1;
+				idle1 <= 1'b0;
+				state <= S_RST;
+			end else if (ctx != want1)
 				ctx <= want1;
 			else if (start) begin
 				adr <= rq;
@@ -617,6 +630,8 @@ module t11 (
 		default: state <= S_FETCH;
 		endcase
 
+		if (start1)
+			again <= 1'b1;
 		if (rst) begin
 			state <= S_RST;
 			ctx <= 1'b1;
@@ -626,6 +641,7 @@ module t11 (
 			idle0 <= 1'b0;
 			idle1 <= 1'b0;
 			tt <= 1'b0;
+			again <= 1'b0;
 			psw0 <= 8'hE0;
 		end
 	end

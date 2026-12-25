@@ -32,6 +32,7 @@ Each test is a VAX MACRO-subset source for tools/vasm.py. Lines starting with
                              disk2: the console pack, the console's RL02)
                              on the RTL bench: a generated disk (see
                              sim/hpsdisk.h), n sectors, read only
+    ;@ dua0=pattern[:n][:ro]  the image of the UDA50's unit 0 (to dua3)
     ;@ tape0=blank[:kb][@clk] a blank tape on TU78 unit 0 (tape1: unit 1), an
                              image of kb KB (100), mounted at clock clk
 
@@ -152,6 +153,8 @@ def run_rtl(binf, load, start, dumps, clocks, disks=None):
     env.pop('DISK2', None)
     env.pop('TAPE0', None)
     env.pop('TAPE1', None)
+    for u in range(4):
+        env.pop('DUA%d' % u, None)
     env.update(disks or {})
     out = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,
                          timeout=600, env=env).stdout
@@ -202,7 +205,8 @@ def main():
                 s, sout = dict(d['expect'], stop='(not run: noref)'), ''
             else:
                 s, sout = run_ref(binf, load, start, d['dump'], tmp)
-            disks = {k.upper(): d[k] for k in ('disk0', 'disk1', 'disk2') if k in d}
+            disks = {k.upper(): d[k] for k in ('disk0', 'disk1', 'disk2', 'dua0',
+                                               'dua1', 'dua2', 'dua3') if k in d}
             for k in ('tape0', 'tape1'):
                 if k in d:
                     m = re.match(r'^blank(?::(\d+))?(@\d+)?$', d[k])

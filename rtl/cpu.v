@@ -170,6 +170,7 @@ module cpu #(
 `endif
 
 	output		tto_tx,
+	input		tto_hold,	/* no more console output for now */
 	input		tti_rx,
 	input		halt_req,	/* console halt request (Ctrl+P, OSD) */
 	input		con_boot,	/* the console begins a bootstrap (cons86.v) */
@@ -2316,6 +2317,7 @@ initial debug = 0;
 		.csl_crbt(CSL_CRBT_O),
 
 		.tto_tx(tto_tx),
+		.tto_hold(tto_hold),
 		.tti_rx(tti_rx)
 	);
 

@@ -24,6 +24,19 @@ static void tick() {
 }
 static void run(int n) { while (n--) tick(); }
 
+// a character for the terminal, when it has room for one; the terminal's
+// program is a few hundred clocks behind, thousands after a cleared screen
+static void put(int c) {
+	while (!t->rx_ready) tick();
+	t->rx_data = c; t->rx_valid = 1; tick(); t->rx_valid = 0;
+}
+// until all of them are done
+static void drain() {
+	run(20);
+	for (int i = 0; i < 40000 && R->unit_top__DOT__term__DOT__have; i++) run(20);
+	run(100000);
+}
+
 static const unsigned gfx[32] = {
 	0x00A0,0x25C6,0x2592,0x2409,0x240C,0x240D,0x240A,0x00B0,0x00B1,0x2424,0x240B,
 	0x2518,0x2510,0x250C,0x2514,0x253C,0x23BA,0x23BB,0x2500,0x23BC,0x23BD,0x251C,
@@ -41,18 +54,18 @@ int main(int argc, char **argv) {
 	t->rst = 1; t->rx_valid = 0; t->ps2_key = 0; t->kbd_es = argc > 3 && !strcmp(argv[3], "es");
 	run(10);
 	t->rst = 0;
-	run(3000);  // power-up clear
+	run(100000);  // power-up clear
 
 	if (!strcmp(argv[1], "term")) {
 		FILE *f = fopen(argv[2], "rb");
 		int c, n = 0;
 		while ((c = fgetc(f)) != EOF) {
-			t->rx_data = c; t->rx_valid = 1; tick(); t->rx_valid = 0;
-			run(400);   // ~10x faster than the real 115200 baud line
+			put(c);
+			run(170);   // the CPU's console line at its fastest
 			n++;
 		}
 		fclose(f);
-		run(5000);
+		drain();
 		for (int r = 0; r < 30; r++) {
 			for (int col = 0; col < 80; col++) {
 				int v = R->unit_top__DOT__term__DOT__tram[(R->unit_top__DOT__term__DOT__rmap[r] << 7) | col];
@@ -68,9 +81,10 @@ int main(int argc, char **argv) {
 			}
 			putchar('\n');
 		}
-		printf("cursor %d %d wrap %d bells %d bytes %d\n",
-		       R->unit_top__DOT__term__DOT__cur_r, R->unit_top__DOT__term__DOT__cur_c,
-		       R->unit_top__DOT__term__DOT__wrap, bells, n);
+		int curs = R->unit_top__DOT__term__DOT__curs, row = 0;
+		while (row < 30 && R->unit_top__DOT__term__DOT__rmap[row] != curs >> 7) row++;
+		printf("cursor %d %d wrap %d bells %d bytes %d\n", row, curs & 127,
+		       R->unit_top__DOT__uda__DOT__mem0[WRAPF >> 1], bells, n);
 		printf("answers:");
 		for (unsigned char a : answers)
 			printf(a == 0x1b ? " ESC" : " %c", a);
@@ -80,11 +94,10 @@ int main(int argc, char **argv) {
 			FILE *b = fopen(argv[4], "rb");
 			int c;
 			while ((c = fgetc(b)) != EOF) {
-				t->rx_data = c; t->rx_valid = 1; tick(); t->rx_valid = 0;
-				run(400);
+				put(c);
 			}
 			fclose(b);
-			run(5000);
+			drain();
 		}
 		FILE *f = fopen(argv[2], "r");
 		int code, pr, ext, tog = 0;

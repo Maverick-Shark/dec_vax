@@ -21,6 +21,7 @@ Source:
              .asciz /text/           .even            .blkb n     .blkw n
              .macro name a, b  ...  .endm              (arguments by name)
              .if expression ... .endc                  (assembled if not 0)
+             .include "file"         the file, from this one's directory
 
 Numbers are octal; 10. is decimal, ^X1F or 0x1F hexadecimal, ^B101 binary,
 'A a character, "AB two. Operators + - * / & (and) ! (or), from left to right,
@@ -29,6 +30,7 @@ register set they reach the first one's registers and memory (rtl/mister/t11.v).
 
 SPDX-License-Identifier: BSD-2-Clause
 """
+import os
 import re
 import sys
 
@@ -67,6 +69,7 @@ class Asm:
         self.mem = {}
         self.lines = []
         self.npass = 1
+        self.name = self.path = '<text>'
 
     # ------------------------------------------------------- expressions
     TOK = re.compile(r"\s*(?:(0x[0-9a-f]+)|\^x([0-9a-f]+)|\^b([01]+)|\^d(\d+)|"
@@ -402,8 +405,19 @@ class Asm:
                 continue
             yield n, s, line
 
+    def lines_of(self, text, name=''):
+        """the source, .include "file" (from this file's directory) in place"""
+        for n, line in enumerate(text.split('\n'), 1):
+            m = re.match(r'\s*\.include\s+"([^"]+)"', line, re.I)
+            if m:
+                f = os.path.join(os.path.dirname(self.path), m.group(1))
+                with open(f) as g:
+                    yield from self.lines_of(g.read(), m.group(1) + ':')
+            else:
+                yield (name + str(n), line)
+
     def assemble(self, text):
-        src = list(enumerate(text.split('\n'), 1))
+        src = list(self.lines_of(text))
         errors, size = [], []
         for self.npass in (1, 2):
             self.pc, self.scope, self.macros, self.lines = 0, '', {}, []
@@ -414,7 +428,7 @@ class Asm:
                     self.undef = False
                     self.statement(s)
                 except (Error, ValueError, KeyError, IndexError) as e:
-                    errors.append('%s:%d: %s\n    %s' % (self.name, n, e, line.strip()))
+                    errors.append('%s:%s: %s\n    %s' % (self.name, n, e, line.strip()))
                     if self.npass == 1:
                         break
                     self.pc = at + size[len(self.lines)]
@@ -436,17 +450,19 @@ class Asm:
                 else:
                     w.append('%06o' % (self.mem.get(a, 0) | self.mem.get(a + 1, 0) << 8))
                     a += 2
-            out.append('%5d %06o %-20s  %s' % (n, at, ' '.join(w), line.rstrip()))
+            out.append('%5s %06o %-20s  %s' % (n, at, ' '.join(w), line.rstrip()))
         out.append('')
         syms = sorted(k for k in self.sym if ' ' not in k)
         out += ['%-24s %06o' % (k, self.sym[k] & 0xFFFF) for k in syms]
         return '\n'.join(out) + '\n'
 
 
-def assemble(text, name='<text>', defs=()):
-    """-> bytes from address 0 to the last one used, and the assembler"""
+def assemble(text, name='<text>', defs=(), path=None):
+    """-> bytes from address 0 to the last one used, and the assembler; path
+    is the source's, for what it includes"""
     a = Asm(dict(defs))
     a.name = name
+    a.path = path or name
     mem = a.assemble(text)
     top = (max(mem) + 2) & ~1 if mem else 0
     return bytes(mem.get(i, 0) for i in range(top)), a

@@ -2,10 +2,12 @@
 #   make -C sim   then   sim/obj/Vtb_top software/hello.bin 0 "1000P~"   )
 MISTER = vax_uart.v vax_kbd.v vt_font.v vt_term.v vax_msg.v vax_selftest.v \
          vax_sdram.v vax_cache.v vax_sbi.v vax_uba.v vax_dz11.v vax_deuna.v vax_ethmb.v vax_dzmb.v vax_ddrarb.v vax_mba.v vax_rp07.v vax_tm78.v vax_io.v vax_stx.v \
-         vax_toy.v t11.v vax_csl.v vax_core.v vax_system.v
+         vax_toy.v t11.v vax_uda.v vax_csl.v vax_core.v vax_system.v
 RVAX = div.v ucode.v intrpt.v intclk.v constx.v consrx.v cons86.v console.v mmu.v \
        argdecode.v alu.v vcache.v decunit.v fpunit.v cmdecode.v cpu.v
 SRC = $(addprefix ../rtl/,$(RVAX)) $(addprefix ../rtl/mister/,$(MISTER)) sdram_model.v tb_top.v
+
+UDAFW = $(addprefix ../rtl/mister/,udafw_lo.hex udafw_hi.hex)
 
 obj/Vtb_top: $(SRC) tb.cpp hpsdisk.h hpsddr.h ethpeer.h
 	verilator --cc --exe --build -j 4 -O2 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD \
@@ -35,7 +37,7 @@ save: obj_save/Vtb_top
 
 # CPU-level test bench (cpu, vcache, mmu, plain memory) for tests/mmu
 CPUTB = $(addprefix ../rtl/,$(RVAX)) ../rtl/mister/vax_sbi.v ../rtl/mister/vax_uba.v \
-        ../rtl/mister/vax_dz11.v ../rtl/mister/vax_deuna.v ../rtl/mister/vax_mba.v \
+        ../rtl/mister/vax_dz11.v ../rtl/mister/vax_deuna.v ../rtl/mister/t11.v ../rtl/mister/vax_uda.v ../rtl/mister/vax_mba.v \
         ../rtl/mister/vax_rp07.v ../rtl/mister/vax_tm78.v ../rtl/mister/vax_io.v ../rtl/mister/vax_stx.v cpu_tb/ubdev.v \
         cpu_tb/echo_station.v cpu_tb/dz_cables.v \
         cpu_tb/tb_cpu.v
@@ -113,15 +115,25 @@ obj_fpu/Vfpunit: ../rtl/fpunit.v fpu_tb/fpu_tb.cpp
 	  --top-module fpunit -Mdir obj_fpu ../rtl/fpunit.v fpu_tb/fpu_tb.cpp \
 	  -CFLAGS "-O1 -w" -o Vfpunit
 
+# the UDA50 with a host and four images at random (sim/obj_uda/Vvax_uda
+# [first seed] [rounds] [-v], from the project's root)
+uda: obj_uda/Vvax_uda
+
+obj_uda/Vvax_uda: ../rtl/mister/vax_uda.v ../rtl/mister/t11.v uda_tb.cpp $(UDAFW)
+	verilator --cc --exe --build -j 4 -O3 -Wno-fatal -Wno-WIDTH --public-flat-rw \
+	  -DMISTER --top-module vax_uda -Mdir obj_uda ../rtl/mister/vax_uda.v \
+	  ../rtl/mister/t11.v uda_tb.cpp -CFLAGS "-O2 -w" -o Vvax_uda
+
 clean:
-	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf obj_t11 obj_csl obj_net obj_dz
+	rm -rf obj obj_unit obj_nc obj_e obj_l obj_cpu obj_fast obj_save obj_toy obj_du obj_dqma obj_fpu obj_cpux obj_x obj_cpuf obj_t11 obj_csl obj_net obj_dz obj_uda
 
-UNIT = $(addprefix ../rtl/mister/,vt_font.v vt_term.v vax_kbd.v) unit_top.v
+UNIT = $(addprefix ../rtl/mister/,vt_font.v vt_term.v t11.v vax_uda.v vax_kbd.v) unit_top.v
 
-obj_unit/Vunit_top: $(UNIT) unit_tb.cpp
+obj_unit/Vunit_top: $(UNIT) unit_tb.cpp $(UDAFW)
 	verilator --cc --exe --build -j 4 -Wno-fatal -Wno-WIDTH -Wno-TIMESCALEMOD \
 	  -DMISTER --public-flat-rw --top-module unit_top \
-	  -Mdir obj_unit $(UNIT) unit_tb.cpp -CFLAGS "-O1 -w" -o Vunit_top
+	  -Mdir obj_unit $(UNIT) unit_tb.cpp -o Vunit_top \
+	  -CFLAGS "-O1 -w -DWRAPF=$$(python3 ../tools/mkudafw.py -s wrapf)"
 
 # measurement build with the cache forced to always miss
 obj_nc/Vtb_top: $(SRC) tb.cpp

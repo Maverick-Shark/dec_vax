@@ -56,7 +56,7 @@
 //               at power-up), "!K1" / "!K0" turn the 8600's terminal switch
 //               to Local/Disable and to Local, "!Mnfile" puts another image
 //               in drive n (0, 1 the RP07s, 2 the console's RL02, 3, 4 the
-//               tapes; no file: none); "#text" types text on the
+//               tapes, 5 to 8 the UDA50's; no file: none); "#text" types text on the
 //               MiSTer UART (UARTBAUD; '~' = CR, '^X' = Ctrl+X) and
 //               "%text" waits for text from it, as "@text" does on the
 //               console
@@ -76,6 +76,12 @@
 //               Restart Switch is (DISK2 has to be a pack that boots; LOCDIS=1
 //               for the Terminal Switch at Local/Disable)
 //   TAPE0/TAPE1 the tapes of TU78 units 0 and 1 (vax_tm78.v, .tap images)
+//   DUA0-DUA3   the images of the UDA50's disks (vax_uda.v), mounted the same
+//               way; NOUDA=1 takes the UDA50 off the Unibus (the OSD's UDA50
+//               Off), UDAMECH=1 gives its drives their seeks and rotation.
+//               UDATRACE=1 prints its registers' references and interrupts;
+//               UDATRACE=a,b, two addresses of its firmware (udafw.s, ACCEPT
+//               and SENT: python3 tools/mkudafw.py -s accept), its packets
 //   DEUNA       the DEUNA on the Unibus (the OSD's DEUNA On); its network is
 //               ethpeer.h: a host 10.0.2.2 that answers ARP and ping, by way
 //               of the mailbox in the HPS's DDR3 (hpsddr.h: DDRSHM for the
@@ -258,6 +264,32 @@ static void tick() {
 		}
 		ata_d = TM(ata);
 #undef TM
+	}
+	// UDATRACE: the UDA50's register references and interrupts, and its
+	// packets: what comes in (ACCEPT) and goes out (SENT), R5 of context 1
+	static const char *uts = getenv("UDATRACE");
+	if (uts) {
+#define DU(x) R->tb_top__DOT__sys__DOT__core__DOT__du__DOT__##x
+		static unsigned a1 = 0, a2 = 0;
+		static int ss_d = 0;
+		static bool first = true;
+		if (first) { sscanf(uts, "%u,%u", &a1, &a2); first = false; }
+		if (DU(ub_ssyn) && !ss_d)
+			printf("\n[%llu] UDA50 %s %s %04X\n", (unsigned long long)cycles,
+			       (DU(ub_c) & 2) ? "write" : "read", (DU(ub_a) & 2) ? "SA" : "IP",
+			       (DU(ub_c) & 2) ? DU(ub_d) : DU(ub_rd));
+		ss_d = DU(ub_ssyn);
+		if (DU(ub_intr))
+			printf("\n[%llu] UDA50 interrupt\n", (unsigned long long)cycles);
+		if (a2 && DU(ack) && DU(ctx) && DU(t11__DOT__fetch) &&
+		    (DU(adr) == a1 || DU(adr) == a2)) {
+			unsigned p = DU(t11__DOT__rf)[13] >> 1;
+			printf("\n[%llu] UDA50 %s", (unsigned long long)cycles, DU(adr) == a1 ? "<" : ">");
+			for (int k = 2; k < 28; k++)
+				printf(" %02X%02X", DU(mem1)[p + k], DU(mem0)[p + k]);
+			printf("\n");
+		}
+#undef DU
 	}
 	// DETRACE: the DEUNA's register references, port commands, interrupt
 	// bits, states and interrupts; DETRACE=2: its DMA too
@@ -540,9 +572,9 @@ static void dump_screen() {
 		printf("|%s|\n", line.c_str());
 	}
 	printf("+--------------------------------------------------------------------------------+\n");
-	printf("cursor row %d col %d, top %d\n",
-	       R->tb_top__DOT__sys__DOT__term__DOT__cur_r,
-	       R->tb_top__DOT__sys__DOT__term__DOT__cur_c, top);
+	int at = R->tb_top__DOT__sys__DOT__term__DOT__curs, row = 0;
+	while (row < 29 && R->tb_top__DOT__sys__DOT__term__DOT__rmap[row] != at >> 7) row++;
+	printf("cursor row %d col %d, top %d\n", row, at & 127, top);
 }
 
 static void grab_frame(const char *fn) {
@@ -745,9 +777,10 @@ static void run_session() {
 			       (unsigned long long)cycles, tb->cs_wprot ? "on" : "off");
 			continue;
 		}
-		if (tok[0] == '!' && tok[1] == 'M' && tok[2] >= '0' && tok[2] <= '4') {
+		if (tok[0] == '!' && tok[1] == 'M' && tok[2] >= '0' && tok[2] <= '8') {
 			// !Mnfile: another image in the OSD (0, 1 the RP07s, 2 the
-			// console pack, 3, 4 the tapes); no file: the drive empty
+			// console pack, 3, 4 the tapes, 5 to 8 the UDA50's disks); no
+			// file: the drive empty
 			while (!hps.quiet()) tick();
 			hps.change(tok[2] - '0', tok + 3, cycles);
 			printf("\n[%llu] --- drive %c: %s\n", (unsigned long long)cycles,
@@ -884,6 +917,8 @@ int main(int argc, char **argv) {
 	tb->selftest_go = 0; tb->uart_rxd = 1;
 	tb->uart_dz = getenv("UARTDZ") ? 1 : 0;	// the OSD's UART: DZ11 line 0
 	tb->deuna = getenv("DEUNA") ? 1 : 0;	// the OSD's DEUNA: on
+	tb->uda = getenv("NOUDA") ? 0 : 1;	// the OSD's UDA50: on
+	tb->du_mech = getenv("UDAMECH") ? 1 : 0;
 	tb->net = getenv("DENET") ? atoi(getenv("DENET")) & 3 : 0;	// and its network
 	tb->cs_wprot = getenv("CSWPROT") ? 1 : 0;	// the console RL02's WRITE PROT
 	// the OSD's Console: VAX 8600, with its Restart Switch at CONSOLE: halt,
@@ -900,16 +935,21 @@ int main(int argc, char **argv) {
 	tb->diag = getenv("DIAG") ? atoi(getenv("DIAG")) & 3 : 0;
 	tb->cpu_8600 = getenv("CPU8600") ? 1 : 0;	// the OSD's CPU Speed: VAX 8600
 	tb->sdram_sz = 0;                       // the HPS reports it later
-	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2, &tb->dk_lba3, &tb->dk_lba4},
+	hps.init(HpsPorts{{&tb->dk_lba0, &tb->dk_lba1, &tb->dk_lba2, &tb->dk_lba3, &tb->dk_lba4,
+	                   &tb->dk_lba5, &tb->dk_lba5, &tb->dk_lba5, &tb->dk_lba5},
 	                  &tb->dk_rd, &tb->dk_wr,
 	                  &tb->dk_ack, &tb->dk_buff_addr, &tb->dk_buff_dout,
 	                  &tb->dk_buff_wr, {&tb->dk_buff_din0, &tb->dk_buff_din1,
-	                  &tb->dk_buff_din2, &tb->dk_buff_din3, &tb->dk_buff_din4},
-	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size});
+	                  &tb->dk_buff_din2, &tb->dk_buff_din3, &tb->dk_buff_din4,
+	                  &tb->dk_buff_din5, &tb->dk_buff_din5, &tb->dk_buff_din5,
+	                  &tb->dk_buff_din5},
+	                  &tb->img_mounted, &tb->img_readonly, &tb->img_size,
+	                  &tb->dk_blk_cnt5});
 	run(20);
 #ifdef SAVABLE
 	if (const char *rf = getenv("RESTORE")) {      // from a checkpoint
 		restore_state(rf);
+		if (getenv("UARTDZ")) tb->uart_dz = 1;	// (the OSD can change it now)
 		run_session();
 		return finish(ppm);
 	}

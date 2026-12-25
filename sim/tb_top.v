@@ -24,13 +24,15 @@ module tb_top #(
 	input   [1:0] load_base,
 	input         start_200,
 	input         autostart,
-	input   [1:0] boot_dev,         // OSD Boot Device: DBA0, DBA1, CSA1
+	input   [1:0] boot_dev,         // OSD Boot Device: DBA0, DBA1, CSA1, DUA0
 	input  [31:0] boot_r5,
 	input   [1:0] color,
 	input         kbd_es,
 	input         term_7bit,
 	input         uart_dz,          // the MiSTer UART is the DZ11's line 0
 	input         deuna,            // the DEUNA is on the Unibus
+	input         uda,              // the UDA50 too
+	input         du_mech,          // its drives' mechanics take their time
 	input         selftest_en,
 	input         selftest_go,
 	input   [2:0] rdphase_sel,
@@ -60,10 +62,12 @@ module tb_top #(
 	output [31:0] dk_lba2,          // the console pack (vax_stx.v)
 	output [31:0] dk_lba3,          // the TU78s' tapes (vax_tm78.v)
 	output [31:0] dk_lba4,
-	output  [4:0] dk_rd,
-	output  [4:0] dk_wr,
-	input   [4:0] dk_ack,
-	input   [8:0] dk_buff_addr,
+	output [31:0] dk_lba5,          // the UDA50's four (vax_uda.v)
+	output  [5:0] dk_blk_cnt5,
+	output  [8:0] dk_rd,
+	output  [8:0] dk_wr,
+	input   [8:0] dk_ack,
+	input  [12:0] dk_buff_addr,
 	input   [7:0] dk_buff_dout,
 	input         dk_buff_wr,
 	output  [7:0] dk_buff_din0,
@@ -71,7 +75,8 @@ module tb_top #(
 	output  [7:0] dk_buff_din2,
 	output  [7:0] dk_buff_din3,
 	output  [7:0] dk_buff_din4,
-	input   [4:0] img_mounted,
+	output  [7:0] dk_buff_din5,
+	input   [8:0] img_mounted,
 	input         cs_wprot,         // the console RL02's WRITE PROT button
 	input         con_8600,         // the 8600's own console, its switches
 	input   [1:0] sw_restart,
@@ -121,7 +126,7 @@ module tb_top #(
 		.r(r), .g(g), .b(b), .audio(audio),
 		.led_user(led), .led_disk(led_disk),
 		.dk_lba0(dk_lba0), .dk_lba1(dk_lba1), .dk_rd(dk_rd[1:0]),
-		.dk_wr(dk_wr[1:0]), .dk_ack(dk_ack[1:0]), .dk_buff_addr(dk_buff_addr),
+		.dk_wr(dk_wr[1:0]), .dk_ack(dk_ack[1:0]), .dk_buff_addr(dk_buff_addr[8:0]),
 		.dk_buff_dout(dk_buff_dout), .dk_buff_wr(dk_buff_wr),
 		.dk_buff_din0(dk_buff_din0), .dk_buff_din1(dk_buff_din1),
 		.img_mounted(img_mounted[1:0]), .img_readonly(img_readonly),
@@ -133,6 +138,10 @@ module tb_top #(
 		.tp_lba(dk_lba3), .tp_rd(dk_rd[4:3]), .tp_wr(dk_wr[4:3]),
 		.tp_ack(dk_ack[4:3]), .tp_buff_din(dk_buff_din3),
 		.tp_mounted(img_mounted[4:3]),
+		.uda(uda), .du_mech(du_mech), .du_lba(dk_lba5),
+		.du_blk_cnt(dk_blk_cnt5), .du_rd(dk_rd[8:5]), .du_wr(dk_wr[8:5]),
+		.du_ack(dk_ack[8:5]), .du_buff_addr(dk_buff_addr),
+		.du_buff_din(dk_buff_din5), .du_mounted(img_mounted[8:5]),
 		.net(net), .ddr_busy(ddr_busy), .ddr_addr(ddr_addr),
 		.ddr_dout(ddr_dout), .ddr_dout_ready(ddr_dout_ready),
 		.ddr_rd(ddr_rd), .ddr_din(ddr_din), .ddr_be(ddr_be), .ddr_we(ddr_we)

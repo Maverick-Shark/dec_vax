@@ -1,16 +1,18 @@
 // hpsdisk.h - the HPS's side of hps_io's block device interface, for the
 // Verilator benches (tb.cpp, cpu_tb/tb_cpu.cpp): the RP07 units' disk
-// images, the console pack (the console's RL02, block device 2) and the
-// TU78s' tapes (3 and 4), served one 512-byte block at a time the way
-// MiSTer's Main does.
+// images, the console pack (the console's RL02, block device 2), the TU78s'
+// tapes (3 and 4) and the UDA50's disks (5 to 8), served a 512-byte block at
+// a time, or the few that the UDA50 asks for together, the way MiSTer's Main
+// does.
 //
 // Images (environment DISK0, DISK1 the RP07s', DISK2 the console pack's,
-// TAPE0, TAPE1 the TU78s'):
+// TAPE0, TAPE1 the TU78s', DUA0 to DUA3 the UDA50's):
 //
 //   file.img[:ro]           an image file, written back on writes (unless
 //                           :ro, which also tells the core it is read only)
 //   pattern[:sectors][:ro]  a generated disk (default: a full RP07; the
-//                           console pack: a full RL02, 20480): byte
+//                           console pack: a full RL02, 20480; the UDA50's:
+//                           an RA81, 891072): byte
 //                           2k of the sector at LBA L is k, byte 2k+1 is
 //                           L ^ L>>8 ^ L>>16 (low bytes); writes are kept in
 //                           memory
@@ -31,12 +33,14 @@
 #include <vector>
 
 struct HpsPorts {
-	uint32_t *lba[5];
-	uint8_t  *rd, *wr, *ack;
+	uint32_t *lba[9];
+	uint16_t *rd, *wr, *ack;
 	uint16_t *buff_addr;
-	uint8_t  *buff_dout, *buff_wr, *din[5];
-	uint8_t  *mounted, *readonly;
+	uint8_t  *buff_dout, *buff_wr, *din[9];
+	uint16_t *mounted;
+	uint8_t  *readonly;
 	uint64_t *size;
+	uint8_t  *blk_cnt;              // of devices 5 to 8, less one
 };
 
 class HpsDisk {
@@ -47,10 +51,11 @@ public:
 		FILE *f = nullptr;
 		std::map<uint32_t, std::vector<uint8_t>> written;
 	};
-	static const int NU = 5;
+	static const int NU = 9;
 	Disk disk[NU];
 	static const char *envname(int u) {
-		static const char *n[NU] = { "DISK0", "DISK1", "DISK2", "TAPE0", "TAPE1" };
+		static const char *n[NU] = { "DISK0", "DISK1", "DISK2", "TAPE0", "TAPE1",
+		                             "DUA0", "DUA1", "DUA2", "DUA3" };
 		return n[u];
 	}
 
@@ -71,7 +76,7 @@ public:
 	}
 
 	// no block request in flight (for a checkpoint)
-	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 31) && !*P.ack; }
+	bool quiet() const { return st == 0 && !((*P.rd | *P.wr) & 511) && !*P.ack; }
 
 	// the img_mounted pulse for unit u: call with step = 0, 1, 2 on
 	// three consecutive clocks
@@ -122,17 +127,19 @@ public:
 				if ((*P.rd | *P.wr) & (1 << u)) {
 					unit = u;
 					blk = *P.lba[u];
+					len = u >= 5 && P.blk_cnt ? 512 * (*P.blk_cnt + 1) : 512;
 					st = (*P.rd & (1 << u)) ? 1 : 3;
 					t = cycles + lat;
 					if (trace)
-						printf("SD %llu unit %d %s %u\n", (unsigned long long)cycles,
-						       u, st == 1 ? "read" : "write", blk);
+						printf("SD %llu unit %d %s %u (%d)\n", (unsigned long long)cycles,
+						       u, st == 1 ? "read" : "write", blk, len / 512);
 					break;
 				}
 			break;
 		case 1:                                 // read: after the latency
 			if (cycles >= t) {
-				rdblk(unit, blk, buf);
+				for (int k = 0; k < len / 512; k++)
+					rdblk(unit, blk + k, buf + 512 * k);
 				*P.ack = 1 << unit;
 				i = 0;
 				st = 2;
@@ -141,7 +148,7 @@ public:
 		case 2:                                 // a byte every 2 clocks
 			if (*P.buff_wr) {
 				*P.buff_wr = 0;
-				if (++i == 512) { *P.ack = 0; st = 0; }
+				if (++i == len) { *P.ack = 0; st = 0; }
 			} else {
 				*P.buff_addr = i;
 				*P.buff_dout = buf[i];
@@ -153,20 +160,21 @@ public:
 				*P.ack = 1 << unit;
 				i = 0;
 				*P.buff_addr = 0;
-				t = cycles + 2;
+				t = cycles + 4;
 				st = 4;
 			}
 			break;
 		case 4:                                 // read the core's buffer
 			if (cycles >= t) {
 				buf[i] = *P.din[unit];
-				if (++i == 512) {
+				if (++i == len) {
 					*P.ack = 0;
-					wrblk(unit, blk, buf);
+					for (int k = 0; k < len / 512; k++)
+						wrblk(unit, blk + k, buf + 512 * k);
 					st = 0;
 				} else {
 					*P.buff_addr = i;
-					t = cycles + 2;
+					t = cycles + 4;
 				}
 			}
 			break;
@@ -175,10 +183,10 @@ public:
 
 private:
 	HpsPorts P;
-	int st = 0, unit = 0, i = 0;
+	int st = 0, unit = 0, i = 0, len = 512;
 	uint64_t t = 0, lat = 2000;
 	uint32_t blk = 0;
-	uint8_t buf[512];
+	uint8_t buf[64 * 512];
 	bool trace = false, late = false;
 
 	void open(int u, const char *spec) {
@@ -196,7 +204,7 @@ private:
 		}
 		if (s.compare(0, 7, "pattern") == 0) {
 			d.pattern = true;
-			d.size = (u == 2 ? 20480ULL : 1008000ULL) * 512;
+			d.size = (u == 2 ? 20480ULL : u >= 5 ? 891072ULL : 1008000ULL) * 512;
 			if (s.size() > 8 && s[7] == ':')
 				d.size = strtoull(s.c_str() + 8, 0, 0) * 512;
 		} else {
