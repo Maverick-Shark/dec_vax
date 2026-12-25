@@ -1833,9 +1833,17 @@ cannot take more: that is a setting of the line, below. PuTTY's *Special
 Command*, *Break* is the break key. In PuTTY nothing is to be set; its
 window, 80 by 24, is a VT100's.
 
-A session that gets no line is told why (`All the lines are in use`, `The
-VAX does not listen to any of its lines: is the system up?`, which is also what
-a system without gettys there gives) and ends ten seconds later.
+There is nothing to switch on in the OSD: the lines are always there, and it is
+the system on the VAX that opens them. Until one has, a session to port 8600
+says so and waits, like a terminal that was switched on before the computer:
+
+```
+The VAX 8600 is there, but no system has opened its terminals yet.
+```
+
+VMS opens them when it boots, and PuTTY gets its line then; 4.3BSD and NetBSD
+only with a getty on them (below). With all seven lines in use the session is
+told so, and ends ten seconds later.
 
 Whoever reaches those ports has what somebody had who walked into the
 computer room: a terminal with a login prompt. Give the accounts passwords,

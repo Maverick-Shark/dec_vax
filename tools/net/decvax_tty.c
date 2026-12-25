@@ -7,7 +7,9 @@
  * terminals at the other end: a telnet session (PuTTY, or any other) is a
  * terminal on one of the lines.
  *
- *   port 8600           the first line that is free and that the VAX listens to
+ *   port 8600           the first line that is free and that the VAX listens to;
+ *                       when it listens to none, since no system is up, the
+ *                       session waits until it does
  *   ports 8601 to 8607  that line: TTA1 to TTA7 in VMS, tty01 to tty07 in
  *                       4.3BSD, tty09 to tty15 in NetBSD
  *
@@ -124,6 +126,7 @@ static uint64_t ms(void)
 /* ---------------------------------------------------------- the terminals */
 
 #define LINES     8			/* line 0 is the MiSTer's UART */
+#define TERMS     (2 * LINES)		/* and those that wait for a line */
 #define XON       0x11
 #define XOFF      0x13
 
@@ -151,7 +154,7 @@ static struct term {
 	uint64_t rest;			/* no carrier before that */
 	int dtr;			/* the VAX has had DTR on with it */
 	uint64_t hung;			/* and has dropped it then */
-} term[LINES];
+} term[TERMS];
 
 /*
  * The modem signals. A line on which the VAX raises DTR may be one with modem
@@ -179,6 +182,10 @@ static void hang_up(int k, const char *why)
 		return;
 	close(t->fd);
 	t->fd = -1;
+	if (k >= LINES) {
+		say("%s: waited, %s", t->who, why);
+		return;
+	}
 	t->rest = modem_lines >> k & 1 ? ms() + rest : 0;
 	carrier &= ~(1 << k);
 	modem();
@@ -348,43 +355,90 @@ static void see_off(uint64_t now)
 	}
 }
 
+/* a free line that the VAX listens to: one that is not at rest, or if there
+ * is none any other; 0 if there is none at all */
+static int free_line(uint64_t now)
+{
+	uint8_t rcv = get8(L_RCV);
+	int k, any = 0;
+
+	for (k = 1; k < LINES; k++) {
+		if (term[k].fd >= 0 || !(rcv >> k & 1))
+			continue;
+		if (now >= term[k].rest)
+			return k;
+		if (!any)
+			any = k;
+	}
+	return any;
+}
+
+/* the session has its line */
+static void plug_in(int k, uint64_t now)
+{
+	struct term *t = &term[k];
+	char msg[160];
+
+	t->since = now;
+	put8(M_TXR + k, get8(M_TXW + k));	/* what was for nobody */
+	snprintf(msg, sizeof msg, "\r\nVAX 8600, line %d of the DZ11: TTA%d in VMS, "
+		 "tty%02d in 4.3BSD, tty%02d in NetBSD%s\r\n\r\n", k, k, k, 8 + k,
+		 get8(L_RCV) >> k & 1 ? "" : ". The VAX does not listen to it now");
+	outs(t, msg);
+	say("line %d: %s", k, t->who);
+}
+
+/*
+ * No line is open: the VAX's system is not up, or has nobody on them. The
+ * session waits for it, as a terminal does that was switched on before the
+ * computer.
+ */
+static const char NOBODY[] =
+	"\r\nThe VAX 8600 is there, but no system has opened its terminals yet.\r\n"
+	"VMS does it when it boots. 4.3BSD and NetBSD need a getty on tty01, tty09\r\n"
+	"and so on: README_MiSTer.md, \"More terminals\".\r\n"
+	"Waiting for one...\r\n";
+
+static void in_line(uint64_t now)		/* is there one now? */
+{
+	int i, k;
+
+	for (i = LINES; i < TERMS; i++)
+		if (term[i].fd >= 0 && (k = free_line(now)) != 0) {
+			uint64_t then = term[k].rest;
+
+			term[k] = term[i];
+			term[k].rest = then;
+			term[i].fd = -1;
+			plug_in(k, now);
+		}
+}
+
 /* a session begins */
 static void answer(int s, int want)
 {
 	struct sockaddr_in a;
 	socklen_t n = sizeof a;
 	int fd = accept4(s, (struct sockaddr *)&a, &n, SOCK_CLOEXEC | SOCK_NONBLOCK);
-	int one = 1, idle = 60, every = 10, small = 4096, k, listening = 0;
-	uint8_t rcv = get8(L_RCV);
+	int one = 1, idle = 60, every = 10, small = 4096, k;
 	uint64_t now = ms(), then;
-	char msg[160];
+	char msg[40];
 	struct term *t;
 
 	if (fd < 0)
 		return;
 	if (want)
-		k = term[want].fd < 0 ? want : LINES;
-	else {				/* one that is not at rest, or if */
-		int any = LINES;	/* there is none any other */
-
-		for (k = 1; k < LINES; k++) {
-			listening += rcv >> k & 1;
-			if (term[k].fd >= 0 || !(rcv >> k & 1))
-				continue;
-			if (now >= term[k].rest)
-				break;
-			if (any == LINES)
-				any = k;
-		}
-		if (k == LINES)
-			k = any;
-	}
-	if (k == LINES) {
+		k = term[want].fd < 0 ? want : 0;
+	else
+		k = free_line(now);
+	if (!k && !want && !(get8(L_RCV) & 0xFE))	/* it waits, if there is room */
+		for (k = LINES; k && term[k].fd >= 0; )
+			k = k + 1 < TERMS ? k + 1 : 0;
+	if (!k) {
 		if (want)
 			snprintf(msg, sizeof msg, "Line %d is in use.\r\n", want);
 		else
-			snprintf(msg, sizeof msg, "%s\r\n", listening ? "All the lines are in use." :
-				 "The VAX does not listen to any of its lines: is the system up?");
+			snprintf(msg, sizeof msg, "All the lines are in use.\r\n");
 		refuse(fd, msg, now);
 		say("%s: %.*s", inet_ntoa(a.sin_addr), (int)strcspn(msg, "\r"), msg);
 		return;
@@ -399,20 +453,19 @@ static void answer(int s, int want)
 	then = t->rest;
 	memset(t, 0, sizeof *t);
 	t->rest = then;
-	t->since = now;
 	t->fd = fd;
 	snprintf(t->who, sizeof t->who, "%s", inet_ntoa(a.sin_addr));
-	put8(M_TXR + k, get8(M_TXW + k));	/* what was for nobody */
 	/* the VAX echoes, a character at a time */
 	t->us[O_ECHO] = t->us[O_SGA] = t->them[O_SGA] = 1;
 	option(t, WILL, O_ECHO);
 	option(t, WILL, O_SGA);
 	option(t, DO, O_SGA);
-	snprintf(msg, sizeof msg, "\r\nVAX 8600, line %d of the DZ11: TTA%d in VMS, "
-		 "tty%02d in 4.3BSD, tty%02d in NetBSD%s\r\n\r\n", k, k, k, 8 + k,
-		 rcv >> k & 1 ? "" : ". The VAX does not listen to it now");
-	outs(t, msg);
-	say("line %d: %s", k, t->who);
+	if (k < LINES)
+		plug_in(k, now);
+	else {
+		outs(t, NOBODY);
+		say("%s: waits, no line is open", t->who);
+	}
 }
 
 /* what has come from the session */
@@ -431,6 +484,8 @@ static void hear(int k)
 	}
 	for (i = 0; i < n; i++)
 		heard(t, b[i]);
+	if (k >= LINES)			/* nobody to type it to */
+		t->nin = t->brk = 0;
 }
 
 static int room(int k) { return (uint8_t)(get8(M_RXW + k) - get8(M_RXR + k)) < 250; }
@@ -441,6 +496,25 @@ static void type(int k, uint16_t c)
 
 	put16(RX_CHAR(k, w), c);
 	put8(M_RXW + k, w + 1);
+}
+
+/* what there is for the session, as much as it takes; whether it is there */
+static int send_out(int k)
+{
+	struct term *t = &term[k];
+	int n;
+
+	if (!t->nout)
+		return 1;
+	n = write(t->fd, t->out, t->nout);
+	if (n > 0) {
+		memmove(t->out, t->out + n, t->nout - n);
+		t->nout -= n;
+	} else if (n < 0 && errno != EAGAIN && errno != EINTR) {
+		hang_up(k, strerror(errno));
+		return 0;
+	}
+	return 1;
 }
 
 /* the characters, both ways; whether there were any */
@@ -459,16 +533,8 @@ static int move(int k, uint64_t now)
 			show(t, c);
 		some = 1;
 	}
-	if (t->nout) {
-		n = write(t->fd, t->out, t->nout);
-		if (n > 0) {
-			memmove(t->out, t->out + n, t->nout - n);
-			t->nout -= n;
-		} else if (n < 0 && errno != EAGAIN && errno != EINTR) {
-			hang_up(k, strerror(errno));
-			return 1;
-		}
-	}
+	if (!send_out(k))
+		return 1;
 	/* the session does not keep up: XOFF, as a terminal would */
 	if (!t->full && t->nout > (int)sizeof t->out / 2 && room(k)) {
 		type(k, XOFF);
@@ -656,12 +722,14 @@ int main(int argc, char **argv)
 	sigaction(SIGHUP, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 	for (k = 0; k < LINES; k++)
-		term[k].fd = door[k] = sorry[k].fd = -1;
+		door[k] = sorry[k].fd = -1;
+	for (k = 0; k < TERMS; k++)
+		term[k].fd = -1;
 	say("waiting for the VAX");
 
 	while (!stop) {
 		uint64_t now = ms();
-		struct pollfd p[2 * LINES];
+		struct pollfd p[LINES + TERMS];
 		struct timespec t = { 0, 0 };
 		int some = 0, sessions = 0;
 
@@ -683,7 +751,7 @@ int main(int argc, char **argv)
 				say("the VAX is there");
 			} else if (!there && up) {
 				up = 0;
-				for (k = 1; k < LINES; k++)
+				for (k = 1; k < TERMS; k++)
 					hang_up(k, "the core is gone");
 				close_doors();
 				open_ = 0;
@@ -716,13 +784,15 @@ int main(int argc, char **argv)
 		}
 
 		modem_lines = (modem_lines | get8(L_DTR)) & get8(L_RCV);
+		in_line(now);
 
-		for (k = 0; k < LINES; k++) {
+		for (k = 0; k < LINES; k++)
 			p[k] = (struct pollfd){ .fd = door[k], .events = POLLIN };
+		for (k = 0; k < TERMS; k++) {
 			p[LINES + k] = (struct pollfd){ .fd = term[k].fd };
 			if (term[k].fd < 0)
 				continue;
-			sessions++;
+			sessions += k < LINES;
 			if (term[k].nin < (int)sizeof term[k].in / 2)
 				p[LINES + k].events |= POLLIN;
 			if (term[k].nout)
@@ -733,8 +803,8 @@ int main(int argc, char **argv)
 			t.tv_nsec = 1000000;
 		else
 			t.tv_nsec = sessions ? 5000000 : 100000000;
-		if (ppoll(p, 2 * LINES, &t, NULL) > 0) {
-			for (k = 1; k < LINES; k++)
+		if (ppoll(p, LINES + TERMS, &t, NULL) > 0) {
+			for (k = 1; k < TERMS; k++)
 				if (p[LINES + k].revents & (POLLIN | POLLHUP | POLLERR)) {
 					hear(k);
 					some = 1;
@@ -746,12 +816,15 @@ int main(int argc, char **argv)
 		for (k = 1; k < LINES; k++)
 			if (term[k].fd >= 0)
 				some |= move(k, now);
+		for (k = LINES; k < TERMS; k++)
+			if (term[k].fd >= 0)
+				send_out(k);
 		see_off(now);
 		if (some)
 			seen = now;
 	}
 
-	for (k = 1; k < LINES; k++)
+	for (k = 1; k < TERMS; k++)
 		hang_up(k, "the program stops");
 	say("the end");
 	unlink(LOCK);
